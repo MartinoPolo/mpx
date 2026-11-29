@@ -103,6 +103,10 @@ const noteLineCache = new Map();
 const mailPeopleByItemId = new Map();
 const codeLeftOut = [];
 const capturedBookmarkIds = new Set((capture?.bookmarks ?? []).map((bookmark) => String(bookmark.id)));
+// The app lists the bookmarks of the reading folder under News > Saved by itself, so the brief never judges them.
+const READING_FOLDER = 'AI reading';
+const isReadingFolderBookmark = (bookmark) => bookmark.subfolder === READING_FOLDER || String(bookmark.subfolder ?? '').startsWith(`${READING_FOLDER}/`);
+const bookmarksToJudge = (capture?.bookmarks ?? []).filter((bookmark) => !isReadingFolderBookmark(bookmark));
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const link = (value) => (typeof value === 'string' && URL.canParse(value) ? value : null);
@@ -558,7 +562,7 @@ async function captureChapter() {
     notes.push({ id: briefItemId('note', notePath, lineText), notePath, lineText, heading, nested, suggestion: KEEP_LINE });
   }
   const bookmarks = [];
-  for (const bookmark of capture?.bookmarks ?? []) {
+  for (const bookmark of bookmarksToJudge) {
     const bookmarkId = String(bookmark.id);
     const bookmarkJudgement = judgement.bookmarks?.[bookmarkId];
     if (!bookmarkJudgement) continue;
@@ -859,7 +863,7 @@ const unjudgedItemLines = unjudgedLists.flatMap(([listName, items]) => [`  ${lis
 const documentBookmarkIds = new Set(document.chapters.capture.bookmarks.map((bookmark) => bookmark.bookmarkId));
 const keptArticleIds = new Set(idsIn(latest?.outcome.keptBookmarks).map(String));
 // A judged bookmark the outcome left out (kept or dismissed earlier) is not missing its judgement.
-const unjudgedBookmarks = (capture?.bookmarks ?? [])
+const unjudgedBookmarks = bookmarksToJudge
   .filter((bookmark) => !documentBookmarkIds.has(String(bookmark.id)) && !keptArticleIds.has(String(bookmark.id))
     && !judgement.bookmarks?.[String(bookmark.id)])
   .map((bookmark) => `  ${bookmark.id}  ${bookmark.title}  ${bookmark.url}`);
