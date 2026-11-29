@@ -60,22 +60,6 @@
       "format": "hacker-news",
       "url": "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=50",
       "aiTitlesOnly": true
-    },
-    {
-      "name": "r/ClaudeAI",
-      "app": "reddit",
-      "kind": "reddit",
-      "format": "reddit",
-      "subreddit": "ClaudeAI",
-      "waitingFor": "Reddit refuses automated requests; reading it needs official API access."
-    },
-    {
-      "name": "r/codex",
-      "app": "reddit",
-      "kind": "reddit",
-      "format": "reddit",
-      "subreddit": "codex",
-      "waitingFor": "Reddit refuses automated requests; reading it needs official API access."
     }
   ]
 }
