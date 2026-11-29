@@ -135,6 +135,8 @@ async function withFixture<Result>(use: (fixture: Fixture) => Promise<Result>): 
       bookmarks: [
         { id: '1001', title: 'Headlamp', url: 'https://shop.example/headlamp' },
         { id: '1002', title: 'Calm article', url: 'https://blog.example/calm' },
+        { id: '1003', title: 'Agent essay', url: 'https://blog.example/agents', subfolder: 'AI reading' },
+        { id: '1004', title: 'Model notes', url: 'https://blog.example/models', subfolder: 'AI reading/Models' },
       ],
     });
     await mkdir(join(fixture.vault, 'Daily'), { recursive: true });
@@ -281,6 +283,7 @@ test('the document maps gathered data to the contract before any judgement', asy
     assert.doesNotMatch(stdout, /has no messageId/, 'a mail without a reply needs no messageId');
     assert.deepEqual(capture.bookmarks, []);
     assert.match(stdout, /Bookmarks without judgement:\n {2}1001 {2}Headlamp/);
+    assert.doesNotMatch(stdout, /Agent essay|Model notes/, 'the app lists the reading folder under News > Saved itself');
     assert.match(stdout, new RegExp(`Items without judgement[^\\n]*:\\n {2}mail personal:\\n {4}${await idOf('mail', 'thread-vat')} {2}Accountant: VAT draft {2}\\[default: Snooze\\]\\n {2}mail work:\\n {4}mail-[0-9a-f]{12} {2}Sentry: TypeError in checkout {2}\\[default: Dismiss\\]\\n`));
     assert.match(stdout, / {4}code-[0-9a-f]{12} {2}mpx #218 Skill palette aliases {2}\[default: Merge\]\n/);
     assert.match(stdout, /\n {2}capture notes:\n {4}note-[0-9a-f]{12} {2}buy present sam 🔼 {2}\[under Dump\] {2}\[default: keep\]\n/);
