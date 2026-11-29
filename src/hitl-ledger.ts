@@ -162,7 +162,7 @@ export async function checkClaudeStop(event: ClaudeRunEvent, directory = HITL_LE
   if (!event.stop_hook_active) {
     const violations = hitlViolations(ledger, section, nothingInFlight);
     if (violations.length) return { reason: [
-      'The `# HITL` section of the message that ends a run must account for every open item of this session. Reply with only a corrected `# HITL` section.',
+      'The `# HITL` section of the message that ends a run must account for every open item of this session. Resend the whole message with a corrected `# HITL` section, because the user may see only the final message.',
       ...violations.map(violation => `- ${violation}`),
       'Parts in order: `## ❓ Questions` and `## 🛠️ To do` hold new or reworded items in full; `## ⏳ Still open` holds one line per unchanged earlier item, `N. **Title** (question)` or `(to do)`; `Closed: N (what closed it), …` names the items closed since the previous section.',
     ].join('\n') };
