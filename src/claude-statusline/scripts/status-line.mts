@@ -26,8 +26,14 @@ import {
     visibleWidth
 } from "./lib/statusline-ansi.mts";
 import { loadPalette } from "./lib/terminal-theme.mts";
-import { autoCompactLimit, readCompactionHistory } from "./lib/compaction.mts";
+import { autoCompactLimit, readCompactionHistory, type CompactionHistory } from "./lib/compaction.mts";
 import { countWaitingItems, questionsFilePath } from "./lib/questions-file.mts";
+import {
+    SESSION_STATUS_VERSION,
+    quotaWindow,
+    writeSessionStatus,
+    type SessionStatus
+} from "./lib/session-status-file.mts";
 
 // --- Theme -------------------------------------------------------------------
 
@@ -773,6 +779,49 @@ function readQuota(fields: PayloadFields, account: AccountLabel): QuotaInput {
     };
 }
 
+export interface SessionStatusInput {
+    fields: PayloadFields;
+    accountLabel: AccountLabel;
+    compactLimit: number;
+    compactions: CompactionHistory;
+    waitingCount: number;
+    quota: QuotaInput;
+    now?: number;
+}
+
+export function buildSessionStatus(input: SessionStatusInput): SessionStatus {
+    const { fields, quota } = input;
+    const usedTokens = isNonNegativeInt(fields.sessionTokensIn) ? Number(fields.sessionTokensIn) : undefined;
+    const lastCompaction = input.compactions.events.at(-1);
+    const fiveHour = quotaWindow(quota.fiveRaw, quota.fiveResets);
+    const sevenDay = quotaWindow(quota.sevenRaw, quota.sevenResets);
+    const observedAt = (input.now ?? nowSeconds()) - (quota.usageSource === "cache" ? quota.usageAgeSeconds : 0);
+    return {
+        version: SESSION_STATUS_VERSION,
+        sessionId: fields.sessionId,
+        sessionName: fields.sessionName,
+        account: input.accountLabel === "Work" ? "work" : "personal",
+        ...(usedTokens === undefined
+            ? {}
+            : {
+                  context: {
+                      usedTokens,
+                      compactAtTokens: input.compactLimit,
+                      windowTokens: toNonNegativeInt(fields.maxContext, 200000)
+                  }
+              }),
+        compactions: {
+            count: input.compactions.events.length,
+            ...(lastCompaction?.timestamp ? { lastAt: lastCompaction.timestamp } : {}),
+            ...(input.compactions.latestSummary ? { lastSummary: input.compactions.latestSummary } : {})
+        },
+        waiting: { count: input.waitingCount, questionsPath: questionsFilePath(fields.transcriptPath) },
+        ...(fiveHour || sevenDay
+            ? { quota: { observedAt, ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}) } }
+            : {})
+    };
+}
+
 function render(): string {
     const fields = extractPayloadFields(readStdin());
     const configDir = resolveConfigDir();
@@ -783,15 +832,19 @@ function render(): string {
     const location = resolveProjectLocation(fields.cwd, readWorktreePaths(fields.cwd));
     const compactLimit = autoCompactLimit(toNonNegativeInt(fields.maxContext, 200000), readAutoCompactWindow(configDir));
     // Incremental read of the transcript already on disk; see lib/compaction.mts.
-    const compactionCount =
-        fields.transcriptPath === ""
-            ? 0
-            : readCompactionHistory(
-                  fields.transcriptPath,
-                  path.join(CACHE_DIR, `claude-compact-${cacheKey(fields.transcriptPath)}.tsv`)
-              ).length;
+    const compactions = readCompactionHistory(
+        fields.transcriptPath,
+        path.join(CACHE_DIR, `claude-compact-${cacheKey(fields.transcriptPath)}.json`)
+    );
+    const compactionCount = compactions.events.length;
 
     const waitingCount = fields.transcriptPath === "" ? 0 : countWaitingItems(fields.transcriptPath);
+    const quota = readQuota(fields, accountLabel);
+
+    writeSessionStatus(
+        fields.transcriptPath,
+        buildSessionStatus({ fields, accountLabel, compactLimit, compactions, waitingCount, quota })
+    );
 
     return [
         buildSessionLine({
@@ -810,7 +863,7 @@ function render(): string {
             compactLimit,
             compactionCount
         }),
-        buildQuotaLine(readQuota(fields, accountLabel))
+        buildQuotaLine(quota)
     ]
         .filter((line) => line !== "")
         .map(emitRow)
