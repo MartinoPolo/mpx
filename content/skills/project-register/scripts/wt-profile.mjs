@@ -6,6 +6,7 @@
 
 import { readFileSync, writeFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
+import { homedir } from 'node:os';
 
 function settingsPath() {
   const localAppData = process.env.LOCALAPPDATA;
@@ -21,8 +22,9 @@ function settingsPath() {
   );
 }
 
+// Shared with Orca and other launchers, so icons outlive a Windows Terminal reinstall.
 function iconsDirectory() {
-  return join(settingsPath(), '..', 'icons');
+  return join(homedir(), 'project-icons');
 }
 
 function parsed(raw) {
