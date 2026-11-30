@@ -19,6 +19,12 @@ Opus 5 (1M) · ◆◆◆◇◇ · 84k ████░░ · 󰘕 3
   (color escalates as it fills), and the compaction count once the session has compacted.
 - Row 3: 5-hour and weekly quota with two-unit reset countdowns (`1d 23h`), linked to the usage page.
 
+Each render also publishes the same data as `status.json` in the session folder beside the
+transcript (`scripts/lib/session-status-file.mts`): account, session name and id, context against
+the compaction limit, compaction count with the latest summary, waiting count with the questions
+path, and quota with its observation time. Orca's chat footer reads it; the file is rewritten only
+when its content changes.
+
 `scripts/subagent-status-line.mts` collapses the tasks panel into one row while sub-agents run
 (`● 2 running · 1×Opus 1×Sonnet · 210k tokens · 4m`) and hides the per-agent rows. It keeps no state.
 

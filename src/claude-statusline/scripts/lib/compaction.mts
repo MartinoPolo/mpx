@@ -26,6 +26,8 @@ export const AUTO_COMPACT_RESERVE = 33000;
 
 const MAX_SCAN_BYTES = 256 * 1024;
 const MAX_PENDING_LINE_BYTES = 64 * 1024;
+/** Summary text is capped so the cache and the session status file stay small. */
+const MAX_SUMMARY_CHARS = 8000;
 
 export interface CompactionEvent {
     /** "auto" or "manual" — the only two values Claude Code emits. */
@@ -78,26 +80,78 @@ export function parseCompactionEvent(line: string): CompactionEvent | undefined 
     };
 }
 
-/** Cache line format: `trigger<TAB>pre<TAB>post<TAB>timestamp`, after a lone offset line. */
-function serializeCache(offset: number, events: CompactionEvent[]): string {
-    const rows = events.map((event) => [event.trigger, event.preTokens, event.postTokens, event.timestamp].join("\t"));
-    return [String(offset), ...rows].join("\n") + "\n";
+export interface CompactionHistory {
+    /** Oldest first. */
+    events: CompactionEvent[];
+    /** The summary Claude Code wrote after the newest compaction; "" before the first. */
+    latestSummary: string;
 }
 
-function parseCache(text: string): { offset: number; events: CompactionEvent[] } | undefined {
-    const lines = text.split("\n");
-    const offset = Number(lines[0]);
-    if (!Number.isInteger(offset) || offset < 0) {
+const SUMMARY_PREAMBLE = /^[\s\S]*?\bSummary:\s*/u;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === "object";
+}
+
+function messageText(content: unknown): string {
+    if (typeof content === "string") {
+        return content;
+    }
+    if (!Array.isArray(content)) {
+        return "";
+    }
+    return content
+        .map((part: unknown) => (isRecord(part) && typeof part.text === "string" ? part.text : ""))
+        .join("\n");
+}
+
+/** The user-role line Claude Code writes right after a boundary, carrying the summary text. */
+export function parseCompactionSummary(line: string): string | undefined {
+    if (!line.includes("isCompactSummary")) {
+        return undefined;
+    }
+    let entry: unknown;
+    try {
+        entry = JSON.parse(line);
+    } catch {
+        return undefined;
+    }
+    if (!isRecord(entry) || entry.isCompactSummary !== true || !isRecord(entry.message)) {
+        return undefined;
+    }
+    return messageText(entry.message.content).replace(SUMMARY_PREAMBLE, "").trim().slice(0, MAX_SUMMARY_CHARS);
+}
+
+/** One JSON line `{ offset, events, latestSummary }`, since summaries hold tabs and newlines. */
+function serializeCache(offset: number, history: CompactionHistory): string {
+    return JSON.stringify({ offset, ...history }) + "\n";
+}
+
+function parseCache(text: string): ({ offset: number } & CompactionHistory) | undefined {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(text);
+    } catch {
+        return undefined;
+    }
+    if (!isRecord(parsed) || !Array.isArray(parsed.events)) {
+        return undefined;
+    }
+    const offset = parsed.offset;
+    if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) {
         return undefined;
     }
     const events: CompactionEvent[] = [];
-    for (const line of lines.slice(1)) {
-        if (line === "") continue;
-        const [trigger, pre, post, timestamp] = line.split("\t");
-        if (trigger === undefined || timestamp === undefined) continue;
-        events.push({ trigger, preTokens: Number(pre) || 0, postTokens: Number(post) || 0, timestamp });
+    for (const event of parsed.events) {
+        if (!isRecord(event) || typeof event.timestamp !== "string") continue;
+        events.push({
+            trigger: event.trigger === "auto" ? "auto" : "manual",
+            preTokens: Number(event.preTokens) || 0,
+            postTokens: Number(event.postTokens) || 0,
+            timestamp: event.timestamp
+        });
     }
-    return { offset, events };
+    return { offset, events, latestSummary: typeof parsed.latestSummary === "string" ? parsed.latestSummary : "" };
 }
 
 /**
@@ -105,10 +159,13 @@ function parseCache(text: string): { offset: number; events: CompactionEvent[] }
  * through a line Claude Code is still writing, so the trailing partial is left
  * unconsumed and re-read next time rather than parsed and lost.
  */
-function scanRange(file: string, from: number, to: number): { events: CompactionEvent[]; consumed: number } {
+type ScannedRange = { events: CompactionEvent[]; latestSummary: string | undefined; consumed: number };
+
+function scanRange(file: string, from: number, to: number): ScannedRange {
+    const nothing: ScannedRange = { events: [], latestSummary: undefined, consumed: 0 };
     const length = to - from;
     if (length <= 0) {
-        return { events: [], consumed: 0 };
+        return nothing;
     }
     let read = 0;
     const buffer = Buffer.allocUnsafe(length);
@@ -117,7 +174,7 @@ function scanRange(file: string, from: number, to: number): { events: Compaction
         handle = openSync(file, "r");
         read = readSync(handle, buffer, 0, length, from);
     } catch {
-        return { events: [], consumed: 0 };
+        return nothing;
     } finally {
         if (handle !== undefined) {
             try {
@@ -129,17 +186,20 @@ function scanRange(file: string, from: number, to: number): { events: Compaction
     }
     const lastBreak = buffer.subarray(0, read).lastIndexOf(0x0a);
     if (lastBreak === -1) {
-        return { events: [], consumed: Math.max(0, read - MAX_PENDING_LINE_BYTES) };
+        return { ...nothing, consumed: Math.max(0, read - MAX_PENDING_LINE_BYTES) };
     }
     const complete = buffer.toString("utf8", 0, lastBreak);
     const events: CompactionEvent[] = [];
+    let latestSummary: string | undefined;
     for (const line of complete.split("\n")) {
         const event = parseCompactionEvent(line);
         if (event !== undefined) {
             events.push(event);
+            continue;
         }
+        latestSummary = parseCompactionSummary(line) ?? latestSummary;
     }
-    return { events, consumed: lastBreak + 1 };
+    return { events, latestSummary, consumed: lastBreak + 1 };
 }
 
 /**
@@ -147,38 +207,42 @@ function scanRange(file: string, from: number, to: number): { events: Compaction
  * transcript that does not exist, which is the normal case for a session that
  * has never compacted and for every sub-agent that stayed under the limit.
  */
-export function readCompactionHistory(transcriptPath: string, cachePath: string): CompactionEvent[] {
+export function readCompactionHistory(transcriptPath: string, cachePath: string): CompactionHistory {
+    const empty: CompactionHistory = { events: [], latestSummary: "" };
     if (transcriptPath === "") {
-        return [];
+        return empty;
     }
     let size: number;
     try {
         size = statSync(transcriptPath).size;
     } catch {
-        return [];
+        return empty;
     }
 
     let offset = 0;
-    let events: CompactionEvent[] = [];
+    let history = empty;
     const cached = parseCache(readFileOrEmpty(cachePath));
     // A cache ahead of the file means the transcript was replaced or truncated
     // (a resumed session forks a new file), so the scan restarts from zero.
     if (cached !== undefined && cached.offset <= size) {
         offset = cached.offset;
-        events = cached.events;
+        history = { events: cached.events, latestSummary: cached.latestSummary };
     }
 
     if (offset < size) {
         const scanned = scanRange(transcriptPath, offset, Math.min(size, offset + MAX_SCAN_BYTES));
         if (scanned.consumed > 0) {
-            events = events.concat(scanned.events);
+            history = {
+                events: history.events.concat(scanned.events),
+                latestSummary: scanned.latestSummary ?? history.latestSummary
+            };
             offset += scanned.consumed;
             try {
-                writeFileSync(cachePath, serializeCache(offset, events));
+                writeFileSync(cachePath, serializeCache(offset, history));
             } catch {
                 // Losing the cache write only costs a rescan on the next tick.
             }
         }
     }
-    return events;
+    return history;
 }

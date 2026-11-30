@@ -33,12 +33,13 @@ async function isolatedFixture(): Promise<{ root: string; config: string; cache:
   return { root, config, cache, repository, transcript, env: { PATH: '', HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: config, MPX_ACCOUNT: 'personal', TMPDIR: cache, TEMP: cache, TMP: cache, COLUMNS: '160' } };
 }
 
+const compactSummary = (text: string) => JSON.stringify({ type: 'user', isCompactSummary: true, message: { role: 'user', content: `This session is being continued from a previous conversation.\n\nSummary:\n${text}` } });
 const compaction = (trigger: string) => JSON.stringify({ subtype: 'compact_boundary', timestamp: '2026-01-01T00:00:00Z', compactMetadata: { trigger, preTokens: 180_000, postTokens: 20_000 } });
 
 test('main entrypoint renders the three compact rows without real account or network effects', async () => {
   const fixture = await isolatedFixture();
   try {
-    await writeFile(fixture.transcript, [compaction('auto'), compaction('manual')].join('\n') + '\n');
+    await writeFile(fixture.transcript, [compaction('auto'), compactSummary('First'), compaction('manual'), compactSummary('1. Footer\n\tdone')].join('\n') + '\n');
     const now = Math.floor(Date.now() / 1000);
     const output = invoke(renderer, {
       session_name: 'Carryover', session_id: '1234567890', cwd: fixture.repository, transcript_path: fixture.transcript,
@@ -53,6 +54,15 @@ test('main entrypoint renders the three compact rows without real account or net
     assert.match(rows[2]!, /^5h [█░]{4} 20% 2h 1m · 7d [█░]{4} 30% 1d 23h$/);
     assert.doesNotMatch(output, /\$|Kč|%\)|Σ|⟳/);
     assert.deepEqual((await readdir(fixture.cache)).filter(name => !name.startsWith('claude-usage-') && !name.startsWith('claude-compact-')), []);
+    const status = JSON.parse(await readFile(join(fixture.root, 'session', 'session', 'status.json'), 'utf8'));
+    assert.deepEqual(status, {
+      version: 1, sessionId: '1234567890', sessionName: 'Carryover', account: 'personal',
+      context: { usedTokens: 123_000, compactAtTokens: 967_000, windowTokens: 1_000_000 },
+      compactions: { count: 2, lastAt: '2026-01-01T00:00:00Z', lastSummary: '1. Footer\n\tdone' },
+      waiting: { count: 0, questionsPath: join(fixture.root, 'session', 'session', 'questions.md') },
+      quota: { observedAt: status.quota.observedAt, fiveHour: { usedPercent: 20, resetsAt: now + 7_300 }, sevenDay: { usedPercent: 30, resetsAt: now + 86_400 + 23 * 3_600 + 120 } },
+    });
+    assert.ok(Math.abs(status.quota.observedAt - now) <= 5);
   } finally { await rm(fixture.root, { recursive: true, force: true }); }
 });
 
@@ -103,16 +113,16 @@ test('subagent panel collapses running agents into one summary row and hides the
 test('cold compaction scans advance in bounded chunks without claiming completion', async () => {
   const fixture = await isolatedFixture();
   try {
-    const cache = join(fixture.cache, 'large-compaction.tsv');
+    const cache = join(fixture.cache, 'large-compaction.json');
     const largePrefix = 'x'.repeat(400_000) + '\n';
     await writeFile(fixture.transcript, largePrefix + compaction('auto') + '\n');
-    assert.deepEqual(readCompactionHistory(fixture.transcript, cache), []);
-    const firstOffset = Number((await readFile(cache, 'utf8')).split('\n')[0]);
+    assert.deepEqual(readCompactionHistory(fixture.transcript, cache), { events: [], latestSummary: '' });
+    const firstOffset = (JSON.parse(await readFile(cache, 'utf8')) as { offset: number }).offset;
     assert.ok(firstOffset > 0 && firstOffset < Buffer.byteLength(largePrefix + compaction('auto') + '\n'));
-    let history = [] as ReturnType<typeof readCompactionHistory>;
-    for (let tick = 0; tick < 4 && history.length === 0; tick += 1) history = readCompactionHistory(fixture.transcript, cache);
-    assert.equal(history.length, 1);
-    assert.equal(history[0]!.trigger, 'auto');
+    let history = readCompactionHistory(fixture.transcript, cache);
+    for (let tick = 0; tick < 4 && history.events.length === 0; tick += 1) history = readCompactionHistory(fixture.transcript, cache);
+    assert.equal(history.events.length, 1);
+    assert.equal(history.events[0]!.trigger, 'auto');
   } finally { await rm(fixture.root, { recursive: true, force: true }); }
 });
 
