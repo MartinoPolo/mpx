@@ -1,0 +1,350 @@
+#!/usr/bin/env node
+// Reads the wife's requests from her one-to-one chats through Beeper Desktop's API, without a model, into
+// <day>/sources/wife.json: her messages of the fourteen days before the run's `until` in <day>/start.json, grouped into
+// requests, without those whose block id the vault's wife note already holds or the app's latest outcome lists as
+// dismissed. Each request's attachments and a 3D model link's cover go into <day>/wife/<request id>/, and the amount,
+// account, variable symbol, copies and due day it names are found. Starts Beeper through Alfred's beeper.ps1 and leaves
+// it running: the brief's last step stops it. Exit code 2 when the chats were not read or a download failed.
+// Usage: wife.mjs <day-directory>
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, extname, isAbsolute, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { briefItemId } from './brief-id.mjs';
+import { appDataDirectory, dismissalsOf, latestOutcome } from './brief-outcome.mjs';
+import { WIFE_FILE } from './document-narration.mjs';
+import { isInstant, localDate, localIso } from './local-time.mjs';
+import { failureOf, runCommand } from './run-command.mjs';
+import { writeSourceFile } from './source-file.mjs';
+import { findValues } from './wife-found.mjs';
+import { readWifeSettings } from './wife-settings.mjs';
+
+const BEEPER_API = 'http://localhost:23373';
+const USER_AGENT = 'mpx-morning-brief (wife chapter)';
+const WINDOW_DAYS = 14;
+const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
+// Her messages less than this apart are one request: a link and the words about it often come as two messages.
+const GROUP_GAP_MILLISECONDS = 15 * 60 * 1000;
+const MAXIMUM_MESSAGE_PAGES = 100;
+const BEEPER_START_SECONDS = 90;
+const BEEPER_START_TIMEOUT_MILLISECONDS = 150_000;
+const TOKEN_TIMEOUT_MILLISECONDS = 180_000;
+const BEEPER_TIMEOUTS = { connectMilliseconds: 10_000, totalMilliseconds: 60_000 };
+const WEB_TIMEOUTS = { connectMilliseconds: 15_000, totalMilliseconds: 30_000 };
+const DOWNLOAD_TIMEOUTS = { connectMilliseconds: 15_000, totalMilliseconds: 120_000 };
+const REACTION_TYPE = 'REACTION';
+const REQUEST_FILES_FOLDER = 'wife';
+const NOTE_PATH = join('_Projekty', 'wife', 'wife.md');
+const NOTE_BLOCK_ID = /\^(wife-[0-9a-f]{12})(?![0-9a-z-])/g;
+const LINK = /https?:\/\/[^\s<>()[\]"'`]+/g;
+const MAKERWORLD_MODEL = /^https?:\/\/(?:www\.)?makerworld\.com\/(?:[a-z]{2}(?:-[a-z]{2,4})?\/)?models\/(\d+)/i;
+const PRINTABLES_MODEL = /^https?:\/\/(?:www\.)?printables\.com\/(?:[a-z]{2}\/)?model\/(\d+)/i;
+const PRINTABLES_MEDIA = 'https://media.printables.com/';
+const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
+const EMOJI_ONLY = /^[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}‍️⃣\s]+$/u;
+const UNSAFE_FILE_NAME_CHARACTERS = /[<>:"/\\|?*\u0000-\u001f]/g;
+const MAXIMUM_FILE_NAME_LENGTH = 120;
+const COVER_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
+const MIME_TYPES = {
+  '.pdf': 'application/pdf', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.heic': 'image/heic',
+};
+
+const text = (value) => (typeof value === 'string' ? value.trim() : '');
+
+// The answer of one request, read by `readAnswer`; it fails when no answer starts within the connection timeout or
+// none completes within the total one.
+async function requestWithTimeouts(fetchFunction, url, init, { connectMilliseconds, totalMilliseconds }, readAnswer) {
+  const controller = new AbortController();
+  const connectTimer = setTimeout(() => controller.abort(new Error(`no answer within ${connectMilliseconds / 1000} s`)), connectMilliseconds);
+  const totalTimer = setTimeout(() => controller.abort(new Error(`no complete answer within ${totalMilliseconds / 1000} s`)), totalMilliseconds);
+  try {
+    const answer = await fetchFunction(url, { ...init, signal: controller.signal });
+    clearTimeout(connectTimer);
+    if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+    return await readAnswer(answer);
+  } catch (error) {
+    const reason = controller.signal.aborted ? controller.signal.reason.message : error.cause?.code ?? error.cause?.message ?? error.message;
+    throw new Error(`${reason} from ${url.split('?')[0]}`);
+  } finally {
+    clearTimeout(connectTimer);
+    clearTimeout(totalTimer);
+  }
+}
+
+const readJsonAnswer = (answer) => answer.json();
+const readBytesAnswer = async (answer) => ({ bytes: Buffer.from(await answer.arrayBuffer()), contentType: answer.headers.get('content-type') ?? '' });
+
+function beeperClient(fetchFunction, token) {
+  const headers = { authorization: `Bearer ${token}` };
+  return {
+    get: (path, parameters = {}) => requestWithTimeouts(fetchFunction, `${BEEPER_API}${path}?${new URLSearchParams(parameters)}`, { headers }, BEEPER_TIMEOUTS, readJsonAnswer),
+    post: (path, body) => requestWithTimeouts(fetchFunction, `${BEEPER_API}${path}`, {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }, BEEPER_TIMEOUTS, readJsonAnswer),
+  };
+}
+
+// A message holds something when it has an attachment, or text that is more than emoji.
+function holdsSomething(message) {
+  if (Array.isArray(message.attachments) && message.attachments.length > 0) return true;
+  const messageText = text(message.text);
+  return Boolean(messageText) && !(EMOJI.test(messageText) && EMOJI_ONLY.test(messageText));
+}
+
+// Her consecutive messages of one chat less than fifteen minutes apart, oldest first, each group a request. A message
+// I sent ends a group; reactions and her messages without anything but emoji are left out.
+export function groupRequests(messages) {
+  const ordered = messages.filter((message) => message.type !== REACTION_TYPE && !Number.isNaN(Date.parse(message.timestamp)))
+    .sort((left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp));
+  const groups = [];
+  let current;
+  for (const message of ordered) {
+    if (message.isSender) {
+      current = undefined;
+      continue;
+    }
+    if (!holdsSomething(message)) continue;
+    if (current && Date.parse(message.timestamp) - Date.parse(current.at(-1).timestamp) < GROUP_GAP_MILLISECONDS) {
+      current.push(message);
+    } else {
+      current = [message];
+      groups.push(current);
+    }
+  }
+  return groups;
+}
+
+export function safeFileName(name) {
+  const cleaned = String(name ?? '').replace(UNSAFE_FILE_NAME_CHARACTERS, '_').replace(/^[\s.]+|[\s.]+$/g, '');
+  if (!cleaned) return 'attachment';
+  if (cleaned.length <= MAXIMUM_FILE_NAME_LENGTH) return cleaned;
+  const extension = extname(cleaned).slice(0, 16);
+  return `${cleaned.slice(0, MAXIMUM_FILE_NAME_LENGTH - extension.length)}${extension}`;
+}
+
+function uniqueFileName(name, usedNames) {
+  let candidate = name;
+  for (let number = 2; usedNames.has(candidate.toLowerCase()); number++) {
+    candidate = `${basename(name, extname(name))} (${number})${extname(name)}`;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function modelLinkOf(links) {
+  for (const url of links) {
+    const makerWorld = MAKERWORLD_MODEL.exec(url);
+    if (makerWorld) return { source: 'makerworld', url, modelId: makerWorld[1] };
+    const printables = PRINTABLES_MODEL.exec(url);
+    if (printables) return { source: 'printables', url, modelId: printables[1] };
+  }
+  return undefined;
+}
+
+// Reads the wife's chats and writes <day>/sources/wife.json; returns what it wrote. `fetchFunction` and `runProgram`
+// stand in for fetch and runCommand in tests.
+export async function writeWifeSource({
+  dayDirectory, retainedRoot, vaultDirectory, dataDirectory = appDataDirectory(), fetchFunction = fetch, runProgram = runCommand, now = new Date(),
+}) {
+  const start = JSON.parse((await readFile(join(dayDirectory, 'start.json'), 'utf8')).replace(/^﻿/, ''));
+  if (!isInstant(start.until)) throw new Error(`${dayDirectory}/start.json has no until instant.`);
+  const until = Date.parse(start.until);
+  const window = { since: localIso(new Date(until - WINDOW_DAYS * DAY_MILLISECONDS)), until: start.until };
+  const failures = [];
+  const save = (record) => writeSourceFile(join(dayDirectory, WIFE_FILE), record);
+  const notRead = (reason) => save({ status: 'not-read', reason, readAt: null, window, requests: [], failures });
+
+  const settings = await readWifeSettings(retainedRoot);
+  if (settings.reason) return notRead(settings.reason);
+  if (settings.participants.length === 0) return notRead('wife.json names no participants.');
+  const alfredHome = dirname(retainedRoot);
+  const tokenRun = await runProgram('powershell', ['-NoProfile', '-File', join(alfredHome, 'scripts', 'secret.ps1'), 'get', 'beeper-read'], TOKEN_TIMEOUT_MILLISECONDS);
+  const token = tokenRun.ok ? tokenRun.stdout.trim() : '';
+  if (!token) return notRead(`The beeper-read token could not be read: ${tokenRun.ok ? 'it is empty' : failureOf(tokenRun)}.`);
+  const beeperRun = await runProgram('powershell', [
+    '-NoProfile', '-File', join(alfredHome, 'scripts', 'beeper.ps1'), '-Wait', '-TimeoutSeconds', String(BEEPER_START_SECONDS),
+  ], BEEPER_START_TIMEOUT_MILLISECONDS);
+  if (!beeperRun.ok) return notRead(`Beeper did not start: ${failureOf(beeperRun)}.`);
+
+  const beeper = beeperClient(fetchFunction, token);
+  let chats;
+  try {
+    chats = await findChats(beeper, settings.participants, failures);
+    for (const chat of chats) chat.messages = await chatMessages(beeper, chat.id, Date.parse(window.since));
+  } catch (error) {
+    return notRead(`Beeper's API failed: ${error.message}.`);
+  }
+
+  const leftOutIds = await leftOutRequestIds({ day: basename(dayDirectory), vaultDirectory, dataDirectory });
+  const requestsDirectory = join(dayDirectory, REQUEST_FILES_FOLDER);
+  await rm(requestsDirectory, { recursive: true, force: true });
+  const requests = [];
+  for (const chat of chats) {
+    for (const group of groupRequests(chat.messages)) {
+      const sentAt = Date.parse(group[0].timestamp);
+      const id = briefItemId('wife', chat.id, group[0].id);
+      if (sentAt < Date.parse(window.since) || sentAt > until || leftOutIds.has(id)) continue;
+      requests.push(await requestOf({ id, chat, group, beeper, fetchFunction, requestsDirectory, failures }));
+    }
+  }
+  requests.sort((left, right) => Date.parse(left.sentAt) - Date.parse(right.sentAt));
+  return save({ status: 'read', reason: null, readAt: localIso(now), window, requests, failures });
+}
+
+// Her one-to-one chats on every network, once each; a participant without one is a failure.
+async function findChats(beeper, participants, failures) {
+  const chatsById = new Map();
+  for (const participant of participants) {
+    const answer = await beeper.get('/v1/chats/search', { query: participant, scope: 'participants', type: 'single' });
+    const found = (Array.isArray(answer?.items) ? answer.items : []).filter((chat) => typeof chat?.id === 'string');
+    if (found.length === 0) failures.push(`Beeper found no one-to-one chat with ${participant}.`);
+    for (const chat of found) chatsById.set(chat.id, { id: chat.id, network: text(chat.network) || text(chat.accountID) || 'Beeper' });
+  }
+  return [...chatsById.values()];
+}
+
+// A chat's messages, newest page first, until a page reaches back before the window.
+async function chatMessages(beeper, chatId, windowStart) {
+  const messages = [];
+  let cursor;
+  for (let page = 0; page < MAXIMUM_MESSAGE_PAGES; page++) {
+    const answer = await beeper.get(`/v1/chats/${encodeURIComponent(chatId)}/messages`, cursor ? { cursor, direction: 'before' } : {});
+    const items = Array.isArray(answer?.items) ? answer.items : [];
+    messages.push(...items);
+    const reachesBack = items.some((message) => Date.parse(message.timestamp) < windowStart);
+    if (!answer?.hasMore || items.length === 0 || reachesBack || !answer.oldestCursor || answer.oldestCursor === cursor) break;
+    cursor = answer.oldestCursor;
+  }
+  return messages;
+}
+
+// The ids of the requests the wife note already holds as block ids, and those the latest outcome lists as dismissed.
+async function leftOutRequestIds({ day, vaultDirectory, dataDirectory }) {
+  const noteText = vaultDirectory ? await readFile(join(vaultDirectory, NOTE_PATH), 'utf8').catch(() => '') : '';
+  const ids = new Set([...noteText.matchAll(NOTE_BLOCK_ID)].map((match) => match[1]));
+  const readJsonQuietly = (path) => readFile(path, 'utf8').then((content) => JSON.parse(content.replace(/^﻿/, ''))).catch(() => undefined);
+  const latest = await latestOutcome(day, readJsonQuietly, dataDirectory);
+  if (latest) for (const id of dismissalsOf(latest.outcome).keys()) ids.add(id);
+  return ids;
+}
+
+async function requestOf({ id, chat, group, beeper, fetchFunction, requestsDirectory, failures }) {
+  const requestText = group.map((message) => text(message.text)).filter(Boolean).join('\n');
+  const links = [...new Set([
+    ...(requestText.match(LINK) ?? []),
+    ...group.flatMap((message) => (Array.isArray(message.links) ? message.links : []).map((preview) => text(preview?.url))),
+  ])].filter((url) => URL.canParse(url));
+  const sentAt = localIso(new Date(group[0].timestamp));
+  const requestDirectory = join(requestsDirectory, id);
+  const usedNames = new Set();
+  const files = [];
+  for (const attachment of group.flatMap((message) => (Array.isArray(message.attachments) ? message.attachments : []))) {
+    const name = uniqueFileName(safeFileName(attachment.fileName || basename(text(attachment.srcURL).split('?')[0]) || 'attachment'), usedNames);
+    try {
+      files.push(await saveAttachment({ attachment, name, id, requestDirectory, beeper, fetchFunction }));
+    } catch (error) {
+      failures.push(`Request ${id}: the attachment ${name} was not downloaded: ${error.message}.`);
+    }
+  }
+  const modelLink = modelLinkOf(links);
+  const model = modelLink ? await modelOf({ modelLink, id, requestDirectory, usedNames, fetchFunction, failures }) : null;
+  return {
+    id,
+    chatId: chat.id,
+    messageIds: group.map((message) => message.id),
+    network: chat.network,
+    sentAt,
+    text: requestText,
+    links,
+    files,
+    model,
+    found: findValues(requestText, localDate(new Date(group[0].timestamp))),
+  };
+}
+
+const relativePath = (id, name) => `${REQUEST_FILES_FOLDER}/${id}/${name}`;
+
+async function saveAttachment({ attachment, name, id, requestDirectory, beeper, fetchFunction }) {
+  const answer = await beeper.post('/v1/assets/download', { url: text(attachment.id) || text(attachment.srcURL) });
+  const source = text(answer?.srcURL);
+  if (!source) throw new Error(text(answer?.error) || 'Beeper gave no file');
+  await mkdir(requestDirectory, { recursive: true });
+  const target = join(requestDirectory, name);
+  if (source.startsWith('file:')) {
+    await copyFile(fileURLToPath(source), target);
+  } else if (/^https?:/.test(source)) {
+    await writeFile(target, (await requestWithTimeouts(fetchFunction, source, {}, DOWNLOAD_TIMEOUTS, readBytesAnswer)).bytes);
+  } else {
+    throw new Error(`Beeper gave an unknown file address ${source}`);
+  }
+  const { size } = await stat(target);
+  const mimeType = text(attachment.mimeType) || MIME_TYPES[extname(name).toLowerCase()] || 'application/octet-stream';
+  return { name, path: relativePath(id, name), mimeType, size };
+}
+
+async function readModelDetails(modelLink, fetchFunction) {
+  if (modelLink.source === 'makerworld') {
+    const design = await requestWithTimeouts(fetchFunction, `https://makerworld.com/api/v1/design-service/design/${modelLink.modelId}`, {
+      headers: { 'user-agent': USER_AGENT, accept: 'application/json' },
+    }, WEB_TIMEOUTS, readJsonAnswer);
+    return { title: text(design?.title) || null, creator: text(design?.designCreator?.name) || null, coverUrl: text(design?.coverUrl) };
+  }
+  const answer = await requestWithTimeouts(fetchFunction, 'https://api.printables.com/graphql/', {
+    method: 'POST',
+    headers: { 'user-agent': USER_AGENT, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ query: `{ print(id: "${modelLink.modelId}") { name image { filePath } user { publicUsername } } }` }),
+  }, WEB_TIMEOUTS, readJsonAnswer);
+  const print = answer?.data?.print;
+  if (!print) throw new Error(`Printables knows no model ${modelLink.modelId}`);
+  const filePath = text(print.image?.filePath);
+  return { title: text(print.name) || null, creator: text(print.user?.publicUsername) || null, coverUrl: filePath ? `${PRINTABLES_MEDIA}${filePath}` : '' };
+}
+
+function coverExtension(coverUrl, contentType) {
+  const fromUrl = extname(new URL(coverUrl).pathname).slice(1).toLowerCase();
+  if (COVER_EXTENSIONS.includes(fromUrl)) return fromUrl;
+  const fromType = contentType.match(/^image\/([a-z]+)/i)?.[1]?.toLowerCase();
+  return COVER_EXTENSIONS.includes(fromType) ? fromType : 'jpg';
+}
+
+// The model's title, creator and cover; a failed read keeps the link without them.
+async function modelOf({ modelLink, id, requestDirectory, usedNames, fetchFunction, failures }) {
+  const model = { source: modelLink.source, url: modelLink.url, title: null, creator: null, image: null };
+  let details;
+  try {
+    details = await readModelDetails(modelLink, fetchFunction);
+  } catch (error) {
+    failures.push(`Request ${id}: the ${modelLink.source} model ${modelLink.url} was not read: ${error.message}.`);
+    return model;
+  }
+  Object.assign(model, { title: details.title, creator: details.creator });
+  if (!URL.canParse(details.coverUrl)) return model;
+  try {
+    const { bytes, contentType } = await requestWithTimeouts(fetchFunction, details.coverUrl, { headers: { 'user-agent': USER_AGENT } }, DOWNLOAD_TIMEOUTS, readBytesAnswer);
+    const name = uniqueFileName(`cover.${coverExtension(details.coverUrl, contentType)}`, usedNames);
+    await mkdir(requestDirectory, { recursive: true });
+    await writeFile(join(requestDirectory, name), bytes);
+    model.image = relativePath(id, name);
+  } catch (error) {
+    failures.push(`Request ${id}: the cover of ${modelLink.url} was not downloaded: ${error.message}.`);
+  }
+  return model;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [dayDirectory] = process.argv.slice(2);
+  const retainedRoot = process.env.MPX_AI_RETAINED;
+  if (!dayDirectory || !isAbsolute(dayDirectory) || !retainedRoot || !isAbsolute(retainedRoot)) {
+    console.error('Usage: wife.mjs <absolute day directory> (needs MPX_AI_RETAINED absolute)');
+    process.exit(1);
+  }
+  let record;
+  try {
+    record = await writeWifeSource({ dayDirectory, retainedRoot, vaultDirectory: process.env.MPX_OBSIDIAN_VAULT });
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+  console.log(record.status === 'read' ? `Read ${record.requests.length} requests into ${join(dayDirectory, WIFE_FILE)}` : `Not read: ${record.reason}`);
+  for (const failure of record.failures) console.log(failure);
+  process.exit(record.status === 'read' && record.failures.length === 0 ? 0 : 2);
+}

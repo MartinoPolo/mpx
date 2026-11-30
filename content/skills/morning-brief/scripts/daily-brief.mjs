@@ -3,7 +3,9 @@
 // validator. Calendar, mail and Slack come from the gatherers' sources, Code and Agents from the session's brief.json
 // (Code only for the active repositories of sources/repos.json and the reviews requested from me, naming each change
 // left out), the capture lines and move destinations from sources/triage.json, bookmarks from the bookmarks bridge, AI
-// news from sources/news.json with the picks and summaries of sources/news-digest.json; sources/triage-judgement.json
+// news from sources/news.json with the picks and summaries of sources/news-digest.json, the wife's requests from
+// sources/wife.json with the wishlists of sources/wishlists.json, each request with a default suggestion until the
+// judgement's `wife` key words it; sources/triage-judgement.json
 // and <day>/daily-brief.judgement.json add the judgement; the app voices the narration on demand. The
 // latest outcome the app wrote leaves out dismissed items and kept lines and brings back snoozed and undecided ones. Prints the items with their ids, every item and bookmark still
 // without judgement with its default, the move destinations, the open health episode notes by path (never their
@@ -15,20 +17,21 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { briefItemId } from './brief-id.mjs';
+import { dismissalsOf, idsIn, latestOutcome } from './brief-outcome.mjs';
 import {
-  documentSentences, JUDGEMENT_FILE, NARRATION_SENTENCE_LIMIT, NEWS_DIGEST_FILE, NEWS_FILE, TRIAGE_FILE, TRIAGE_JUDGEMENT_FILE,
+  documentSentences, JUDGEMENT_FILE, NARRATION_SENTENCE_LIMIT, NEWS_DIGEST_FILE, NEWS_FILE, TRIAGE_FILE, TRIAGE_JUDGEMENT_FILE, WIFE_FILE,
+  WISHLISTS_FILE,
 } from './document-narration.mjs';
-import { localIso } from './local-time.mjs';
+import { isInstant, localIso } from './local-time.mjs';
 import { nestedLines, readNote } from './note-lines.mjs';
 import { sessionIdOfTranscript } from './session-id.mjs';
+import { plainText } from './wife-found.mjs';
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const MAIL_ADDRESS_PATTERN = /^[^\s@<>,]+@[^\s@<>,]+$/;
 const END_OF_DAY = '24:00';
 const SHORT_LENGTH = 60;
@@ -62,6 +65,16 @@ const CODE_STATE_OPTIONS = {
 const ACCEPT_DEFAULT = 'default';
 const OPTION_LABELS = { snooze: 'Snooze', seen: 'Dismiss', reply: 'Reply', event: 'Event', task: 'Task' };
 const KEEP_LINE = { action: 'keep', destination: null, wording: null, priority: null, because: null, link: null };
+// The wife chapter's checklist categories in the note's order, its decisions and how a gift for several people is made.
+const WIFE_CATEGORIES = ['payment', 'print3d', 'print', 'wishlist', 'household', 'shopping', 'other'];
+const WIFE_ACTIONS = ['checklist', 'done', 'gifts', 'seen'];
+const WIFE_TOGETHER = ['each', 'shared'];
+const DEFAULT_WIFE_PRIORITY = 3;
+// Words of a request read without diacritics: printing, and a gift.
+const PRINT_WORDS = /(?<![\p{L}])(?:vy)?tisk|(?<![\p{L}])print|(?<![\p{L}])kopi/u;
+const GIFT_WORDS = /(?<![\p{L}])(?:dar(?:ek|ky|ecek|ku)|gift|vanoc|jezis|narozenin|wishlist|prani|chtela bych|libi se mi)/u;
+const SHOP_HOST = /(?:^|\.)(?:alza|mall|czc|datart|notino|zalando|aboutyou|answear|amazon|aliexpress|temu|shein|ebay|etsy|ikea|decathlon|knihydobrovsky|kosmas|martinus|megaknihy|luxor|sportisimo|lego|[a-z0-9-]*(?:shop|obchod|hracky)[a-z0-9-]*)\.[a-z]{2,}(?:\.[a-z]{2,})?$/i;
+const SHOP_PATH = /\/(?:dp|p|product|products|produkt|produkty|item|itm|zbozi)\//i;
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: { 'no-state': { type: 'boolean' } } });
 const [dayDirectory] = positionals;
@@ -98,6 +111,9 @@ const triage = await readJson(join(dayDirectory, TRIAGE_FILE));
 const noteSuggestions = { ...(await readJson(join(dayDirectory, TRIAGE_JUDGEMENT_FILE))), ...judgement.notes };
 const news = await readJson(join(dayDirectory, NEWS_FILE));
 const newsDigest = await readJson(join(dayDirectory, NEWS_DIGEST_FILE));
+const wifeSource = await readJson(join(dayDirectory, WIFE_FILE));
+const wishlistsSource = await readJson(join(dayDirectory, WISHLISTS_FILE));
+const offeredWishlists = wishlistsSource?.status === 'read' && Array.isArray(wishlistsSource.wishlists) ? wishlistsSource.wishlists : [];
 const vaultDirectory = process.env.MPX_OBSIDIAN_VAULT;
 const noteLineCache = new Map();
 const mailPeopleByItemId = new Map();
@@ -110,11 +126,9 @@ const bookmarksToJudge = (capture?.bookmarks ?? []).filter((bookmark) => !isRead
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const link = (value) => (typeof value === 'string' && URL.canParse(value) ? value : null);
-const isInstant = (value) => typeof value === 'string' && INSTANT_PATTERN.test(value) && !Number.isNaN(Date.parse(value));
 const shorten = (value) => (value.length > SHORT_LENGTH ? `${value.slice(0, SHORT_LENGTH - 1)}…` : value);
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const texts = (values) =>(Array.isArray(values) ? values.map(text).filter(Boolean) : []);
-const idsIn = (list) => (Array.isArray(list) ? list : []).map((entry) => (typeof entry === 'string' ? entry : entry?.id)).filter(Boolean);
 
 function gathererResult(record, name) {
   if (!record) return { data: undefined, status: 'not-read', reason: `The ${name} gatherer left no result.` };
@@ -574,7 +588,7 @@ async function captureChapter() {
       csfd: bookmarkJudgement.csfd ?? null,
     });
   }
-  return { narration: narrationOf('capture'), notes, bookmarks, wishlists: judgement.wishlists ?? [] };
+  return { narration: narrationOf('capture'), notes, bookmarks, wishlists: judgement.wishlists ?? offeredWishlists.map(({ id, label }) => ({ id, label })) };
 }
 
 // Each news source as a document source: a dead one is a problem, one waiting for access is only listed.
@@ -628,6 +642,82 @@ function newsChapter() {
   return { narration: narrationOf('news'), items };
 }
 
+const wifeStatus = () => (wifeSource?.status === 'read' ? 'read' : 'not-read');
+const wifeReason = () => (wifeStatus() === 'read' ? null : text(wifeSource?.reason) || 'wife.mjs left no reason.');
+function wishlistsSourceListing() {
+  const isRead = wishlistsSource.status === 'read';
+  return { name: 'Přejeme si wishlists', status: isRead ? 'read' : 'not-read', reason: isRead ? null : text(wishlistsSource.reason) || 'Not read.' };
+}
+
+const firstLineOf = (request) => request.text.split('\n')[0].trim() || request.files[0]?.name || 'Attachment';
+const isModelLink = (url) => /^https?:\/\/(?:www\.)?(?:makerworld|printables)\.com\//i.test(url);
+
+function isShopLink(url) {
+  const { hostname, pathname } = new URL(url);
+  return SHOP_HOST.test(hostname) || SHOP_PATH.test(pathname);
+}
+
+// The checklist category a request's found values, files and links point to, before the session judges it.
+function defaultWifeCategory(request) {
+  if (request.model) return 'print3d';
+  const plain = plainText(request.text);
+  const printable = request.files.some((file) => file.mimeType === 'application/pdf' || file.mimeType.startsWith('image/'));
+  if (printable && (PRINT_WORDS.test(plain) || request.found.copies)) return 'print';
+  if (request.found.amount || request.found.account) return 'payment';
+  const links = request.links.filter((url) => URL.canParse(url) && !isModelLink(url));
+  if (links.some(isShopLink) || (links.length > 0 && GIFT_WORDS.test(plain))) return 'wishlist';
+  return 'other';
+}
+
+// A payment, print or 3D print goes to the checklist, a shop or gift link to the wishlists, the rest is seen.
+function defaultWifeSuggestion(request) {
+  const category = defaultWifeCategory(request);
+  const action = category === 'wishlist' ? 'gifts' : category === 'other' ? 'seen' : 'checklist';
+  return { action, wording: firstLineOf(request), category, priority: DEFAULT_WIFE_PRIORITY, due: request.found.due ?? null, wishlistIds: [], together: 'each' };
+}
+
+// The judgement's fields over the default suggestion; an invalid field keeps the default and is reported.
+function judgedWifeSuggestion(request, judged, wishlistIds) {
+  if (judged === undefined || judged === ACCEPT_DEFAULT) return request.suggestion;
+  if (typeof judged !== 'object' || judged === null || Array.isArray(judged)) {
+    problems.push(`The wife judgement of ${request.id} is neither an object nor "${ACCEPT_DEFAULT}"; its default stands.`);
+    return request.suggestion;
+  }
+  const fieldChecks = {
+    action: (value) => WIFE_ACTIONS.includes(value),
+    wording: (value) => typeof value === 'string' && value.trim() !== '',
+    category: (value) => WIFE_CATEGORIES.includes(value),
+    priority: (value) => Number.isInteger(value) && value >= 1 && value <= 5,
+    due: (value) => value === null || (typeof value === 'string' && DAY_PATTERN.test(value) && !Number.isNaN(Date.parse(value))),
+    wishlistIds: (value) => Array.isArray(value) && value.every((id) => wishlistIds.has(id)),
+    together: (value) => WIFE_TOGETHER.includes(value),
+  };
+  const suggestion = { ...request.suggestion };
+  for (const [field, isValid] of Object.entries(fieldChecks)) {
+    if (judged[field] === undefined) continue;
+    if (isValid(judged[field])) suggestion[field] = typeof judged[field] === 'string' ? judged[field].trim() : judged[field];
+    else problems.push(`The wife judgement of ${request.id} has an invalid ${field} ${JSON.stringify(judged[field])}; its default stands.`);
+  }
+  return suggestion;
+}
+
+// The wife's requests wife.mjs read, each an item with its default suggestion, and the wishlists a gift can go to.
+function wifeChapter() {
+  for (const failure of Array.isArray(wifeSource.failures) ? wifeSource.failures : []) problems.push(`Wife chats: ${failure}`);
+  const sourceRequests = wifeStatus() === 'read' && Array.isArray(wifeSource.requests) ? wifeSource.requests : [];
+  const requests = sourceRequests.map(({ links, ...request }) => ({
+    id: request.id, short: shorten(firstLineOf(request)), link: null, options: [], ...request, suggestion: defaultWifeSuggestion({ ...request, links }),
+  }));
+  return {
+    narration: narrationOf('wife'),
+    status: wifeStatus(),
+    reason: wifeReason(),
+    readAt: wifeStatus() === 'read' && isInstant(wifeSource.readAt) ? wifeSource.readAt : null,
+    requests,
+    wishlists: offeredWishlists,
+  };
+}
+
 function itemLists(document) {
   const chapters = document?.chapters ?? {};
   return [
@@ -637,6 +727,7 @@ function itemLists(document) {
     ['agents', chapters.agents?.items],
     ['capture notes', chapters.capture?.notes],
     ['capture bookmarks', chapters.capture?.bookmarks],
+    ['wife', chapters.wife?.requests],
   ].filter(([, items]) => Array.isArray(items));
 }
 
@@ -655,33 +746,12 @@ function dropRepeatedItems(document) {
   }
 }
 
-function dataDirectory() {
-  if (process.env.ALFRED_CONTROL_CENTER_DATA) return process.env.ALFRED_CONTROL_CENTER_DATA;
-  if (process.platform === 'win32') return join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'alfred-control-center');
-  return join(homedir(), '.local', 'share', 'alfred-control-center');
-}
-
-async function latestOutcome() {
-  const outcomesDirectory = join(dataDirectory(), 'brief');
-  const days = (await readdir(outcomesDirectory).catch(() => [])).filter((name) => DAY_PATTERN.test(name) && name <= day).sort().reverse();
-  for (const outcomeDay of days) {
-    const outcome = await readJson(join(outcomesDirectory, outcomeDay, 'outcome.json'));
-    if (outcome) return { outcomeDay, outcome };
-  }
-  return undefined;
-}
-
 async function isStillCurrent(listName, item) {
   if (listName === 'capture notes') return isNoteLineOpen(item.notePath, item.lineText);
   if (listName === 'capture bookmarks') return capturedBookmarkIds.has(item.bookmarkId);
+  // wife.mjs reads her requests of the last fourteen days again, so a snoozed one returns with today's files.
+  if (listName === 'wife') return false;
   return true;
-}
-
-// Item id to the time it was dismissed, or null when the outcome gives none. `dismissed` is the app's standing list of
-// every day; an app that does not yet write it lists only the day's dismissals, as `seen`.
-function dismissalsOf(outcome) {
-  if (!Array.isArray(outcome.dismissed)) return new Map(idsIn(outcome.seen).map((id) => [id, null]));
-  return new Map(outcome.dismissed.filter((entry) => typeof entry?.id === 'string').map(({ id, at }) => [id, isInstant(at) ? at : null]));
 }
 
 // A mail thread whose message arrived after its dismissal returns; any other dismissed item stays out, as its id names
@@ -739,6 +809,7 @@ function checkNoteSuggestion(note, destinations) {
 
 function applyJudgement(document, destinations) {
   const knownIds = new Set();
+  const wishlistIds = new Set((document.chapters.wife?.wishlists ?? []).map((wishlist) => wishlist.id));
   for (const [listName, items] of itemLists(document)) {
     for (const item of items) {
       knownIds.add(item.id);
@@ -749,13 +820,14 @@ function applyJudgement(document, destinations) {
       const suggestion = noteSuggestions[item.id];
       if (suggestion && suggestion !== ACCEPT_DEFAULT) item.suggestion = suggestion;
       if (listName === 'capture notes') checkNoteSuggestion(item, destinations);
+      if (listName === 'wife') item.suggestion = judgedWifeSuggestion(item, judgement.wife?.[item.id], wishlistIds);
       const offersReply = item.options?.some((option) => option.kind === 'reply');
       if (listName.startsWith('mail') && offersReply && !item.messageId) {
         problems.push(`Mail "${item.short}" has no messageId; its reply draft would start a new mail instead of replying.`);
       }
     }
   }
-  const unknownIds = [...Object.keys(judgement.options ?? {}), ...Object.keys(noteSuggestions)].filter((id) => !knownIds.has(id));
+  const unknownIds = [...Object.keys(judgement.options ?? {}), ...Object.keys(noteSuggestions), ...Object.keys(judgement.wife ?? {})].filter((id) => !knownIds.has(id));
   if (unknownIds.length) problems.push(`The judgement names items the document does not have: ${unknownIds.join(', ')}.`);
 }
 
@@ -806,9 +878,12 @@ const document = {
     triageSource(),
     captureSource(),
     ...newsSources(),
+    ...(wifeSource ? [{ name: 'Wife chats', status: wifeStatus(), reason: wifeReason() }] : []),
+    ...(wishlistsSource ? [wishlistsSourceListing()] : []),
   ],
   chapters: {
     calendar: calendarChapter(),
+    ...(wifeSource ? { wife: wifeChapter() } : {}),
     mail: mailChapter(imapMailboxes),
     slack: slackChapter(),
     code: codeChapter(),
@@ -821,7 +896,7 @@ const document = {
   },
 };
 dropRepeatedItems(document);
-const latest = await latestOutcome();
+const latest = await latestOutcome(day, readJson);
 const { report: outcomeReport, returnedIds } = latest ? await applyOutcome(document, latest) : { report: 'No outcome from the app yet.', returnedIds: new Set() };
 const destinations = Array.isArray(triage?.destinations) ? triage.destinations : [];
 applyJudgement(document, destinations);
@@ -849,13 +924,15 @@ function itemLabel(item) {
 }
 const itemLines = itemLists(document).flatMap(([listName, items]) => items.map((item) => `  ${item.id}  ${listName}: ${itemLabel(item)}`));
 // A bookmark is judged once it is in the document; a returned item keeps the judgement of the day it came from.
-const judgedIds = new Set([...Object.keys(judgement.options ?? {}), ...Object.keys(noteSuggestions), ...returnedIds]);
+const judgedIds = new Set([...Object.keys(judgement.options ?? {}), ...Object.keys(noteSuggestions), ...Object.keys(judgement.wife ?? {}), ...returnedIds]);
 const unjudgedLists = itemLists(document).filter(([listName]) => listName !== 'capture bookmarks')
   .map(([listName, items]) => [listName, items.filter((item) => !judgedIds.has(item.id))])
   .filter(([, items]) => items.length > 0);
 const unjudgedItemCount = unjudgedLists.reduce((count, [, items]) => count + items.length, 0);
-// What "default" in the judgement accepts: a capture's suggested action, or an item's options in order.
+// What "default" in the judgement accepts: a capture's suggested action, a wife request's action and category, or an
+// item's options in order.
 function defaultLabel(item) {
+  if (item.suggestion?.category) return `${item.suggestion.action}, ${item.suggestion.category}`;
   if (item.suggestion) return item.suggestion.action;
   return (item.options ?? []).map((option) => OPTION_LABELS[option.kind] ?? option.label ?? option.kind).join(', ');
 }
