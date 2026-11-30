@@ -102,7 +102,8 @@ Confirm the choice with the native structured question UI, offering the suggesti
 
 ### Step 5: Draw the icon
 
-Icons live beside the Windows Terminal settings — `node "./scripts/wt-profile.mjs" icons-dir` prints
+Icons live in the shared `project-icons` folder in the home directory, reused by Windows Terminal
+and Orca — `node "./scripts/wt-profile.mjs" icons-dir` prints
 the folder. Render to the unique session scratch directory first, **show it to the user with the
 native image-reading capability**, and copy it
 into that folder only once they accept it. `make-icon.py` refuses to overwrite an existing file, so
