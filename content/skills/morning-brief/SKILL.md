@@ -44,8 +44,9 @@ wait, never by ending the turn.
    this run go into `dayDirectory`; source files go into its `sources/`.
 2. Start these together, the first in the background:
    - `node "<skill-dir>/scripts/gather.mjs" <dayDirectory> --since <since> --until <until>` runs
-     one headless connector session per account ([personal](gatherers/personal.md): Gmail and
-     Calendar; [work](gatherers/work.md): Slack, Gmail, and Calendar once connected) and writes
+     one headless connector session per account ([personal](gatherers/personal.md): Gmail, with
+     alerts from my own apps (Sentry, pipelines, monitoring), and Calendar;
+     [work](gatherers/work.md): Slack, Gmail, and Calendar once connected) and writes
      `sources/personal.json` and `sources/work.json`, each `ok` with `data` or `unavailable` with
      `reason`. `--only personal|work` reruns one.
    - `node "<skill-dir>/scripts/repos.mjs" --since <since> --out <dayDirectory>/sources/repos.json`
