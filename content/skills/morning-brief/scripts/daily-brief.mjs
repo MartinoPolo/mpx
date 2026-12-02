@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Writes <day>/daily-brief.json, the document the Alfred control center serves, and checks it with the app's
-// validator. Calendar, mail and Slack come from the gatherers' sources, Code and Agents from the session's brief.json
-// (Code only for the active repositories of sources/repos.json and the reviews requested from me, naming each change
-// left out), the capture lines and move destinations from sources/triage.json, bookmarks from the bookmarks bridge, AI
+// validator. Calendar, mail and Slack come from the gatherers' sources, the capture lines and move destinations from
+// sources/triage.json, bookmarks from the bookmarks bridge, AI
 // news from sources/news.json with the picks and summaries of sources/news-digest.json, the wife's requests from
 // sources/wife.json with the wishlists of sources/wishlists.json, each request with a default suggestion until the
 // judgement's `wife` key words it; sources/triage-judgement.json
@@ -22,22 +21,19 @@ import { briefItemId } from './brief-id.mjs';
 import { dismissalsOf, idsIn, latestOutcome } from './brief-outcome.mjs';
 import { calendarSchedule } from './calendar-schedule.mjs';
 import {
-  documentSentences, JUDGEMENT_FILE, keptNarration, NEWS_DIGEST_FILE, NEWS_FILE, TRIAGE_FILE, TRIAGE_JUDGEMENT_FILE, WIFE_FILE,
-  WISHLISTS_FILE,
+  documentSentences, JUDGEMENT_FILE, keptNarration, NEWS_DIGEST_FILE, NEWS_FILE, NEWS_STORY_LIMIT, TRIAGE_FILE,
+  TRIAGE_JUDGEMENT_FILE, WIFE_FILE, WISHLISTS_FILE,
 } from './document-narration.mjs';
 import { isInstant, localIso } from './local-time.mjs';
 import { nestedLines, readNote } from './note-lines.mjs';
-import { sessionIdOfTranscript } from './session-id.mjs';
 import { plainText } from './wife-found.mjs';
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MAIL_ADDRESS_PATTERN = /^[^\s@<>,]+@[^\s@<>,]+$/;
 const SHORT_LENGTH = 60;
-const FORGES = ['github', 'gitlab'];
-const AGENT_OUTCOMES = { ok: 'succeeded', fail: 'failed', check: 'blocked', partial: 'running' };
-// A partial run that ended stopped short of its goal; only its own end time says so, as a running one has a duration.
-const ENDED_PARTIAL_OUTCOME = 'blocked';
 const ALERT_SENDERS = { sentry: 'Sentry', pipeline: 'Pipeline', monitoring: 'Monitoring' };
+// Work Sentry mail never shows as an alert: the work gatherer counts it as a notification, and one it still reports is quiet.
+const QUIET_WORK_ALERT_KINDS = ['sentry'];
 const IMAP_REASON = 'Not read yet: its password needs your Windows Hello approval, so Unlock reads it at the desk.';
 // Projects targets are Orca's project names, which only the app reads; Plan and Health sentences target nothing.
 const UNCHECKED_TARGET_CHAPTERS = ['projects'];
@@ -50,13 +46,6 @@ const REMOVING_ACTIONS = ['move', 'delete'];
 const CHECKBOX_ACTIONS = ['done', 'progress'];
 const SEEN = { kind: 'seen' };
 const SNOOZE = { kind: 'snooze' };
-// A card state that needs a decision, with the options suggested until the session judges the item. The app
-// always offers Snooze and Dismiss, so a list with a real suggestion does not repeat them.
-const CODE_STATE_OPTIONS = {
-  ready: [{ kind: 'action', label: 'Merge', icon: 'git-merge', execution: { kind: 'merge' } }],
-  failing: [{ kind: 'action', label: 'Rerun', icon: 'rotate-ccw', execution: { kind: 'rerun' } }],
-  review: [{ kind: 'action', label: 'Review today', icon: 'eye', execution: { kind: 'reminder' } }],
-};
 // The judgement's value for an item whose default options or capture suggestion stand.
 const ACCEPT_DEFAULT = 'default';
 const OPTION_LABELS = { snooze: 'Snooze', seen: 'Dismiss', reply: 'Reply', event: 'Event', task: 'Task' };
@@ -97,8 +86,6 @@ if (!DAY_PATTERN.test(day) || !Array.isArray(start?.calendarDays)) {
 }
 const personal = gathererResult(await readJson(join(dayDirectory, 'sources', 'personal.json')), 'personal');
 const work = gathererResult(await readJson(join(dayDirectory, 'sources', 'work.json')), 'work');
-const brief = await readJson(join(dayDirectory, 'brief.json'));
-const repositories = await readJson(join(dayDirectory, 'sources', 'repos.json'));
 // The document sits in <home>/work/morning-brief/<day>; the bookmarks bridge writes <home>/work/bookmarks.
 const capture = await readJson(join(dayDirectory, '..', '..', 'bookmarks', 'capture.json'));
 const judgement = (await readJson(join(dayDirectory, JUDGEMENT_FILE))) ?? {};
@@ -113,7 +100,6 @@ const offeredWishlists = wishlistsSource?.status === 'read' && Array.isArray(wis
 const vaultDirectory = process.env.MPX_OBSIDIAN_VAULT;
 const noteLineCache = new Map();
 const mailPeopleByItemId = new Map();
-const codeLeftOut = [];
 const capturedBookmarkIds = new Set((capture?.bookmarks ?? []).map((bookmark) => String(bookmark.id)));
 // The app lists the bookmarks of the reading folder under News > Saved by itself, so the brief never judges them.
 const READING_FOLDER = 'AI reading';
@@ -130,18 +116,6 @@ function gathererResult(record, name) {
   if (!record) return { data: undefined, status: 'not-read', reason: `The ${name} gatherer left no result.` };
   if (record.status !== 'ok') return { data: undefined, status: 'not-read', reason: record.reason ?? `The ${name} gatherer failed.` };
   return { data: record.data ?? {}, status: 'read', reason: null };
-}
-
-function briefChapter(type) {
-  return brief?.chapters?.find((chapter) => chapter.type === type);
-}
-
-function briefChapterSource(name, type) {
-  if (!brief) return { name, status: 'not-read', reason: 'The session wrote no brief.json.' };
-  const chapter = briefChapter(type);
-  if (!chapter) return { name, status: 'not-read', reason: `brief.json has no ${type} chapter.` };
-  if (chapter.status === 'unavailable') return { name, status: 'not-read', reason: text(chapter.detail) || 'The area was unavailable.' };
-  return { name, status: 'read', reason: null };
 }
 
 function triageSource() {
@@ -296,7 +270,7 @@ function alertOf(alert) {
   return Object.hasOwn(ALERT_SENDERS, alert.kind) && project ? { kind: alert.kind, project } : null;
 }
 
-function connectorMailbox(id, label, result) {
+function connectorMailbox(id, label, result, quietAlertKinds = []) {
   const data = result.data ?? {};
   const primaryCalendar = (data.calendars ?? []).find((calendar) => calendar.primary)?.id;
   const items = [];
@@ -317,7 +291,7 @@ function connectorMailbox(id, label, result) {
     const from = ALERT_SENDERS[alert.kind] ?? 'Alert';
     const subject = text(alert.title) || 'Alert';
     const receivedAt = text(alert.last) || text(alert.first);
-    if (alert.resolved) {
+    if (alert.resolved || quietAlertKinds.includes(alert.kind)) {
       quiet.push(quietMail({ from, received: receivedAt, subject }));
       continue;
     }
@@ -355,7 +329,7 @@ function imapMailbox(mailbox) {
 }
 
 function mailChapter(imapMailboxes) {
-  const mailboxes = [connectorMailbox('personal', 'Personal', personal), connectorMailbox('work', 'Work', work), ...imapMailboxes];
+  const mailboxes = [connectorMailbox('personal', 'Personal', personal), connectorMailbox('work', 'Work', work, QUIET_WORK_ALERT_KINDS), ...imapMailboxes];
   return { narration: narrationOf('mail'), mailboxes };
 }
 
@@ -398,114 +372,6 @@ function slackChapter() {
   }
   const skippedCount = Number.isInteger(slack.skipped) && slack.skipped >= 0 ? slack.skipped : 0;
   return { narration: narrationOf('slack'), items, handled, skippedCount };
-}
-
-function codeChips(card) {
-  const chips = [];
-  if (card.state === 'ready') chips.push({ label: 'approved', tone: 'good' });
-  if (card.state === 'review') chips.push({ label: text(card.author) ? `review · ${text(card.author)}` : 'waiting for review', tone: 'neutral' });
-  const pipeline = card.pipeline ?? {};
-  if (pipeline.status === 'success') chips.push({ label: 'checks', tone: 'good' });
-  if (pipeline.status === 'failed') chips.push({ label: `${text(pipeline.job) || 'checks'} failed`, tone: 'bad' });
-  if (pipeline.status === 'running') chips.push({ label: 'checks running', tone: 'neutral' });
-  return chips;
-}
-
-const repositoryKey = (host, fullName) => `${host}/${fullName}`.toLowerCase();
-
-// The repository of a pull or merge request, read from its address: the host and the path before /pull/ or
-// /-/merge_requests/.
-function changeRepositoryKey(address) {
-  const url = URL.canParse(address) ? new URL(address) : undefined;
-  const fullName = url?.pathname.match(/^\/(.+?)\/(?:pull|-\/merge_requests)\/\d+/)?.[1];
-  return fullName ? repositoryKey(url.hostname, fullName) : undefined;
-}
-
-function activeRepositoryKeys() {
-  if (!Array.isArray(repositories?.repositories)) {
-    problems.push('No readable sources/repos.json, so Code shows only the reviews requested from you; run repos.mjs.');
-    return new Set();
-  }
-  return new Set(repositories.repositories.filter((repository) => repository.active === true && repository.remote)
-    .map((repository) => repositoryKey(repository.remote.host, repository.remote.fullName)));
-}
-
-function codeChapter() {
-  const items = [];
-  const merged = [];
-  const activeKeys = activeRepositoryKeys();
-  for (const project of briefChapter('work')?.data?.projects ?? []) {
-    const projectName = text(project.name) || text(project.id);
-    const cards = (project.cards ?? []).filter((card) => card.state === 'merged' || CODE_STATE_OPTIONS[card.state]);
-    if (!FORGES.includes(project.app)) {
-      if (cards.length) problems.push(`${projectName}: ${project.app} changes are left out; the app shows GitHub and GitLab.`);
-      continue;
-    }
-    for (const card of cards) {
-      const reference = { label: text(card.ref), link: link(card.url) };
-      if (!reference.label || !reference.link) continue;
-      if (card.reviewRequested !== true && !activeKeys.has(changeRepositoryKey(reference.link))) {
-        codeLeftOut.push(`${projectName} ${reference.label} ${reference.link}`);
-        continue;
-      }
-      const title = text(card.title) || reference.label;
-      if (card.state === 'merged') {
-        merged.push({ forge: project.app, projectName, reference, title });
-        continue;
-      }
-      items.push({
-        // The state is part of the id: a dismissed pull request returns once its state changes.
-        id: briefItemId('code', reference.link, card.state),
-        short: shorten(`${projectName} ${reference.label} ${title}`),
-        link: reference.link,
-        options: CODE_STATE_OPTIONS[card.state],
-        forge: project.app,
-        projectName,
-        reference,
-        title,
-        chips: codeChips(card),
-      });
-    }
-  }
-  return { narration: narrationOf('code'), items, merged };
-}
-
-function agentsChapter() {
-  const projectNames = new Map((brief?.projects ?? []).map((project) => [project.id, project.name]));
-  const items = [];
-  for (const run of briefChapter('overnight')?.data?.runs ?? []) {
-    const projectName = text(projectNames.get(run.project)) || text(run.project) || 'unknown';
-    const title = text(run.title) || 'Run';
-    const outcome = run.outcome === 'partial' && isInstant(run.endedAt) ? ENDED_PARTIAL_OUTCOME : AGENT_OUTCOMES[run.outcome];
-    const startedAt = isInstant(run.startedAt) ? run.startedAt : undefined;
-    if (!outcome || !startedAt) {
-      problems.push(`Overnight run "${title}" has no known outcome or no startedAt instant; left out.`);
-      continue;
-    }
-    const logTail = Array.isArray(run.logTail) ? run.logTail.filter((line) => typeof line === 'string') : [];
-    const sourceReference = text(run.session) || text(run.url) || `${projectName} ${new Date(startedAt).toISOString()} ${title}`;
-    const links = (Array.isArray(run.links) ? run.links : [])
-      .map((entry) => ({ label: text(entry?.label), link: link(entry?.link) }))
-      .filter((entry) => entry.label && entry.link);
-    const droppedLinkCount = (Array.isArray(run.links) ? run.links.length : 0) - links.length;
-    if (droppedLinkCount > 0) problems.push(`Overnight run "${title}" has ${plural(droppedLinkCount, 'link')} without a label or a valid address; left out.`);
-    items.push({
-      id: briefItemId('agent', sourceReference),
-      short: shorten(`${projectName}: ${title}`),
-      link: link(run.url),
-      options: [SEEN],
-      projectName,
-      title,
-      outcome,
-      startedAt,
-      endedAt: outcome !== 'running' && isInstant(run.endedAt) ? run.endedAt : null,
-      logTail,
-      // A run names its session by sessionId; a run written before carries only the transcript path as `session`.
-      sessionId: text(run.sessionId) || sessionIdOfTranscript(text(run.session)) || null,
-      links,
-    });
-  }
-  return { narration: narrationOf('agents'), items, quiet: judgement.quietRuns ?? [] };
 }
 
 // The captures triage.mjs listed whose line still stands in its note, each with its heading path and nested lines.
@@ -553,15 +419,17 @@ function newsSources() {
   });
 }
 
-// The digest's picks, each a link with its summary; without a digest the top-scored story leads and each release
-// source's newest release follows, all without a summary.
+// The digest's picks, each a link with its summary; without a digest the top-scored candidate of each source but the
+// release feeds, the first leading, all without a summary.
 function newsPicks(candidates) {
-  if (newsDigest?.status === 'ok') return [[newsDigest.lead, 'lead'], ...(newsDigest.releases ?? []).map((pick) => [pick, 'release'])];
+  if (newsDigest?.status === 'ok') return [[newsDigest.lead, 'lead'], ...(newsDigest.stories ?? []).map((pick) => [pick, 'story'])];
   problems.push(`${newsDigest ? `The news digest failed (${newsDigest.reason})` : 'No news digest was written'}; the news chapter has its picks without summaries.`);
-  const lead = candidates.filter((candidate) => Number.isInteger(candidate.score)).sort((left, right) => right.score - left.score)[0];
-  const releaseSources = new Set();
-  const releases = candidates.filter((candidate) => candidate.kind === 'release' && !releaseSources.has(candidate.source) && releaseSources.add(candidate.source));
-  return [[lead, 'lead'], ...releases.map((candidate) => [candidate, 'release'])];
+  const pickedSources = new Set();
+  const [lead, ...stories] = candidates.filter((candidate) => candidate.kind !== 'release')
+    .sort((left, right) => (right.score ?? -1) - (left.score ?? -1))
+    .filter((candidate) => !pickedSources.has(candidate.source) && pickedSources.add(candidate.source))
+    .slice(0, 1 + NEWS_STORY_LIMIT);
+  return [[lead, 'lead'], ...stories.map((candidate) => [candidate, 'story'])];
 }
 
 const countOrNull = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
@@ -676,8 +544,6 @@ function itemLists(document) {
   return [
     ...(chapters.mail?.mailboxes ?? []).map((mailbox) => [`mail ${mailbox.id}`, mailbox.items]),
     ['slack', chapters.slack?.items],
-    ['code', chapters.code?.items],
-    ['agents', chapters.agents?.items],
     ['capture notes', chapters.capture?.notes],
     ['capture bookmarks', chapters.capture?.bookmarks],
     ['wife', chapters.wife?.requests],
@@ -708,7 +574,7 @@ async function isStillCurrent(listName, item) {
 }
 
 // A mail thread whose message arrived after its dismissal returns; any other dismissed item stays out, as its id names
-// one message, one state of a pull request or one run.
+// one message.
 function hasNewsSince(item, dismissedAt) {
   return dismissedAt !== null && isInstant(item.receivedAt) && Date.parse(item.receivedAt) > Date.parse(dismissedAt);
 }
@@ -813,8 +679,6 @@ const document = {
     { name: 'Personal Gmail and Calendar', status: personal.status, reason: personal.reason },
     { name: 'Work Slack, Gmail and Calendar', status: work.status, reason: work.reason },
     ...imapMailboxes.map((mailbox) => ({ name: `${mailbox.label} mail`, status: mailbox.status, reason: mailbox.reason })),
-    briefChapterSource('Merge requests', 'work'),
-    briefChapterSource('Overnight runs', 'overnight'),
     triageSource(),
     captureSource(),
     ...newsSources(),
@@ -826,8 +690,6 @@ const document = {
     ...(wifeSource ? { wife: wifeChapter() } : {}),
     mail: mailChapter(imapMailboxes),
     slack: slackChapter(),
-    code: codeChapter(),
-    agents: agentsChapter(),
     capture: await captureChapter(),
     projects: { narration: narrationOf('projects') },
     plan: { narration: narrationOf('plan'), reminders: judgement.reminders ?? [] },
@@ -893,7 +755,6 @@ const report = [
   `Wrote ${documentPath}`,
   outcomeReport,
   `Items:\n${itemLines.join('\n') || '  none'}`,
-  `Left out of Code (not an active repository in sources/repos.json):\n${codeLeftOut.map((change) => `  ${change}`).join('\n') || '  none'}`,
   ...(document.chapters.news ? [`News:\n${document.chapters.news.items.map((item) => `  ${item.id}  ${item.kind}: ${item.title} (${item.source})`).join('\n') || '  none'}`] : []),
   `Items without judgement (judge each in daily-brief.judgement.json, or "${ACCEPT_DEFAULT}" to accept the default shown):\n${unjudgedItemLines.join('\n') || '  none'}`,
   `Bookmarks without judgement:\n${unjudgedBookmarks.join('\n') || '  none'}`,

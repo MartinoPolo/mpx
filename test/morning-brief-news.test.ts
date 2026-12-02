@@ -62,7 +62,7 @@ const FRONT_PAGE = {
 const LEAD_LINK = 'https://vendor.example/news/model-nine';
 const RELEASE_LINK = 'https://github.com/example/tool/releases/tag/v1.2.0';
 const SANDBOX_LINK = 'https://sandbox.example/';
-const NEWER_RELEASE_LINK = 'https://github.com/example/tool/releases/tag/v1.2.1';
+const ASK_LINK = 'https://news.ycombinator.com/item?id=3';
 
 // Stands in for the headless session: it records its arguments and answers as FAKE_MODEL_SCENARIO says, attempt by attempt.
 const FAKE_MODEL = String.raw`
@@ -71,12 +71,16 @@ const prompt = readFileSync(0, 'utf8');
 const log = process.env.FAKE_MODEL_LOG;
 const attempt = readFileSync(log, 'utf8').split('\n').filter(Boolean).length + 1;
 appendFileSync(log, JSON.stringify({ args: process.argv.slice(2), prompt }) + '\n');
-const valid = { lead: { link: '${LEAD_LINK}', summary: 'A faster model for coding agents.' }, releases: [{ link: '${RELEASE_LINK}', summary: 'Hooks run in parallel.' }], narration: { text: 'Model Nine leads.', links: ['${LEAD_LINK}'] } };
+const valid = { lead: { link: '${LEAD_LINK}', summary: 'A faster model for coding agents.' }, stories: [{ link: '${SANDBOX_LINK}', summary: 'An open sandbox for running agents.' }], narration: { text: 'Model Nine leads.', links: ['${LEAD_LINK}'] } };
 const answers = {
   valid: [valid],
   unknown: [{ ...valid, lead: { link: 'https://invented.example/', summary: 'Invented.' } }, { ...valid, lead: { link: 'https://invented.example/', summary: 'Invented.' } }],
   'malformed-then-valid': ['I could not decide.', valid],
-  'two-versions': [{ ...valid, releases: [{ link: '${RELEASE_LINK}', summary: 'Hooks run in parallel.' }, { link: '${NEWER_RELEASE_LINK}', summary: 'Fixes parallel hooks; follows 1.2.0.' }], narration: { text: 'Model Nine leads, and Tool shipped twice.', links: ['${LEAD_LINK}', '${RELEASE_LINK}'] } }],
+  'beyond-the-limits': [
+    { ...valid, stories: [...valid.stories, { link: '${ASK_LINK}', summary: 'How people review model output.' }, { link: '${RELEASE_LINK}', summary: 'Hooks run in parallel.' }] },
+    { ...valid, narration: { text: 'Model Nine leads, and a sandbox opened.', links: ['${LEAD_LINK}', '${SANDBOX_LINK}'] } },
+  ],
+  'stories-without-lead': [{ ...valid, lead: null, narration: null }, { ...valid, lead: null, narration: null }],
 }[process.env.FAKE_MODEL_SCENARIO];
 const answer = answers[attempt - 1];
 process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: typeof answer === 'string' ? answer : JSON.stringify(answer), total_cost_usd: 0.002, usage: { input_tokens: 1200, cache_read_input_tokens: 0 } }));
@@ -122,7 +126,7 @@ async function withFixture<Result>(use: (fixture: Fixture) => Promise<Result>): 
     await writeFile(join(fixture.dayDirectory, 'start.json'), JSON.stringify({
       date: DAY, since: '2026-11-17T06:00:00Z', until: '2026-11-18T06:00:00Z', calendarDays: ['2026-11-17', DAY, '2026-11-19'],
     }));
-    await writeFile(join(home, 'work', 'morning-brief', 'taste.md'), '# Taste\n\n## News\n\n- Model releases over business stories.\n');
+    await writeFile(join(home, 'work', 'morning-brief', 'taste.md'), '# Taste\n\n## News\n\n- Security incidents over funding rounds.\n');
     await writeFile(fixture.sourcesFile, JSON.stringify({
       timeoutSeconds: 1,
       candidatesPerSource: 5,
@@ -207,6 +211,18 @@ test('the feeds give candidates from the window, and a dead source leaves the re
   });
 });
 
+test('a feed whose entries are all excluded titles is read, not dead', async () => {
+  await withFixture(async (fixture) => {
+    const settings = JSON.parse(await readFile(fixture.sourcesFile, 'utf8'));
+    settings.sources = settings.sources.filter((source: { name: string }) => source.name === 'Tool').map((source: object) => ({ ...source, excludeTitles: 'v1' }));
+    await writeFile(fixture.sourcesFile, JSON.stringify(settings));
+    const { exitCode } = await gatherNews(fixture);
+    assert.equal(exitCode, 0);
+    const news = await readJson(join(fixture.dayDirectory, 'sources', 'news.json'));
+    assert.deepEqual([news.sources, news.candidates], [[{ name: 'Tool', status: 'read', reason: null, candidateCount: 0 }], []]);
+  });
+});
+
 test('the digest picks candidates in one run without tools, and the document writes the news chapter', { skip: appSkip }, async () => {
   await withFixture(async (fixture) => {
     await gatherNews(fixture);
@@ -217,15 +233,16 @@ test('the digest picks candidates in one run without tools, and the document wri
     assert.deepEqual(run.args.slice(run.args.indexOf('--tools'), run.args.indexOf('--tools') + 3), ['--tools', '', '--strict-mcp-config']);
     assert.ok(!run.args.includes('--connectors') && !run.args.includes('--allowedTools'));
     assert.equal(run.args[run.args.indexOf('--model') + 1], 'haiku');
-    assert.match(run.prompt, /Model releases over business stories/, 'the taste reaches the digest');
+    assert.match(run.prompt, /Security incidents over funding rounds/, 'the taste reaches the digest');
     assert.match(run.prompt, new RegExp(LEAD_LINK));
+    assert.match(run.args.join(' '), /Routine changelogs, minor tool or version releases/, 'the system prompt keeps changelogs out');
 
     const { exitCode, stdout, document } = await writeDocument(fixture, process.env.MPX_PROJECTS);
-    const [leadId, releaseId] = [await idOf(LEAD_LINK), await idOf(RELEASE_LINK)];
+    const [leadId, storyId] = [await idOf(LEAD_LINK), await idOf(SANDBOX_LINK)];
     assert.deepEqual(Object.keys(document.chapters).slice(-3), ['plan', 'news', 'health']);
     assert.deepEqual(document.chapters.news.items, [
       { id: leadId, kind: 'lead', title: 'Introducing Model Nine', summary: 'A faster model for coding agents.', source: 'Vendor', link: LEAD_LINK, publishedAt: '2026-11-17T16:00:00.000Z', score: null, commentCount: null },
-      { id: releaseId, kind: 'release', title: 'Tool v1.2.0', summary: 'Hooks run in parallel.', source: 'Tool', link: RELEASE_LINK, publishedAt: '2026-11-17T18:00:00.000Z', score: null, commentCount: null },
+      { id: storyId, kind: 'story', title: 'Show HN: An open agent sandbox', summary: 'An open sandbox for running agents.', source: 'Hacker News', link: SANDBOX_LINK, publishedAt: '2026-11-17T12:00:00.000Z', score: 412, commentCount: 120 },
     ]);
     assert.deepEqual(document.chapters.news.narration, [{ text: 'Model Nine leads.', targets: [leadId] }]);
     assert.deepEqual(document.sources.filter((source: { name: string }) => source.name.startsWith('AI news')).map((source: { name: string; status: string }) => [source.name, source.status]), [
@@ -252,7 +269,7 @@ test('a digest naming an unknown link is refused, and the failed digest still gi
     const { exitCode, stdout, document } = await writeDocument(fixture, process.env.MPX_PROJECTS);
     assert.deepEqual(document.chapters.news.items.map((item: { kind: string; link: string; summary: string | null }) => [item.kind, item.link, item.summary]), [
       ['lead', SANDBOX_LINK, null],
-      ['release', RELEASE_LINK, null],
+      ['story', LEAD_LINK, null],
     ]);
     assert.deepEqual(document.chapters.news.narration, []);
     assert.match(stdout, /The news digest failed \(the answer was refused twice/);
@@ -271,28 +288,20 @@ test('a malformed answer is retried once', async () => {
   });
 });
 
-test('the digest keeps one release per product, the newest', async () => {
+test('the digest refuses more stories than allowed, a narration beyond the lead and stories without a lead', async () => {
   await withFixture(async (fixture) => {
-    const release = (version: string, link: string, publishedAt: string) => ({
-      source: 'Tool', app: 'claude', kind: 'release', title: `Tool ${version}`, link, publishedAt, score: null, commentCount: null, excerpt: '',
-    });
-    await writeFile(join(fixture.dayDirectory, 'sources', 'news.json'), JSON.stringify({
-      window: { since: '2026-11-17T06:00:00Z', until: '2026-11-18T06:00:00Z' },
-      sources: [],
-      candidates: [
-        release('v1.2.1', NEWER_RELEASE_LINK, '2026-11-17T22:00:00.000Z'),
-        release('v1.2.0', RELEASE_LINK, '2026-11-17T18:00:00.000Z'),
-        { source: 'Vendor', app: 'openai', kind: 'news', title: 'Introducing Model Nine', link: LEAD_LINK, publishedAt: '2026-11-17T16:00:00.000Z', score: null, commentCount: null, excerpt: '' },
-      ],
-    }));
-    const digest = await digestNews(fixture, 'two-versions');
-    assert.equal(digest.exitCode, 0, digest.stdout);
-    const [run] = await modelRuns(fixture);
-    assert.match(run.args.join(' '), /at most one release per product/);
+    await gatherNews(fixture);
+    const overLimits = await digestNews(fixture, 'beyond-the-limits');
+    assert.equal(overLimits.exitCode, 2);
+    const [, retry] = await modelRuns(fixture);
+    assert.match(retry.prompt, /refused because stories must be a list of at most 2/);
     const record = await readJson(join(fixture.dayDirectory, 'sources', 'news-digest.json'));
-    assert.deepEqual(record.releases, [{ link: NEWER_RELEASE_LINK, summary: 'Fixes parallel hooks; follows 1.2.0.' }]);
-    assert.deepEqual(record.narration.links, [LEAD_LINK, NEWER_RELEASE_LINK], 'the sentence names the release that stays');
-    assert.match(digest.stdout, /Left out Tool v1\.2\.0, as Tool v1\.2\.1 is newer\./);
+    assert.match(record.reason, /last because the narration names a link that is not the lead$/);
+
+    await writeFile(fixture.modelLog, '');
+    const withoutLead = await digestNews(fixture, 'stories-without-lead');
+    assert.equal(withoutLead.exitCode, 2);
+    assert.match((await readJson(join(fixture.dayDirectory, 'sources', 'news-digest.json'))).reason, /last because stories need a lead$/);
   });
 });
 

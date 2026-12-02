@@ -66,7 +66,7 @@ function entryLink(block) {
   return href ? decodeEntities(href) : firstElement(block, ['link']);
 }
 
-function feedEntries(feedText, source) {
+function feedEntries(feedText) {
   const blocks = feedText.match(/<(item|entry)\b[^>]*>[\s\S]*?<\/\1>/g) ?? [];
   return blocks.map((block) => {
     const published = Date.parse(firstElement(block, ['pubDate', 'published', 'updated', 'dc:date']));
@@ -78,7 +78,7 @@ function feedEntries(feedText, source) {
       commentCount: null,
       excerpt: firstElement(block, ['description', 'summary', 'content', 'content:encoded']).slice(0, settings.excerptCharacters),
     };
-  }).filter((entry) => !source.excludeTitles || !new RegExp(source.excludeTitles, 'i').test(entry.title));
+  });
 }
 
 function hackerNewsEntries(answerText) {
@@ -148,13 +148,14 @@ async function readSource(source) {
   }
   let entries;
   try {
-    entries = reader(answerText, source);
+    entries = reader(answerText);
   } catch (error) {
     return { ...listing, status: 'dead', reason: `unreadable answer from ${source.url}: ${error.message}`, entries: [] };
   }
   if (entries.length === 0) return { ...listing, status: 'dead', reason: `${source.url} lists no entries`, entries: [] };
   const inWindow = entries.filter((entry) => entry.title && URL.canParse(entry.link) && isInWindow(entry))
     .filter((entry) => !source.aiTitlesOnly || keywordPattern.test(entry.title))
+    .filter((entry) => !source.excludeTitles || !new RegExp(source.excludeTitles, 'i').test(entry.title))
     .sort((left, right) => (right.score ?? 0) - (left.score ?? 0) || Date.parse(right.publishedAt) - Date.parse(left.publishedAt))
     .slice(0, source.limit ?? settings.candidatesPerSource)
     .map((entry) => ({ ...entry, title: headline(entry, source) }));

@@ -8,6 +8,8 @@ Window: %SINCE% to %UNTIL%. Today is %TODAY%.
    - Directed at me: mentions of my user ID, direct messages, group DMs, and `#team-e` threads
      that ask the team something. For each, read the thread and decide whether I already answered
      or acted (my reply, my reaction, or a later message that resolves it).
+   - Skip every `#team-e` thread that asks for a code review (a merge or pull request to review),
+     even one that mentions me, and count it in `skipped`.
    - Interesting: up to five threads from `#d-ai`, `#general`, `#devel`, `#devel-news` and other
      channels I am in, chosen for decisions, releases, useful AI or tooling tips. Skip bots, joins,
      routine stand-up and alert traffic, and service operations: maintenance, upgrades, migrations,
@@ -19,9 +21,10 @@ Window: %SINCE% to %UNTIL%. Today is %TODAY%.
      reacted.
 2. Work mail. Search inbox threads received in the window and classify them:
    - `act`: a person asks something of me, a review request, a deadline.
-   - `alert`: a Sentry issue, a failed pipeline or job, or a monitoring alert. Group repeats of the
-     same issue or pipeline; note its project or repository and whether a later mail shows it fixed.
-   - `notification`: everything else automated; count it by sender and list it in `quiet`.
+   - `alert`: a failed pipeline or job, or a monitoring alert. Group repeats of the same pipeline or
+     alert; note its project or repository and whether a later mail shows it fixed.
+   - `notification`: everything else automated, Sentry mail included; count it by sender and list it
+     in `quiet`.
    Read every `act` thread: from its newest message not sent by me take `messageId`, `received`, the
    sender's `fromAddress`, and `otherRecipients`, the message's other To and Cc recipients except
    me as `Name <address>`. Each alert takes `messageId` and `url` from its group's newest mail: a
@@ -49,7 +52,7 @@ Answer with one JSON object and nothing else:
     "fromAddress": "sender's address", "otherRecipients": ["Name <address>"], "subject": "", "snippet": "Gmail's snippet",
     "summary": "", "received": "ISO with offset",
     "url": "https://mail.google.com/mail/?authuser=<my address>#all/<threadId>" }],
-  "alerts": [{ "kind": "sentry|pipeline|monitoring", "project": "", "title": "", "count": 1,
+  "alerts": [{ "kind": "pipeline|monitoring", "project": "", "title": "", "count": 1,
     "first": "ISO with offset", "last": "ISO with offset", "resolved": false, "messageId": "",
     "url": "https://mail.google.com/mail/?authuser=<my address>#all/<threadId>" }],
   "notifications": [{ "sender": "", "count": 0 }],

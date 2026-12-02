@@ -1,9 +1,9 @@
 ---
 name: morning-brief
 description:
-  'Builds the daily brief document the Alfred control center shows: calendar, mail, Slack, merge
-  requests, overnight runs, Obsidian captures and AI news since the last brief, each item with a
-  judged suggestion and the chapters with narration'
+  'Builds the daily brief document the Alfred control center shows: calendar, mail, Slack, Obsidian
+  captures and AI news since the last brief, each item with a judged suggestion and the chapters
+  with narration'
 argument-hint: '[--no-state] [--rebuild]'
 triggers:
   morning brief; morning summary; daily brief
@@ -26,16 +26,16 @@ center, which carries them out ([Connector run](#connector-run) for the connecto
 
 `--no-state` builds without recording the brief as the last one (test runs): pass it to every
 `daily-brief.mjs` call. `--rebuild` rewrites the document of today's existing day folder: `wife.mjs`
-and `wishlists.mjs` of step 2 again, then steps 5 and 6 on its sources and `brief.json`.
+and `wishlists.mjs` of step 2 again, then steps 4 and 5 on its sources.
 
 ## Requirements
 
 Launched through `ccw` (or `cc`) so `MPX_ACTIVE_CONTENT_ROOT` is set; `MPX_AI_RETAINED` absolute; `node`,
-`bash` and `git` on PATH. Optional: `gh`, `glab` and `orca`. A missing optional tool makes only its part unavailable.
+`bash` and `git` on PATH. Optional: `gh` and `glab`. A missing optional tool makes only its part unavailable.
 
 ## Run
 
-Keep the turn open until step 6 is done: an Orca automation run closes its terminal, and every
+Keep the turn open until step 5 is done: an Orca automation run closes its terminal, and every
 process in it, as soon as the agent stops. Wait for background commands with a bounded foreground
 wait, never by ending the turn.
 
@@ -46,7 +46,8 @@ wait, never by ending the turn.
    - `node "<skill-dir>/scripts/gather.mjs" <dayDirectory> --since <since> --until <until>` runs
      one headless connector session per account ([personal](gatherers/personal.md): Gmail, with
      alerts from my own apps (Sentry, pipelines, monitoring), and Calendar;
-     [work](gatherers/work.md): Slack, Gmail, and Calendar once connected) and writes
+     [work](gatherers/work.md): Slack, Gmail with Sentry mail only counted as a notification, and
+     Calendar once connected) and writes
      `sources/personal.json` and `sources/work.json`, each `ok` with `data` or `unavailable` with
      `reason`. `--only personal|work` reruns one.
    - `node "<skill-dir>/scripts/repos.mjs" --since <since> --out <dayDirectory>/sources/repos.json`
@@ -54,7 +55,6 @@ wait, never by ending the turn.
      `web`) and `active`: a commit in the last month or an open task in its vault project note, as the
      control center's Projects page decides. One with local activity in the window carries its Git
      state.
-   - `node "<skill-dir>/scripts/sessions.mjs" --since <since> --until <until> --out <dayDirectory>/sources/sessions.json`
    - `node "<skill-dir>/scripts/triage.mjs" <dayDirectory>` writes `sources/triage.json`: every
      capture of `Ideas.md` and of the daily notes from the window's first day to today, an open
      bullet or task not nested under another list line, with its `id`, `notePath`, `line`,
@@ -64,11 +64,15 @@ wait, never by ending the turn.
    - `node "<skill-dir>/scripts/news.mjs" <dayDirectory>`, then
      `node "<skill-dir>/scripts/news-digest.mjs" <dayDirectory>`. The first reads the feeds of
      [news-sources.json](news-sources.json) without a model into `sources/news.json`: the window's
-     candidates and each source as read, dead or not read; never work around a dead source. The
-     digest is one run of the cheapest tier without tools (`--model`, default `haiku`) that picks the
-     lead and the new model releases (one per product, the newest) following `taste.md`, with
-     summaries and at most one narration sentence, into `sources/news-digest.json`. Exit code 2 from
-     either: continue.
+     candidates from AI news, analysis and vendor feeds, and each source as read, dead or not read;
+     never work around a dead source. The digest is one run of the cheapest tier without tools
+     (`--model`, default `haiku`) that judges the feed text as data, following `taste.md`. It picks
+     the `lead`, the day's most consequential AI story for a developer who works daily with AI agents
+     (industry, research, policy, security, how people use AI; a model launch only when genuinely
+     major), and up to two lesser `stories` on other topics; routine changelogs and minor tool
+     releases never qualify. Each pick gets a summary of what happened and why it matters, and the
+     lead at most one narration sentence, into `sources/news-digest.json`. Exit code 2 from either:
+     continue.
    - `node "<skill-dir>/scripts/wife.mjs" <dayDirectory>` starts Beeper (Alfred's
      `scripts/beeper.ps1 -Wait`) and reads, without a model, the wife's one-to-one chats that
      `$MPX_AI_RETAINED/morning-brief/wife.json` names (`participants`; `people` maps a wishlist's
@@ -78,19 +82,11 @@ wait, never by ending the turn.
      it names. Without `wife.json` the chapter is not read.
    - `node "<skill-dir>/scripts/wishlists.mjs" <dayDirectory>` lists the Přejeme si wishlists a gift
      can go to into `sources/wishlists.json`. Exit code 2 from either: continue.
-   - Reach the work Git hosts (GitLab, Gerrit; [provider routing]({{MPX_SHARED_INSTRUCTIONS}}/PROVIDER_ROUTING.md))
-     with a ten-second timeout. When they time out and OpenVPN GUI is installed, connect
-     `openvpn-gui --command connect <profile>` (profile `MORNING_BRIEF_VPN`, else the only one in
-     `%USERPROFILE%/OpenVPN/config`) and retry for up to two minutes. Still unreachable: ask me to
-     connect the VPN and wait up to five minutes, then go on with the work hosts unavailable.
-3. Launch one subagent per [area](#areas), in parallel. Give each the window, the day folder, its
-   input files, the read-only rule, and a ten-minute budget; each writes `sources/<area>.json` (the
-   triage area `sources/triage-judgement.json`) and returns one line. Bound every command with a
-   timeout. If subagents run in the background, wait in the foreground until every expected file
-   exists or the budget ends.
-4. When all are back, write `<dayDirectory>/brief.json` ([below](#briefjson)); a failed area is
-   written as unavailable.
-5. `node "<skill-dir>/scripts/daily-brief.mjs" <dayDirectory>` writes the
+3. Launch one subagent for the [triage](#triage). Give it the window, the day folder, its input
+   files, the read-only rule, and a ten-minute budget; it writes `sources/triage-judgement.json` and
+   returns one line. Bound every command with a timeout. If it runs in the background, wait in the
+   foreground until the file exists or the budget ends.
+4. `node "<skill-dir>/scripts/daily-brief.mjs" <dayDirectory>` writes the
    [document](#daily-briefjson) `daily-brief.json` and, unless `--no-state`, records the brief in
    `state.json` as the last one, so the next window starts where this one ended. It lists the items
    with their ids, then **Items without judgement** with each item's default, **Bookmarks without
@@ -102,60 +98,19 @@ wait, never by ending the turn.
    can fix is fixed. Exit code 2 means a chapter is still invalid or the validator could not run.
    This step is done when its summary reads `0 items and 0 bookmarks without judgement; the document
    is valid.` The narration is text only: the app voices a sentence when the user plays it.
-6. `powershell -NoProfile -File "<Alfred home>/scripts/beeper.ps1" -Stop`, also when an earlier step
+5. `powershell -NoProfile -File "<Alfred home>/scripts/beeper.ps1" -Stop`, also when an earlier step
    failed, so Beeper is off when the brief is finished; it quits only a Beeper `wife.mjs` started.
    Alfred's home is the parent folder of `MPX_AI_RETAINED`.
 
-## Areas
+## Triage
 
-- **Merge requests** (`repos.json`, `work.json` alerts). Query only the repositories `repos.json`
-  lists as `active`, each by its `remote` (for example `gh pr list --repo <fullName>`), and the open
-  changes in any repository that request my review, marked `reviewRequested`. Never search all of an
-  owner's or group's changes. Resolve each provider, Gerrit included, per
-  [provider routing]({{MPX_SHARED_INSTRUCTIONS}}/PROVIDER_ROUTING.md). Every MR, PR, Gerrit change
-  and local branch of those with activity in the window or open items, work and personal, becomes a
-  card whose `state` says where it stands: open and recently changed changes with review and pipeline
-  state, Orca worktrees, uncommitted or unpushed work. Approved and green MRs are `ready`; an
-  unaddressed failed pipeline makes its MR `failing`. Long-untouched dirty checkouts are no cards.
-- **Overnight runs**: work that kept running last night only, from my last prompt of the evening
-  to my first of the morning (`sessions.json` `away`), even when the window spans several days.
-  Sessions with `activeWhileAway` (long implementations, renders, AFK executions) and Orca automation
-  runs that did work in that gap; read their final reports for results. Routines are not reported:
-  skipped or scheduled runs that did nothing, and the brief's own runs. A run from a session carries
-  its `sessionId` and, from its `reportLinks`, the results worth opening (reports, clips, images,
-  pull requests) as `links` with short plain labels. A result to look at, such as a render, a clip
-  or screenshots, is always linked when the report links it.
-- **Obsidian triage** (`triage.json`): judgement only, the script chose the captures. Give every
-  capture a suggestion as [`notes`](#daily-briefjson) takes it, in `sources/triage-judgement.json`
-  (capture id to suggestion). Before suggesting work, check the vault and the active repositories:
-  one already filed, done, built or superseded is resolved, with the evidence as `because`.
+Obsidian triage (`triage.json`, `repos.json`) is judgement only: the script chose the captures. Give
+every capture a suggestion as [`notes`](#daily-briefjson) takes it, in `sources/triage-judgement.json`
+(capture id to suggestion). Before suggesting work, check the vault and the active repositories:
+one already filed, done, built or superseded is resolved, with the evidence as `because`.
 
 `$MPX_AI_RETAINED/morning-brief/taste.md`, when present, holds my preferences (whose calendars are
-whose, news taste); the main session, every area and the news digest follow it.
-
-## brief.json
-
-The session's data file for Code and Agents; [brief.sample.json](brief.sample.json) shows its shape.
-`projects` lists `id` and `name` of the projects the runs name. `chapters` holds one entry per
-area, its `type` `work` or `overnight` and its `data`; an area that failed
-has `status: "unavailable"` and its reason as `detail` instead, which the document lists as a source
-not read.
-
-- `work`: `data.projects`, each with `id`, `name`, `app` (`github` or `gitlab`; the document leaves
-  out other forges with a problem) and `cards`: `ref`, `title`, `state` (`local`, `draft`, `review`,
-  `ready`, `failing`, `merged`), `url` (the change's web address), `reviewRequested: true` on a
-  change that requests my review, `author` of a review, and `pipeline` (`status` `success`, `failed`
-  or `running`, and the failed `job`). The document shows the ready, review, failing and merged
-  cards whose `url` host and path name an active repository of `repos.json`, or that request my
-  review; it names each card it leaves out.
-- `overnight`: `data.runs`, each with `project` (a `projects` id), `outcome` (`ok`, `fail`,
-  `partial`, `check`), a terse `title` without the project name, `session` (its transcript `file`
-  from `sessions.json`, or the automation run's id), `sessionId` from `sessions.json` for a session's
-  run only (without it the document reads the id from the `session` transcript's name), `url` of
-  the single most useful result, `links` (`[{ "label", "link" }]`, every result worth opening; one
-  without a label or a valid address is left out with a problem), `startedAt` and `endedAt` (ISO
-  with offset; no end while it runs) and `logTail`, the last lines of its log or report. A run
-  without `startedAt` is left out.
+whose, news taste); the main session, the triage and the news digest follow it.
 
 ## daily-brief.json
 
@@ -163,16 +118,15 @@ The document the Alfred control center serves. Its contract, validator and sampl
 `packages/core/src/brief/` in `$MPX_PROJECTS/alfred-control-center`. `daily-brief.mjs` writes
 everything that comes from data: the calendar days and events from the gatherers, one mailbox per
 connector account (each mail with the `messageId` a saved draft replies to), Slack items with their
-permalinks, Code from the merge request cards, Agents from the overnight runs, the captures of
-`triage.json` whose line still stands in its note, each with its `heading` path and `nested` lines,
-News from `news.json` with the digest's picks and summaries (without a digest, the top-scored story and each release source's newest release, unsummarised),
+permalinks, the captures of `triage.json` whose line still stands in its note, each with its `heading` path and `nested` lines,
+News from `news.json` with the digest's lead and stories and their summaries (without a digest, the top-scored candidate of each source but the release feeds, the first as the lead and the next two as stories, unsummarised),
 Wife from `wife.json` with each request's default suggestion and the wishlists of `wishlists.json`
 (also the capture wishlists unless the judgement lists them), the
 sources, dead news sources as problems, and every item id, a hash of the item's source reference
-(`brief-id.mjs`; a pull request's with its state, a news item's link). Without `news.json` the
+(`brief-id.mjs`; a news item's link). Without `news.json` the
 document has no news chapter, and without `wife.json` no wife chapter. From the app's latest outcome it leaves out the `dismissed` items,
-unless a mail's newest message arrived after the dismissal (a Slack message, a pull request's state
-and a run never change, so they stay out), and the kept lines; brings back what it marks snoozed or
+unless a mail's newest message arrived after the dismissal (a Slack message never changes, so it
+stays out), and the kept lines; brings back what it marks snoozed or
 undecided; leaves the kept articles (`keptBookmarks`) unjudged; and prints its chapter feedback for
 you to follow.
 
@@ -187,23 +141,18 @@ apply:
   server names the account, `label`, `provider`, `account` its address). They are written as not
   read yet: their passwords need my Windows Hello approval, so they are read when I press Unlock in
   the brief at the desk ([Unlock run](#unlock-run)).
-- `options`: every mail, Slack, Code and Agents item id to what it suggests, in order, as the
+- `options`: every mail and Slack item id to what it suggests, in order, as the
   contract types them. The list replaces the default whole and needs one entry at least; `"default"`
   instead of a list, or of a capture's suggestion in `notes`, accepts the default the script prints
   beside the item. The app always shows Snooze and Dismiss (`seen`) and highlights the one listed, so
-  a list with a reply, event, task or action never ends with them; list one only when it is the
-  suggestion itself, alone. A pull request whose state changed gets a new id, so a rebuild drops the
-  judgement written for its old id, which the script reports. A `reply` draft wherever the sender waits
-  for an answer, in my voice and the thread's language (`subject` for mail, `where` for Slack); an
-  `event` or `task` where the message asks for one; on Code and Agents an `action` (`label`,
-  `icon` from the app's `ACTION_ICONS` in
-  `packages/ui/src/lib/components/blocks/decision-item/decision-group-icons.ts`, `execution`):
-  `merge`, `rerun`, `reminder` (a Plan row for me), or `session` (a new Orca session in
-  `projectName` running `prompt`). A mail reply's `to` names its recipients, or is left out for
+  a list with a reply, event or task never ends with them; list one only when it is the suggestion
+  itself, alone. A `reply` draft wherever the sender waits for an answer, in my voice and the
+  thread's language (`subject` for mail, `where` for Slack); an `event` or `task` where the message
+  asks for one. A mail reply's `to` names its recipients, or is left out for
   the sender; `daily-brief.mjs` writes each as `Name <address>` from the gathered message and
   reports a name it cannot address, which the app refuses until I add one. A Slack reply's `to`
   and `where` are only shown: it goes to the permalink's thread. An unjudged item keeps a default:
-  a mail ask snoozed, other messages and runs dismissed, a card Merge, Rerun or Review today.
+  a mail ask snoozed, other messages dismissed.
   Judge and narrate only what was read: a thread the gatherer could not read in full is said to be
   not read in full, never filled in.
 - `notes`: every capture id to a decisive suggestion I can accept with one click, read with its
@@ -233,7 +182,6 @@ apply:
   3 medium, 2 low; `due` a day or null. `action`: `checklist`; `done` for what is already done;
   `gifts` for a gift idea, with the chapter's `wishlistIds` it fits and `together` `shared` for one
   gift for several people, else `each`; `seen` for chat that asks nothing.
-- `quietRuns`: automations that ran fine and sessions closed in the window.
 - `reminders`: Plan reminders (`title`, `reason`, `link`, `due`), the home's additions such as
   deadlines and the monthly invoice. `link` points to the source whenever there is one: the Slack
   thread, the mail, the pull request, the vault note as an `obsidian://` link, or the `file:///`
@@ -243,10 +191,11 @@ apply:
   one short practical hint. Read each listed note yourself, without a subagent: what to try or watch
   given its check-ins, no diagnosis, and to see a doctor when it worsens over several days. Never
   quote a note. A hint for any other path is a problem and left out.
-- `narration`: per document chapter (`calendar`, `wife`, `mail`, `slack`, `code`, `agents`,
-  `capture`, `projects`, `plan`, `health`) an overview of at most two short sentences (`text`, `targets`)
+- `narration`: per document chapter (`calendar`, `wife`, `mail`, `slack`, `capture`, `projects`,
+  `plan`, `health`) an overview of at most two short sentences (`text`, `targets`)
   saying what matters, such as the event that shapes the day or how many messages wait;
-  none where nothing is worth saying. `news` speaks the digest's sentence unless you write one.
+  none where nothing is worth saying. `news` speaks the digest's sentence about the lead unless you
+  write one.
   `daily-brief.mjs` keeps the first two and reports the rest.
   Targets are item ids, mailbox ids or calendar days, and `[]` for a sentence about nothing shown,
   always on `plan` and `health`. On `projects` they are Orca's project names, exactly as the app's
