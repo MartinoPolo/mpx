@@ -211,6 +211,18 @@ test('the feeds give candidates from the window, and a dead source leaves the re
   });
 });
 
+test('a feed whose entries are all excluded titles is read, not dead', async () => {
+  await withFixture(async (fixture) => {
+    const settings = JSON.parse(await readFile(fixture.sourcesFile, 'utf8'));
+    settings.sources = settings.sources.filter((source: { name: string }) => source.name === 'Tool').map((source: object) => ({ ...source, excludeTitles: 'v1' }));
+    await writeFile(fixture.sourcesFile, JSON.stringify(settings));
+    const { exitCode } = await gatherNews(fixture);
+    assert.equal(exitCode, 0);
+    const news = await readJson(join(fixture.dayDirectory, 'sources', 'news.json'));
+    assert.deepEqual([news.sources, news.candidates], [[{ name: 'Tool', status: 'read', reason: null, candidateCount: 0 }], []]);
+  });
+});
+
 test('the digest picks candidates in one run without tools, and the document writes the news chapter', { skip: appSkip }, async () => {
   await withFixture(async (fixture) => {
     await gatherNews(fixture);
