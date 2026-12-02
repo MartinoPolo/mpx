@@ -8,6 +8,8 @@ Window: %SINCE% to %UNTIL%. Today is %TODAY%.
    - Directed at me: mentions of my user ID, direct messages, group DMs, and `#team-e` threads
      that ask the team something. For each, read the thread and decide whether I already answered
      or acted (my reply, my reaction, or a later message that resolves it).
+   - Skip every `#team-e` thread that asks for a code review (a merge or pull request to review),
+     even one that mentions me, and count it in `skipped`.
    - Interesting: up to five threads from `#d-ai`, `#general`, `#devel`, `#devel-news` and other
      channels I am in, chosen for decisions, releases, useful AI or tooling tips. Skip bots, joins,
      routine stand-up and alert traffic, and service operations: maintenance, upgrades, migrations,
