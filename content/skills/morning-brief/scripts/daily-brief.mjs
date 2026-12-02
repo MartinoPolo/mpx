@@ -702,11 +702,12 @@ function judgedWifeSuggestion(request, judged, wishlistIds) {
 }
 
 // The wife's requests wife.mjs read, each an item with its default suggestion, and the wishlists a gift can go to.
+// The contract requires request text, so a message of attachments only gets a placeholder like Slack's.
 function wifeChapter() {
   for (const failure of Array.isArray(wifeSource.failures) ? wifeSource.failures : []) problems.push(`Wife chats: ${failure}`);
   const sourceRequests = wifeStatus() === 'read' && Array.isArray(wifeSource.requests) ? wifeSource.requests : [];
   const requests = sourceRequests.map(({ links, ...request }) => ({
-    id: request.id, short: shorten(firstLineOf(request)), link: null, options: [], ...request, suggestion: defaultWifeSuggestion({ ...request, links }),
+    id: request.id, short: shorten(firstLineOf(request)), link: null, options: [], ...request, text: request.text || '(attachment only)', suggestion: defaultWifeSuggestion({ ...request, links }),
   }));
   return {
     narration: narrationOf('wife'),
