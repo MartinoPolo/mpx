@@ -15,9 +15,6 @@ const idScript = resolve('content/skills/morning-brief/scripts/brief-id.mjs');
 const DAY = '2026-11-18';
 const PERMALINK = 'https://example.slack.com/archives/C1/p1794779220000100?thread_ts=1794779220.000100&cid=C1';
 const APP_DIRECTORY = process.env.MPX_PROJECTS ? join(process.env.MPX_PROJECTS, 'alfred-control-center') : '';
-const RENDER_SESSION_ID = '6f1c2a9e-0b3d-4c7e-9a41-2d6f8e7b1c90';
-const RENDER_LOG_LINK = { label: 'Render log', link: 'file:///C:/render.log' };
-const RENDER_FRAME_LINK = { label: 'Last frame', link: 'file:///C:/out/frame 6.png' };
 
 type BriefDocument = { sources: { name: string; status: string; reason: string | null }[]; chapters: Record<string, any> };
 type Fixture = { home: string; dayDirectory: string; vault: string; data: string };
@@ -80,45 +77,6 @@ function workSource() {
   };
 }
 
-function sessionBrief() {
-  return {
-    projects: [{ id: 'videolab', name: 'videoLab' }],
-    chapters: [
-      { type: 'overnight', data: { runs: [
-        { project: 'videolab', outcome: 'fail', title: 'Proxy render', startedAt: '2026-11-18T03:10:00+01:00', endedAt: '2026-11-18T04:15:00+01:00', logTail: ['Disk D is full'], url: 'file:///C:/render.log',
-          sessionId: RENDER_SESSION_ID, links: [RENDER_LOG_LINK, { label: ' ', link: 'https://example.com/unlabelled' }, { label: 'Frames', link: 'not a link' }, 'file:///C:/bare.png', RENDER_FRAME_LINK] },
-        { project: 'videolab', outcome: 'partial', title: 'Staging', startedAt: '2026-11-17T23:30:00+01:00', session: 'C:/sessions/2026-11-17T22-00-00-000Z_staging-session.jsonl' },
-        { project: 'videolab', outcome: 'partial', title: 'Migration', startedAt: '2026-11-18T01:00:00+01:00', endedAt: '2026-11-18T02:40:00+01:00', session: 'orca-automation-run-17' },
-        { project: 'videolab', outcome: 'ok', title: 'No start time' },
-      ] } },
-      { type: 'work', data: { projects: [
-        { id: 'mpx', name: 'mpx', app: 'github', cards: [
-          { ref: '#218', title: 'Skill palette aliases', state: 'ready', url: 'https://github.com/owner/mpx/pull/218', pipeline: { status: 'success' } },
-          { ref: '#219', title: 'Work in progress', state: 'draft', url: 'https://github.com/owner/mpx/pull/219' },
-          { ref: '#216', title: 'Changelog skips merge commits', state: 'merged', url: 'https://github.com/owner/mpx/pull/216' },
-        ] },
-        { id: 'platform', name: 'platform', app: 'gerrit', cards: [{ ref: '4711', title: 'Fix', state: 'review', url: 'https://gerrit.example/c/4711' }] },
-      ] } },
-    ],
-  };
-}
-
-function repository(name: string, active: boolean, host: string, fullName: string) {
-  return { name, domain: 'personal', active, changedInWindow: false, remote: { forge: host === 'github.com' ? 'github' : 'gitlab', host, fullName, web: `https://${host}/${fullName}` } };
-}
-
-function repositoriesSource() {
-  return {
-    since: new Date(2026, 10, 17, 6).toISOString(),
-    activeSince: new Date(2026, 9, 19, 6).toISOString(),
-    repositories: [
-      repository('mpx', true, 'github.com', 'owner/mpx'),
-      repository('ui-components', true, 'gitlab.example.com', 'ui'),
-      repository('grovekeeper', false, 'github.com', 'owner/grovekeeper'),
-    ],
-  };
-}
-
 async function withFixture<Result>(use: (fixture: Fixture) => Promise<Result>): Promise<Result> {
   const home = await mkdtemp(join(tmpdir(), 'mpx-daily-brief-'));
   const fixture: Fixture = { home, dayDirectory: join(home, 'work', 'morning-brief', DAY), vault: join(home, 'vault'), data: join(home, 'data') };
@@ -131,8 +89,6 @@ async function withFixture<Result>(use: (fixture: Fixture) => Promise<Result>): 
     });
     await writeJson(join(fixture.dayDirectory, 'sources', 'personal.json'), personalSource());
     await writeJson(join(fixture.dayDirectory, 'sources', 'work.json'), workSource());
-    await writeJson(join(fixture.dayDirectory, 'sources', 'repos.json'), repositoriesSource());
-    await writeJson(join(fixture.dayDirectory, 'brief.json'), sessionBrief());
     await writeJson(join(home, 'work', 'bookmarks', 'capture.json'), {
       syncedAt: '2026-11-18T05:00:00Z',
       bookmarks: [
@@ -260,26 +216,6 @@ test('the document maps gathered data to the contract before any judgement', asy
     assert.equal(slack.skippedCount, 12);
     assert.match(stdout, /Slack message from Hermes in #devel has no permalink/);
 
-    const code = document.chapters.code;
-    assert.deepEqual(code.items.map((item: { id: string; reference: { label: string } }) => [item.id, item.reference.label]), [[await idOf('code', 'https://github.com/owner/mpx/pull/218', 'ready'), '#218']]);
-    assert.equal(code.items[0].options[0].execution.kind, 'merge');
-    assert.deepEqual(code.items[0].chips, [{ label: 'approved', tone: 'good' }, { label: 'checks', tone: 'good' }]);
-    assert.deepEqual(code.merged.map((change: { reference: { label: string } }) => change.reference.label), ['#216']);
-    assert.match(stdout, /platform: gerrit changes are left out/);
-
-    const [render, staging, migration] = document.chapters.agents.items;
-    assert.deepEqual([render.id, render.projectName, render.outcome, render.logTail], [await idOf('agent', 'file:///C:/render.log'), 'videoLab', 'failed', ['Disk D is full']]);
-    assert.deepEqual([render.startedAt, render.endedAt], ['2026-11-18T03:10:00+01:00', '2026-11-18T04:15:00+01:00']);
-    assert.deepEqual([render.link, render.sessionId, render.links], ['file:///C:/render.log', RENDER_SESSION_ID, [RENDER_LOG_LINK, RENDER_FRAME_LINK]]);
-    assert.match(stdout, /Overnight run "Proxy render" has 3 links without a label or a valid address; left out\./);
-    assert.equal(staging.id, await idOf('agent', 'C:/sessions/2026-11-17T22-00-00-000Z_staging-session.jsonl'));
-    assert.deepEqual([staging.sessionId, staging.links], ['staging-session', []], 'without a sessionId, the id comes from the transcript name');
-    assert.deepEqual([migration.sessionId, migration.links], [null, []], 'an automation run has no session id');
-    assert.deepEqual([staging.outcome, staging.endedAt], ['running', null], 'a partial run without an end is still running');
-    assert.deepEqual([migration.outcome, migration.endedAt], ['blocked', '2026-11-18T02:40:00+01:00'], 'a partial run that ended stopped short');
-    assert.equal(document.chapters.agents.items.length, 3);
-    assert.match(stdout, /Overnight run "No start time" has no known outcome or no startedAt instant; left out\./);
-
     const capture = document.chapters.capture;
     assert.deepEqual(capture.notes, await Promise.all(['buy present sam 🔼', 'what would a weekly brief need?', 'call the plumber'].map(async (lineText) => ({
       id: await idOf('note', 'Daily/2026-11-18.md', lineText), notePath: 'Daily/2026-11-18.md', lineText, heading: ['Dump'], nested: [],
@@ -290,9 +226,8 @@ test('the document maps gathered data to the contract before any judgement', asy
     assert.match(stdout, /Bookmarks without judgement:\n {2}1001 {2}Headlamp/);
     assert.doesNotMatch(stdout, /Agent essay|Model notes/, 'the app lists the reading folder under News > Saved itself');
     assert.match(stdout, new RegExp(`Items without judgement[^\\n]*:\\n {2}mail personal:\\n {4}${await idOf('mail', 'thread-vat')} {2}Accountant: VAT draft {2}\\[default: Snooze\\]\\n {2}mail work:\\n {4}mail-[0-9a-f]{12} {2}Pipeline: Build failed on main {2}\\[default: Dismiss\\]\\n`));
-    assert.match(stdout, / {4}code-[0-9a-f]{12} {2}mpx #218 Skill palette aliases {2}\[default: Merge\]\n/);
     assert.match(stdout, /\n {2}capture notes:\n {4}note-[0-9a-f]{12} {2}buy present sam 🔼 {2}\[under Dump\] {2}\[default: keep\]\n/);
-    assert.match(stdout, /Summary: 10 items and 2 bookmarks without judgement; the document is not valid\. No narration: calendar, mail, slack, code, agents, capture, projects, plan, health\.\n?$/);
+    assert.match(stdout, /Summary: 6 items and 2 bookmarks without judgement; the document is not valid\. No narration: calendar, mail, slack, capture, projects, plan, health\.\n?$/);
     assert.ok(document.sources.every((source) => source.status === 'read'));
   });
 });
@@ -321,7 +256,7 @@ test('the judgement adds options, suggestions, bookmarks, mailboxes without a co
     assert.match(stdout, /calendar narration has 3 sentences; kept the first two, cut "Yesterday ended on the night train\."/);
     assert.match(stdout, /The judgement narrates chapters the document does not have: triage\./);
     assert.deepEqual(document.chapters.capture.notes.find((note: { id: string }) => note.id === weeklyId).suggestion.action, 'research');
-    assert.match(stdout, /Summary: 7 items and 1 bookmark without judgement; the document is not valid\. No narration: code, agents, capture, projects, plan, health\./);
+    assert.match(stdout, /Summary: 3 items and 1 bookmark without judgement; the document is not valid\. No narration: capture, projects, plan, health\./);
 
     assert.deepEqual(document.chapters.calendar.calendars.at(-1), { id: 'wife', name: 'Kája' });
     assert.deepEqual(document.chapters.calendar.days[2].allDay, [{ title: 'Name day', calendar: 'wife', link: null }]);
@@ -340,7 +275,7 @@ test('the judgement adds options, suggestions, bookmarks, mailboxes without a co
     assert.match(stdout, /slack narration targets nothing on the page: slack-unknown/);
     assert.doesNotMatch(stdout, /mail narration targets nothing/);
 
-    const itemIds = (run: BriefDocument) => ['slack', 'code', 'agents'].flatMap((name) => run.chapters[name].items.map((item: { id: string }) => item.id));
+    const itemIds = (run: BriefDocument) => [...run.chapters.mail.mailboxes.flatMap((entry: { items: unknown[] }) => entry.items), ...run.chapters.slack.items].map((item: { id: string }) => item.id);
     assert.deepEqual(itemIds(document), itemIds(before.document), 'a rebuilt document keeps its ids');
   });
 });
@@ -381,7 +316,7 @@ test('the report lists move destinations and the capture suggestions the app wou
     assert.deepEqual(noteOf('crawl every receipt').suggestion, tokenBurnMove);
     assert.equal(noteOf('plain and judged done').suggestion.action, 'done', 'the session\'s judgement replaces the triage area\'s');
     assert.equal(noteOf('harvest the old photos'), undefined, 'the token burn ideas are not triaged');
-    assert.match(stdout, /Summary: 7 items and 2 bookmarks without judgement;/);
+    assert.match(stdout, /Summary: 3 items and 2 bookmarks without judgement;/);
     assert.match(stdout, /plan narration targets nothing on the page: invoice \(its sentences target \[\]\)/);
     assert.equal(await readFile(join(fixture.dayDirectory, 'daily-brief.log'), 'utf8'), stdout);
   });
@@ -411,18 +346,16 @@ test('"default" accepts an item\'s default, and only a mail whose options reply 
   await withFixture(async (fixture) => {
     const vatId = await idOf('mail', 'thread-vat');
     const alertId = await idOf('mail', 'alert-1');
-    const codeId = await idOf('code', 'https://github.com/owner/mpx/pull/218', 'ready');
     const presentId = await idOf('note', 'Daily/2026-11-18.md', 'buy present sam 🔼');
     const reply = { kind: 'reply', gist: 'On it', subject: 'Re: Build failed on main', body: 'Looking at it.', attachments: [] };
     await writeJson(join(fixture.dayDirectory, 'daily-brief.judgement.json'), {
-      options: { [vatId]: 'default', [codeId]: 'default', [alertId]: [reply] },
+      options: { [vatId]: 'default', [alertId]: [reply] },
       notes: { [presentId]: 'default' },
     });
     const { stdout, document } = await runDocument(fixture);
     assert.deepEqual(mailbox(document, 'personal').items[0].options, [{ kind: 'snooze' }]);
-    assert.deepEqual(document.chapters.code.items[0].options.map((option: { label: string }) => option.label), ['Merge']);
     assert.equal(document.chapters.capture.notes.find((note: { id: string }) => note.id === presentId).suggestion.action, 'keep');
-    assert.match(stdout, /Summary: 6 items and 2 bookmarks without judgement;/);
+    assert.match(stdout, /Summary: 3 items and 2 bookmarks without judgement;/);
     assert.doesNotMatch(stdout, /The judgement names items the document does not have/);
     assert.match(stdout, /Mail "Pipeline: Build failed on main" has no messageId; its reply draft would start a new mail instead of replying\./);
   });
@@ -569,57 +502,6 @@ test('a dismissed mail stays out on the following days and returns with a newer 
   });
 });
 
-test('a dismissed pull request returns when its state changes', async () => {
-  await withFixture(async (fixture) => {
-    const pullRequest = 'https://github.com/owner/mpx/pull/218';
-    const writeDismissed = (id: string) => writeJson(join(fixture.data, 'brief', '2026-11-17', 'outcome.json'), {
-      snoozed: [], undecided: [], kept: [], seen: [], dismissed: [{ id, at: '2026-11-17T21:00:00.000Z' }], keptBookmarks: [], feedback: {},
-    });
-    await writeDismissed(await idOf('code', pullRequest, 'review'));
-    assert.deepEqual((await runDocument(fixture)).document.chapters.code.items.map((item: { id: string }) => item.id), [await idOf('code', pullRequest, 'ready')]);
-    await writeDismissed(await idOf('code', pullRequest, 'ready'));
-    assert.deepEqual((await runDocument(fixture)).document.chapters.code.items, []);
-  });
-});
-
-test('Code shows only changes of active repositories and reviews requested from me', async () => {
-  await withFixture(async (fixture) => {
-    const brief = sessionBrief();
-    (brief.chapters[1]!.data as { projects: unknown[] }).projects = [
-      { id: 'mpx', name: 'mpx', app: 'github', cards: [
-        { ref: '#218', title: 'Skill palette aliases', state: 'ready', url: 'https://github.com/owner/mpx/pull/218' },
-        { ref: '#216', title: 'Changelog skips merge commits', state: 'merged', url: 'https://github.com/owner/mpx/pull/216' },
-      ] },
-      { id: 'claude-queue', name: 'claude-queue', app: 'github', cards: [
-        { ref: '#3', title: 'cqueue: queue prompts for timed delivery', state: 'review', url: 'https://github.com/owner/claude-queue/pull/3' },
-      ] },
-      { id: 'grovekeeper', name: 'Grovekeeper', app: 'github', cards: [
-        { ref: '#425', title: 'Seasonal planting', state: 'review', url: 'https://github.com/owner/Grovekeeper/pull/425' },
-        { ref: '#424', title: 'Old merge', state: 'merged', url: 'https://github.com/owner/grovekeeper/pull/424' },
-      ] },
-      { id: 'grovekeeper-e2e-testing', name: 'grovekeeper-e2e-testing', app: 'github', cards: [
-        { ref: '#17', title: 'Smoke suite', state: 'failing', url: 'https://github.com/owner/grovekeeper-e2e-testing/pull/17' },
-      ] },
-      { id: 'design-system', name: 'design-system', app: 'gitlab', cards: [
-        { ref: '!88', title: 'Tokens for dark mode', state: 'review', author: 'Alex', reviewRequested: true, url: 'https://gitlab.example.com/design/system/-/merge_requests/88' },
-      ] },
-    ];
-    await writeJson(join(fixture.dayDirectory, 'brief.json'), brief);
-    const { stdout, document } = await runDocument(fixture);
-
-    assert.deepEqual(document.chapters.code.items.map((item: { projectName: string; reference: { label: string } }) => [item.projectName, item.reference.label]),
-      [['mpx', '#218'], ['design-system', '!88']]);
-    assert.deepEqual(document.chapters.code.merged.map((change: { reference: { label: string } }) => change.reference.label), ['#216']);
-    assert.match(stdout, /Left out of Code \(not an active repository in sources\/repos\.json\):\n {2}claude-queue #3 https:\/\/github\.com\/owner\/claude-queue\/pull\/3\n {2}Grovekeeper #425 https:\/\/github\.com\/owner\/Grovekeeper\/pull\/425\n {2}Grovekeeper #424 https:\/\/github\.com\/owner\/grovekeeper\/pull\/424\n {2}grovekeeper-e2e-testing #17 https:\/\/github\.com\/owner\/grovekeeper-e2e-testing\/pull\/17\n/);
-    assert.doesNotMatch(stdout.slice(stdout.indexOf('Problems:')), /claude-queue/, 'a change left out is a note, not a problem');
-
-    await rm(join(fixture.dayDirectory, 'sources', 'repos.json'));
-    const withoutRepositories = await runDocument(fixture);
-    assert.deepEqual(withoutRepositories.document.chapters.code.items.map((item: { reference: { label: string } }) => item.reference.label), ['!88']);
-    assert.match(withoutRepositories.stdout, /No readable sources\/repos\.json, so Code shows only the reviews requested from you; run repos\.mjs\./);
-  });
-});
-
 test('a snoozed line of a note before the window and a snoozed bookmark return, and kept articles are not judged again', async () => {
   await withFixture(async (fixture) => {
     await writeFile(join(fixture.vault, 'Daily', '2026-11-10.md'), '- call the plumber\n');
@@ -667,18 +549,6 @@ test('an outcome without chapter feedback prints no feedback line', async () => 
     const { stdout } = await runDocument(fixture);
     assert.match(stdout, /Outcome of 2026-11-17:/);
     assert.doesNotMatch(stdout, /Chapter feedback/);
-  });
-});
-
-test('the sample brief.json gives Code and Agents', async () => {
-  await withFixture(async (fixture) => {
-    await writeFile(join(fixture.dayDirectory, 'brief.json'), await readFile(resolve('content/skills/morning-brief/brief.sample.json')));
-    const { stdout, document } = await runDocument(fixture);
-    assert.deepEqual(document.chapters.code.items.map((item: { reference: { label: string } }) => item.reference.label), ['!318', '!321', '!320']);
-    assert.deepEqual(document.chapters.code.merged.map((change: { reference: { label: string } }) => change.reference.label), ['!316']);
-    assert.deepEqual(document.chapters.agents.items.map((run: { projectName: string; outcome: string; sessionId: string; links: unknown[] }) => [run.projectName, run.outcome, run.sessionId, run.links.length]),
-      [['videoLab', 'failed', RENDER_SESSION_ID, 2]]);
-    assert.doesNotMatch(stdout, /Overnight run .* left out/);
   });
 });
 

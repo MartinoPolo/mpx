@@ -52,8 +52,6 @@ shows.
 | Area | Content | Source |
 | --- | --- | --- |
 | Calendar | Earlier days of the window, today and tomorrow; personal and work merged, coloured by calendar | personal Google Calendar (`cc`); work calendar when available |
-| Merge requests | Work and personal MRs/PRs with their state; failed pipelines | git, `gh`, `glab`, Gerrit, Orca worktrees, sessions, mail notifications |
-| Overnight runs | Work that ran between my last evening prompt and first morning prompt (implementations, renders, AFK runs); terse results and links; no routines | sessions, Orca automation runs, git |
 | Slack | Everything directed at me (mentions, DMs, `#team-e`) with whether I answered; interesting threads from `#d-ai`, `#general`, `#devel*`, with permalinks | work Slack (`ccw`) |
 | Mail | Mail to act on; notifications collapsed | personal Gmail (`cc`) |
 | Obsidian triage | Recent daily-note dumps and new ideas, with a proposed destination and priority per the task system | Obsidian vault |
