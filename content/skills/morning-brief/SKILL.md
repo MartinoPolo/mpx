@@ -64,11 +64,15 @@ wait, never by ending the turn.
    - `node "<skill-dir>/scripts/news.mjs" <dayDirectory>`, then
      `node "<skill-dir>/scripts/news-digest.mjs" <dayDirectory>`. The first reads the feeds of
      [news-sources.json](news-sources.json) without a model into `sources/news.json`: the window's
-     candidates and each source as read, dead or not read; never work around a dead source. The
-     digest is one run of the cheapest tier without tools (`--model`, default `haiku`) that picks the
-     lead and the new model releases (one per product, the newest) following `taste.md`, with
-     summaries and at most one narration sentence, into `sources/news-digest.json`. Exit code 2 from
-     either: continue.
+     candidates from AI news, analysis and vendor feeds, and each source as read, dead or not read;
+     never work around a dead source. The digest is one run of the cheapest tier without tools
+     (`--model`, default `haiku`) that judges the feed text as data, following `taste.md`. It picks
+     the `lead`, the day's most consequential AI story for a developer who works daily with AI agents
+     (industry, research, policy, security, how people use AI; a model launch only when genuinely
+     major), and up to two lesser `stories` on other topics; routine changelogs and minor tool
+     releases never qualify. Each pick gets a summary of what happened and why it matters, and the
+     lead at most one narration sentence, into `sources/news-digest.json`. Exit code 2 from either:
+     continue.
    - `node "<skill-dir>/scripts/wife.mjs" <dayDirectory>` starts Beeper (Alfred's
      `scripts/beeper.ps1 -Wait`) and reads, without a model, the wife's one-to-one chats that
      `$MPX_AI_RETAINED/morning-brief/wife.json` names (`participants`; `people` maps a wishlist's
@@ -115,7 +119,7 @@ The document the Alfred control center serves. Its contract, validator and sampl
 everything that comes from data: the calendar days and events from the gatherers, one mailbox per
 connector account (each mail with the `messageId` a saved draft replies to), Slack items with their
 permalinks, the captures of `triage.json` whose line still stands in its note, each with its `heading` path and `nested` lines,
-News from `news.json` with the digest's picks and summaries (without a digest, the top-scored story and each release source's newest release, unsummarised),
+News from `news.json` with the digest's lead and stories and their summaries (without a digest, the top-scored candidate of each source but the release feeds, the first as the lead and the next two as stories, unsummarised),
 Wife from `wife.json` with each request's default suggestion and the wishlists of `wishlists.json`
 (also the capture wishlists unless the judgement lists them), the
 sources, dead news sources as problems, and every item id, a hash of the item's source reference
@@ -190,7 +194,8 @@ apply:
 - `narration`: per document chapter (`calendar`, `wife`, `mail`, `slack`, `capture`, `projects`,
   `plan`, `health`) an overview of at most two short sentences (`text`, `targets`)
   saying what matters, such as the event that shapes the day or how many messages wait;
-  none where nothing is worth saying. `news` speaks the digest's sentence unless you write one.
+  none where nothing is worth saying. `news` speaks the digest's sentence about the lead unless you
+  write one.
   `daily-brief.mjs` keeps the first two and reports the rest.
   Targets are item ids, mailbox ids or calendar days, and `[]` for a sentence about nothing shown,
   always on `plan` and `health`. On `projects` they are Orca's project names, exactly as the app's

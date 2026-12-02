@@ -55,7 +55,7 @@ shows.
 | Slack | Everything directed at me (mentions, DMs, `#team-e`) with whether I answered; interesting threads from `#d-ai`, `#general`, `#devel*`, with permalinks | work Slack (`ccw`) |
 | Mail | Mail to act on; notifications collapsed | personal Gmail (`cc`) |
 | Obsidian triage | Recent daily-note dumps and new ideas, with a proposed destination and priority per the task system | Obsidian vault |
-| AI news | The lead story and new model releases | Claude Code and Codex changelogs, OpenAI and Google news, Hacker News |
+| AI news | The day's most consequential AI story and up to two lesser ones on other topics; no routine changelogs | AI news and analysis feeds, vendor news and changelogs, Hacker News |
 
 ## Obsidian task convention (summary)
 

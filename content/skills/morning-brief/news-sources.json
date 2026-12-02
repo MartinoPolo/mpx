@@ -10,11 +10,63 @@
   ],
   "sources": [
     {
-      "name": "Claude Code",
-      "app": "claude",
-      "kind": "release",
+      "name": "The Decoder",
+      "kind": "news",
       "format": "feed",
-      "url": "https://github.com/anthropics/claude-code/releases.atom"
+      "url": "https://the-decoder.com/feed/"
+    },
+    {
+      "name": "TechCrunch AI",
+      "kind": "news",
+      "format": "feed",
+      "url": "https://techcrunch.com/category/artificial-intelligence/feed/"
+    },
+    {
+      "name": "The Verge AI",
+      "kind": "news",
+      "format": "feed",
+      "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+      "aiTitlesOnly": true
+    },
+    {
+      "name": "Ars Technica AI",
+      "kind": "news",
+      "format": "feed",
+      "url": "https://arstechnica.com/ai/feed/",
+      "aiTitlesOnly": true
+    },
+    {
+      "name": "MIT Technology Review AI",
+      "kind": "news",
+      "format": "feed",
+      "url": "https://www.technologyreview.com/topic/artificial-intelligence/feed"
+    },
+    {
+      "name": "Simon Willison",
+      "kind": "analysis",
+      "format": "feed",
+      "url": "https://simonwillison.net/atom/everything/",
+      "aiTitlesOnly": true
+    },
+    {
+      "name": "Import AI",
+      "kind": "analysis",
+      "format": "feed",
+      "url": "https://importai.substack.com/feed"
+    },
+    {
+      "name": "Latent Space",
+      "kind": "analysis",
+      "format": "feed",
+      "url": "https://www.latent.space/feed"
+    },
+    {
+      "name": "Hacker News",
+      "app": "ycombinator",
+      "kind": "discussion",
+      "format": "hacker-news",
+      "url": "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=50",
+      "aiTitlesOnly": true
     },
     {
       "name": "OpenAI",
@@ -22,14 +74,6 @@
       "kind": "news",
       "format": "feed",
       "url": "https://openai.com/news/rss.xml"
-    },
-    {
-      "name": "Codex",
-      "app": "openai",
-      "kind": "release",
-      "format": "feed",
-      "url": "https://github.com/openai/codex/releases.atom",
-      "excludeTitles": "alpha|beta|-rc"
     },
     {
       "name": "Google DeepMind",
@@ -46,20 +90,27 @@
       "url": "https://blog.google/innovation-and-ai/technology/ai/rss/"
     },
     {
+      "name": "Claude Code",
+      "app": "claude",
+      "kind": "release",
+      "format": "feed",
+      "url": "https://github.com/anthropics/claude-code/releases.atom"
+    },
+    {
+      "name": "Codex",
+      "app": "openai",
+      "kind": "release",
+      "format": "feed",
+      "url": "https://github.com/openai/codex/releases.atom",
+      "excludeTitles": "alpha|beta|-rc"
+    },
+    {
       "name": "Gemini CLI",
       "app": "googlegemini",
       "kind": "release",
       "format": "feed",
       "url": "https://github.com/google-gemini/gemini-cli/releases.atom",
       "excludeTitles": "preview|nightly"
-    },
-    {
-      "name": "Hacker News",
-      "app": "ycombinator",
-      "kind": "discussion",
-      "format": "hacker-news",
-      "url": "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=50",
-      "aiTitlesOnly": true
     }
   ]
 }

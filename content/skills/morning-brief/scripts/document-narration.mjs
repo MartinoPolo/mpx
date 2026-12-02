@@ -10,6 +10,8 @@ export const WIFE_FILE = join('sources', 'wife.json');
 export const WISHLISTS_FILE = join('sources', 'wishlists.json');
 // The triage area's suggestion for each capture id, as the judgement's `notes` takes it.
 export const TRIAGE_JUDGEMENT_FILE = join('sources', 'triage-judgement.json');
+// The news chapter's lesser stories beside its lead.
+export const NEWS_STORY_LIMIT = 2;
 // The document's narration is an overview: a chapter keeps its first sentences, the rest is cut.
 export const NARRATION_SENTENCE_LIMIT = 2;
 

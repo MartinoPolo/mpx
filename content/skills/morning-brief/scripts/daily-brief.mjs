@@ -21,8 +21,8 @@ import { parseArgs } from 'node:util';
 import { briefItemId } from './brief-id.mjs';
 import { dismissalsOf, idsIn, latestOutcome } from './brief-outcome.mjs';
 import {
-  documentSentences, JUDGEMENT_FILE, NARRATION_SENTENCE_LIMIT, NEWS_DIGEST_FILE, NEWS_FILE, TRIAGE_FILE, TRIAGE_JUDGEMENT_FILE, WIFE_FILE,
-  WISHLISTS_FILE,
+  documentSentences, JUDGEMENT_FILE, NARRATION_SENTENCE_LIMIT, NEWS_DIGEST_FILE, NEWS_FILE, NEWS_STORY_LIMIT, TRIAGE_FILE,
+  TRIAGE_JUDGEMENT_FILE, WIFE_FILE, WISHLISTS_FILE,
 } from './document-narration.mjs';
 import { isInstant, localIso } from './local-time.mjs';
 import { nestedLines, readNote } from './note-lines.mjs';
@@ -467,15 +467,17 @@ function newsSources() {
   });
 }
 
-// The digest's picks, each a link with its summary; without a digest the top-scored story leads and each release
-// source's newest release follows, all without a summary.
+// The digest's picks, each a link with its summary; without a digest the top-scored candidate of each source but the
+// release feeds, the first leading, all without a summary.
 function newsPicks(candidates) {
-  if (newsDigest?.status === 'ok') return [[newsDigest.lead, 'lead'], ...(newsDigest.releases ?? []).map((pick) => [pick, 'release'])];
+  if (newsDigest?.status === 'ok') return [[newsDigest.lead, 'lead'], ...(newsDigest.stories ?? []).map((pick) => [pick, 'story'])];
   problems.push(`${newsDigest ? `The news digest failed (${newsDigest.reason})` : 'No news digest was written'}; the news chapter has its picks without summaries.`);
-  const lead = candidates.filter((candidate) => Number.isInteger(candidate.score)).sort((left, right) => right.score - left.score)[0];
-  const releaseSources = new Set();
-  const releases = candidates.filter((candidate) => candidate.kind === 'release' && !releaseSources.has(candidate.source) && releaseSources.add(candidate.source));
-  return [[lead, 'lead'], ...releases.map((candidate) => [candidate, 'release'])];
+  const pickedSources = new Set();
+  const [lead, ...stories] = candidates.filter((candidate) => candidate.kind !== 'release')
+    .sort((left, right) => (right.score ?? -1) - (left.score ?? -1))
+    .filter((candidate) => !pickedSources.has(candidate.source) && pickedSources.add(candidate.source))
+    .slice(0, 1 + NEWS_STORY_LIMIT);
+  return [[lead, 'lead'], ...stories.map((candidate) => [candidate, 'story'])];
 }
 
 const countOrNull = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
