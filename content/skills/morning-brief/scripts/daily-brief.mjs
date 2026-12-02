@@ -13,15 +13,15 @@
 // in <home>/state.json as the last one, so start.mjs begins the next window where this one ended. Exit code 2 when the
 // document is invalid or could not be validated.
 // Usage: daily-brief.mjs <day-directory> [--no-state]
-import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { validateBrief } from './alfred-app.mjs';
 import { briefItemId } from './brief-id.mjs';
 import { dismissalsOf, idsIn, latestOutcome } from './brief-outcome.mjs';
+import { calendarSchedule } from './calendar-schedule.mjs';
 import {
-  documentSentences, JUDGEMENT_FILE, NARRATION_SENTENCE_LIMIT, NEWS_DIGEST_FILE, NEWS_FILE, NEWS_STORY_LIMIT, TRIAGE_FILE,
+  documentSentences, JUDGEMENT_FILE, keptNarration, NEWS_DIGEST_FILE, NEWS_FILE, NEWS_STORY_LIMIT, TRIAGE_FILE,
   TRIAGE_JUDGEMENT_FILE, WIFE_FILE, WISHLISTS_FILE,
 } from './document-narration.mjs';
 import { isInstant, localIso } from './local-time.mjs';
@@ -29,12 +29,8 @@ import { nestedLines, readNote } from './note-lines.mjs';
 import { plainText } from './wife-found.mjs';
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const MAIL_ADDRESS_PATTERN = /^[^\s@<>,]+@[^\s@<>,]+$/;
-const END_OF_DAY = '24:00';
 const SHORT_LENGTH = 60;
-const VALIDATOR_TIMEOUT_MILLISECONDS = 120_000;
-const CALENDAR_NAMES = { work: 'Work', personal: 'Personal', wife: 'Wife' };
 const ALERT_SENDERS = { sentry: 'Sentry', pipeline: 'Pipeline', monitoring: 'Monitoring' };
 // Work Sentry mail never shows as an alert: the work gatherer counts it as a notification, and one it still reports is quiet.
 const QUIET_WORK_ALERT_KINDS = ['sentry'];
@@ -137,12 +133,7 @@ function captureSource() {
 
 // A chapter keeps its first sentences, each with its clip; the rest is reported.
 function narrationOf(chapterName) {
-  const sentences = documentSentences(judgement, newsDigest, chapterName);
-  if (sentences.length > NARRATION_SENTENCE_LIMIT) {
-    const cut = sentences.slice(NARRATION_SENTENCE_LIMIT).map((sentence) => `"${shorten(text(sentence?.text))}"`).join(', ');
-    problems.push(`${chapterName} narration has ${sentences.length} sentences; kept the first two, cut ${cut}.`);
-  }
-  return sentences.slice(0, NARRATION_SENTENCE_LIMIT).map((sentence) => ({ text: sentence?.text, targets: sentence?.targets }));
+  return keptNarration(chapterName, documentSentences(judgement, newsDigest, chapterName), problems);
 }
 
 // The text of every list line of a vault note, as the app finds a task: without its marker and checkbox. A started
@@ -211,49 +202,10 @@ function lineShapeOf({ notePath, lineText }) {
 }
 
 function calendarChapter() {
-  const assignments = judgement.calendars ?? {};
-  const calendarTargets = new Map();
-  const eventsById = new Map();
-  // Personal first: the work account's titled copy of a work event replaces the busy block the personal account sees.
-  for (const [result, isWorkAccount] of [[personal, false], [work, true]]) {
-    for (const calendar of result.data?.calendars ?? []) {
-      const ownTarget = isWorkAccount || calendar.access === 'freeBusy' ? 'work' : calendar.access === 'owner' ? 'personal' : 'skip';
-      calendarTargets.set(calendar.id, assignments[calendar.id] ?? ownTarget);
-    }
-    for (const event of result.data?.events ?? []) {
-      const known = eventsById.get(event.id);
-      if (!known || (!text(known.title) && text(event.title))) eventsById.set(event.id, event);
-    }
-  }
-  const days = start.calendarDays.map((date) => ({ date, allDay: [], events: [] }));
-  const shownCalendars = new Set();
-  for (const event of eventsById.values()) {
-    const calendar = calendarTargets.get(event.calendarId) ?? assignments[event.calendarId] ?? 'skip';
-    const calendarDay = days.find((candidate) => candidate.date === event.day);
-    if (calendar === 'skip' || !calendarDay) continue;
-    if (!Object.hasOwn(CALENDAR_NAMES, calendar)) {
-      problems.push(`Calendar ${event.calendarId} is assigned to "${calendar}"; use work, personal, wife or skip.`);
-      continue;
-    }
-    const title = text(event.title) || 'Busy';
-    if (event.allDay) {
-      calendarDay.allDay.push({ title, calendar, link: link(event.url) });
-    } else {
-      const eventStart = text(event.start);
-      if (!TIME_PATTERN.test(eventStart)) {
-        problems.push(`Calendar event "${title}" on ${event.day} has no start time; left out.`);
-        continue;
-      }
-      // An event running past midnight, or ending at it, ends with the day.
-      const eventEnd = TIME_PATTERN.test(text(event.end)) && text(event.end) > eventStart ? text(event.end) : END_OF_DAY;
-      calendarDay.events.push({ start: eventStart, end: eventEnd, title, calendar, place: text(event.place) || null, link: link(event.url) });
-    }
-    shownCalendars.add(calendar);
-  }
-  for (const calendarDay of days) calendarDay.events.sort((left, right) => left.start.localeCompare(right.start));
-  const calendars = Object.keys(CALENDAR_NAMES).filter((id) => shownCalendars.has(id))
-    .map((id) => ({ id, name: judgement.calendarNames?.[id] ?? CALENDAR_NAMES[id] }));
-  return { narration: narrationOf('calendar'), calendars, days };
+  const schedule = calendarSchedule({
+    personal: personal.data, work: work.data, dates: start.calendarDays, assignments: judgement.calendars, calendarNames: judgement.calendarNames, problems,
+  });
+  return { narration: narrationOf('calendar'), ...schedule };
 }
 
 function threadIdOf(mail) {
@@ -716,19 +668,6 @@ function checkNarrationTargets(document) {
   if (unknownChapters.length) problems.push(`The judgement narrates chapters the document does not have: ${unknownChapters.join(', ')}.`);
 }
 
-function validate(documentPath) {
-  const appDirectory = process.env.MPX_PROJECTS && join(process.env.MPX_PROJECTS, 'alfred-control-center');
-  if (!appDirectory || !existsSync(join(appDirectory, 'package.json'))) {
-    return { valid: false, report: `Not validated: no app repository at ${appDirectory ?? '$MPX_PROJECTS/alfred-control-center'}.` };
-  }
-  // Run from the app's folder: corepack picks the pnpm version of the working directory's package.json.
-  const validation = spawnSync(`pnpm --dir "${appDirectory}" brief:validate "${documentPath}"`, {
-    cwd: appDirectory, shell: true, encoding: 'utf8', timeout: VALIDATOR_TIMEOUT_MILLISECONDS, windowsHide: true,
-  });
-  const report = `${validation.stdout ?? ''}${validation.stderr ?? ''}`.trim() || validation.error?.message || 'The validator printed nothing.';
-  return { valid: validation.status === 0, report };
-}
-
 const imapMailboxes = (judgement.mailboxes ?? []).map(imapMailbox);
 const episodePaths = await openEpisodePaths();
 const document = {
@@ -808,7 +747,7 @@ const unjudgedBookmarks = bookmarksToJudge
     && !judgement.bookmarks?.[String(bookmark.id)])
   .map((bookmark) => `  ${bookmark.id}  ${bookmark.title}  ${bookmark.url}`);
 const unnarratedChapters = Object.entries(document.chapters).filter(([, chapter]) => chapter.narration.length === 0).map(([chapterName]) => chapterName);
-const validation = validate(documentPath);
+const validation = validateBrief(documentPath, 'daily');
 const destinationLines = destinations.map(({ notePath, headings }) => `  ${notePath}: ${headings.join(' | ') || 'no headings'}`);
 const hintedPaths = new Set(document.chapters.health.hints.map((hint) => hint.conditionId));
 const episodeLines = episodePaths.map((notePath) => `  ${notePath}${hintedPaths.has(notePath) ? '' : '  [no hint]'}`);

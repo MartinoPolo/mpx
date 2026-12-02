@@ -28,3 +28,19 @@ export function documentSentences(judgement, newsDigest, chapterName) {
   const links = Array.isArray(digestNarration.links) ? digestNarration.links : [];
   return [{ text: digestNarration.text, targets: links.map((link) => briefItemId('news', link)) }];
 }
+
+const CUT_SENTENCE_LENGTH = 60;
+
+// A chapter's sentences as the document holds them: the first two, each with its text and targets; `problems` names
+// the sentences cut.
+export function keptNarration(chapterName, sentences, problems) {
+  if (sentences.length > NARRATION_SENTENCE_LIMIT) {
+    const clip = (sentence) => {
+      const sentenceText = typeof sentence?.text === 'string' ? sentence.text.trim() : '';
+      return sentenceText.length > CUT_SENTENCE_LENGTH ? `${sentenceText.slice(0, CUT_SENTENCE_LENGTH - 1)}…` : sentenceText;
+    };
+    const cut = sentences.slice(NARRATION_SENTENCE_LIMIT).map((sentence) => `"${clip(sentence)}"`).join(', ');
+    problems.push(`${chapterName} narration has ${sentences.length} sentences; kept the first two, cut ${cut}.`);
+  }
+  return sentences.slice(0, NARRATION_SENTENCE_LIMIT).map((sentence) => ({ text: sentence?.text, targets: sentence?.targets }));
+}
