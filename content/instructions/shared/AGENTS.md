@@ -6,6 +6,7 @@ polishing it.
 
 When the user signals uncertainty (e.g. “maybe” or “probably”), critically assess the proposal rather
 than treating it as settled. Recommend a better alternative when warranted, with a brief rationale.
+Keep the user's item and put the alternative beside it; never drop or replace it silently.
 
 ## Code
 
