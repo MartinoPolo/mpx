@@ -83,7 +83,7 @@ commands with a bounded foreground wait, never by ending the turn.
 
   The script adds Seen to every finding and leaves out a task whose heading does not exist.
 - `narration`: `calendar` and `agents`, at most two sentences each, as
-  [the morning brief narrates](../morning-brief/SKILL.md#narration); none where nothing is worth
+  [brief narration]({{MPX_SHARED_INSTRUCTIONS}}/BRIEF_NARRATION.md) says; none where nothing is worth
   saying. Targets: calendar days on `calendar`; change ids and retro finding ids, as the report
   prints them, on `agents`.
 

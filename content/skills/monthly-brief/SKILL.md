@@ -43,7 +43,7 @@ agent stops. Bound every command with a timeout.
    or was not validated.
 3. When the core's chapters were read, write `<periodDirectory>/monthly-brief.judgement.json`:
    `{ "narration": { "health": [...], "media": [...], "projects": [...] } }`, at most two sentences a
-   chapter (`text`, `targets`), as [the morning brief narrates](../morning-brief/SKILL.md#narration),
+   chapter (`text`, `targets`), as [brief narration]({{MPX_SHARED_INSTRUCTIONS}}/BRIEF_NARRATION.md) says,
    from `sources/served.json`; none where nothing is worth saying. Health and media sentences target
    `[]`; projects sentences target Orca's project names exactly as the core lists them. Rerun
    `monthly-brief.mjs` until the document is valid and every problem you can fix is fixed. When the
