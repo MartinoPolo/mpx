@@ -1,0 +1,151 @@
+// The weekly and monthly briefs' run, shared by their skills: the period folder under $MPX_AI_RETAINED, the window the
+// Alfred control center gives it, the document written whole, and the chapters the app's core serves
+// beside the document, which it may serve only once the document exists.
+import { mkdir, readFile } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { runAppScript } from './alfred-app.mjs';
+import { keptNarration } from './document-narration.mjs';
+import { extractJson } from './headless.mjs';
+import { localIso } from './local-time.mjs';
+import { writeSourceFile } from './source-file.mjs';
+
+const NEXT_WINDOW_TIMEOUT_MILLISECONDS = 60_000;
+const CORE_TIMEOUT_MILLISECONDS = 30_000;
+const DEFAULT_CORE_PORT = '4777';
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const PERIOD_PATTERN = /^\d{4}-(?:W\d{2}|\d{2})$/;
+const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
+
+export const START_FILE = 'start.json';
+export const SERVED_FILE = join('sources', 'served.json');
+
+export const documentFileOf = (kind) => `${kind}-brief.json`;
+export const judgementFileOf = (kind) => `${kind}-brief.judgement.json`;
+
+function daysAfter(day, count) {
+  const start = Date.parse(`${day}T00:00:00Z`);
+  return Array.from({ length: count }, (_, index) => new Date(start + (index + 1) * DAY_MILLISECONDS).toISOString().slice(0, 10));
+}
+
+/**
+ * Asks the app for the next period of `kind` and its window (`brief:next-window`, asked as on `day` when given), creates
+ * `$MPX_AI_RETAINED/<kind>-brief/<period>/sources` and keeps the run in the folder's start.json: `calendarDays` are the
+ * `calendarDayCount` days after the window's end. Throws with the reason when the app gives no window.
+ */
+export async function startPeriodBrief(kind, { day, calendarDayCount = 0 } = {}) {
+  const retainedRoot = process.env.MPX_AI_RETAINED;
+  if (!retainedRoot || !isAbsolute(retainedRoot)) throw new Error('MPX_AI_RETAINED must be set to an absolute path.');
+  const answer = runAppScript('brief:next-window', ['--kind', kind, ...(day ? ['--day', day] : [])], NEXT_WINDOW_TIMEOUT_MILLISECONDS);
+  if (!answer.ok) throw new Error(`The app gave no ${kind} window: ${answer.report}`);
+  let nextWindow;
+  try {
+    nextWindow = extractJson(answer.stdout);
+  } catch (error) {
+    throw new Error(`brief:next-window printed no window (${error.message}): ${answer.report}`);
+  }
+  const { period, window } = nextWindow;
+  if (typeof period !== 'string' || !PERIOD_PATTERN.test(period) || !DAY_PATTERN.test(window?.start) || !DAY_PATTERN.test(window?.end)) {
+    throw new Error(`brief:next-window printed no period and window: ${answer.report}`);
+  }
+  const periodDirectory = join(retainedRoot, `${kind}-brief`, period);
+  await mkdir(join(periodDirectory, 'sources'), { recursive: true });
+  const run = {
+    kind,
+    period,
+    periodDirectory,
+    window: { start: window.start, end: window.end },
+    calendarDays: daysAfter(window.end, calendarDayCount),
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+  // Later steps read the run from here: once this period's document exists, the app's next window may move on.
+  return writeSourceFile(join(periodDirectory, START_FILE), run);
+}
+
+/** A period brief's start.mjs: parses `[--day YYYY-MM-DD]`, starts the run and prints it, or the reason it could not. */
+export async function startCommand(kind, calendarDayCount = 0) {
+  let values;
+  try {
+    ({ values } = parseArgs({ options: { day: { type: 'string' } } }));
+  } catch {
+    values = null;
+  }
+  if (!values || (values.day && !DAY_PATTERN.test(values.day))) {
+    console.error('Usage: start.mjs [--day YYYY-MM-DD]');
+    process.exit(1);
+  }
+  try {
+    console.log(JSON.stringify(await startPeriodBrief(kind, { day: values.day, calendarDayCount }), null, 2));
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}
+
+/** The run start.mjs kept in `periodDirectory`; throws when there is none of `kind`. */
+export async function readPeriodStart(periodDirectory, kind) {
+  let run;
+  try {
+    run = JSON.parse(await readFile(join(periodDirectory, START_FILE), 'utf8'));
+  } catch {
+    run = undefined;
+  }
+  if (run?.kind !== kind || !run.window) throw new Error(`${periodDirectory} has no ${kind} start.json; run start.mjs first.`);
+  return { ...run, periodDirectory };
+}
+
+/** A JSON file of the period folder, undefined when it is missing; an unreadable one is a problem. */
+export async function readPeriodJson(path, problems) {
+  try {
+    return JSON.parse((await readFile(path, 'utf8')).replace(/^﻿/, ''));
+  } catch (error) {
+    if (error.code !== 'ENOENT') problems.push(`${path} is unreadable: ${error.message}`);
+    return undefined;
+  }
+}
+
+/** The judgement's sentences of `chapterName`, the first two kept. */
+export function periodNarration(judgement, chapterName, problems) {
+  const sentences = Array.isArray(judgement.narration?.[chapterName]) ? judgement.narration[chapterName] : [];
+  return keptNarration(chapterName, sentences, problems);
+}
+
+export function periodDocumentPath(run) {
+  return join(run.periodDirectory, documentFileOf(run.kind));
+}
+
+/** Writes the run's document whole, as the app may read it at any moment. */
+export async function writePeriodDocument(run, { sources, chapters }) {
+  const document = { schemaVersion: 1, kind: run.kind, period: run.period, builtAt: localIso(new Date()), window: run.window, sources, chapters };
+  return writeSourceFile(periodDocumentPath(run), document);
+}
+
+function coreAddress() {
+  return `http://127.0.0.1:${process.env.ALFRED_PORT || DEFAULT_CORE_PORT}`;
+}
+
+/**
+ * Reads the period's answers the core serves, `reads` naming each by the path after the period (`''` for the
+ * document's own answer), into sources/served.json: each `read` with its `answer` or `not-read` with its reason.
+ */
+export async function readServedChapters(run, reads) {
+  const periodRoute = `${coreAddress()}/api/${run.kind}-brief/${encodeURIComponent(run.period)}`;
+  const answers = await Promise.all(Object.entries(reads).map(async ([name, path]) => {
+    const address = path ? `${periodRoute}/${path}` : periodRoute;
+    try {
+      const response = await fetch(address, { signal: AbortSignal.timeout(CORE_TIMEOUT_MILLISECONDS) });
+      if (!response.ok) return [name, { status: 'not-read', reason: `${address} answered ${response.status}` }];
+      return [name, { status: 'read', answer: await response.json() }];
+    } catch (error) {
+      return [name, { status: 'not-read', reason: `${address} did not answer: ${error.cause?.code ?? error.cause?.message ?? error.message}` }];
+    }
+  }));
+  return writeSourceFile(join(run.periodDirectory, SERVED_FILE), { readAt: localIso(new Date()), chapters: Object.fromEntries(answers) });
+}
+
+/** The document's source line for what the core served: read only when every answer was. */
+export function servedSource(name, served) {
+  if (!served) return { name, status: 'not-read', reason: 'Not read yet: the core serves it once the document exists.' };
+  const unread = Object.values(served.chapters).filter((chapter) => chapter.status !== 'read');
+  return unread.length === 0 ? { name, status: 'read', reason: null } : { name, status: 'not-read', reason: unread.map((chapter) => chapter.reason).join('; ') };
+}
