@@ -1,0 +1,297 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { promisify } from 'node:util';
+
+const exec = promisify(execFile);
+const weeklyScripts = resolve('content/skills/weekly-brief/scripts');
+const monthlyScripts = resolve('content/skills/monthly-brief/scripts');
+const idScript = resolve('content/skills/morning-brief/scripts/brief-id.mjs');
+const REAL_APP_DIRECTORY = process.env.MPX_PROJECTS ? join(process.env.MPX_PROJECTS, 'alfred-control-center') : '';
+const appSkip = !existsSync(join(REAL_APP_DIRECTORY, 'package.json')) && 'the alfred-control-center repository is not checked out';
+
+type Fixture = { root: string; retained: string; projects: string; vault: string; validatorCalls: string };
+type ScriptRun = { exitCode: number; stdout: string };
+
+async function writeJson(path: string, value: unknown): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify(value, null, 2));
+}
+
+// The app's package scripts the skills run: the next window it prints, and a validator that records how it was called.
+async function writeFakeApp(fixture: Fixture, nextWindow: unknown): Promise<void> {
+  const app = join(fixture.projects, 'alfred-control-center');
+  await writeJson(join(app, 'package.json'), { name: 'fake-app', private: true, scripts: { 'brief:next-window': 'node next-window.mjs', 'brief:validate': 'node validate.mjs' } });
+  await writeFile(join(app, 'next-window.mjs'), `console.log(${JSON.stringify(JSON.stringify(nextWindow))});\n`);
+  await writeFile(join(app, 'validate.mjs'), `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(fixture.validatorCalls)}, JSON.stringify(process.argv.slice(2)) + '\\n');\nconsole.log('Valid: every chapter can be shown.');\n`);
+}
+
+async function withFixture<Result>(use: (fixture: Fixture) => Promise<Result>): Promise<Result> {
+  const root = await mkdtemp(join(tmpdir(), 'mpx-period-brief-'));
+  const fixture = { root, retained: join(root, 'work'), projects: join(root, 'projects'), vault: join(root, 'vault'), validatorCalls: join(root, 'validator-calls.log') };
+  try {
+    return await use(fixture);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+// A port nothing listens on, so the core is unreachable.
+async function closedPort(): Promise<string> {
+  const server = createServer();
+  await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((closed) => server.close(closed));
+  return String(port);
+}
+
+async function runScript(fixture: Fixture, script: string, scriptArguments: string[] = [], environment: Record<string, string> = {}): Promise<ScriptRun> {
+  const env = { ...process.env, MPX_AI_RETAINED: fixture.retained, MPX_PROJECTS: fixture.projects, MPX_OBSIDIAN_VAULT: fixture.vault, ALFRED_PORT: await closedPort(), ...environment };
+  try {
+    const { stdout } = await exec(process.execPath, [script, ...scriptArguments], { env, timeout: 150_000 });
+    return { exitCode: 0, stdout };
+  } catch (error) {
+    const failure = error as { code?: number; stdout?: string; stderr?: string };
+    return { exitCode: failure.code ?? -1, stdout: `${failure.stdout ?? ''}${failure.stderr ?? ''}` };
+  }
+}
+
+async function withCore<Result>(answers: Record<string, unknown>, use: (port: string) => Promise<Result>): Promise<Result> {
+  const server: Server = createServer((request, response) => {
+    const answer = answers[request.url ?? ''];
+    response.writeHead(answer === undefined ? 404 : 200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(answer ?? { error: 'Not found.' }));
+  });
+  await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
+  try {
+    return await use(String((server.address() as AddressInfo).port));
+  } finally {
+    await new Promise((closed) => server.close(closed));
+  }
+}
+
+async function readJson(path: string): Promise<any> {
+  return JSON.parse(await readFile(path, 'utf8'));
+}
+
+async function validatorCalls(fixture: Fixture): Promise<string[][]> {
+  return (await readFile(fixture.validatorCalls, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+}
+
+test('the monthly start keeps the month and window the app names in the month folder', async () => {
+  await withFixture(async (fixture) => {
+    await writeFakeApp(fixture, { period: '2026-11', window: { start: '2026-11-01', end: '2026-11-30' } });
+    const { exitCode, stdout } = await runScript(fixture, join(monthlyScripts, 'start.mjs'));
+    assert.equal(exitCode, 0, stdout);
+    const run = JSON.parse(stdout);
+    const monthDirectory = join(fixture.retained, 'monthly-brief', '2026-11');
+    assert.equal(run.periodDirectory, monthDirectory);
+    assert.deepEqual(run.window, { start: '2026-11-01', end: '2026-11-30' });
+    assert.deepEqual(run.calendarDays, []);
+    assert.deepEqual(await readJson(join(monthDirectory, 'start.json')), run);
+  });
+});
+
+test('a start without a window from the app fails with the reason', async () => {
+  await withFixture(async (fixture) => {
+    await writeFakeApp(fixture, { error: 'no brief yet' });
+    const { exitCode, stdout } = await runScript(fixture, join(weeklyScripts, 'start.mjs'));
+    assert.equal(exitCode, 1);
+    assert.match(stdout, /brief:next-window printed no period and window/);
+    assert.equal((await runScript(fixture, join(weeklyScripts, 'start.mjs'), ['--day', 'friday'])).exitCode, 1, 'a day is YYYY-MM-DD');
+  });
+});
+
+test('the monthly document is valid without narration while the core is unreachable, and says so', async () => {
+  await withFixture(async (fixture) => {
+    await writeFakeApp(fixture, { period: '2026-11', window: { start: '2026-11-01', end: '2026-11-30' } });
+    const monthDirectory = JSON.parse((await runScript(fixture, join(monthlyScripts, 'start.mjs'))).stdout).periodDirectory;
+    const { exitCode, stdout } = await runScript(fixture, join(monthlyScripts, 'monthly-brief.mjs'), [monthDirectory]);
+    assert.equal(exitCode, 0, stdout);
+    const documentPath = join(monthDirectory, 'monthly-brief.json');
+    const document = await readJson(documentPath);
+    assert.equal(document.kind, 'monthly');
+    assert.equal(document.period, '2026-11');
+    assert.deepEqual(document.window, { start: '2026-11-01', end: '2026-11-30' });
+    assert.deepEqual(document.chapters, { health: { narration: [] }, media: { narration: [] }, projects: { narration: [] } });
+    assert.equal(document.sources[0].status, 'not-read');
+    assert.match(document.sources[0].reason, /did not answer: ECONNREFUSED/);
+    assert.match(stdout, /month: not read/);
+    assert.match(stdout, /Summary: the document is valid\. No narration: health, media, projects\.\n?$/);
+    assert.deepEqual((await validatorCalls(fixture)).at(-1), ['--kind', 'monthly', documentPath]);
+  });
+});
+
+test('the monthly document reads what the core serves for the month and keeps two sentences of narration a chapter', async () => {
+  await withFixture(async (fixture) => {
+    await writeFakeApp(fixture, { period: '2026-11', window: { start: '2026-11-01', end: '2026-11-30' } });
+    const monthDirectory = JSON.parse((await runScript(fixture, join(monthlyScripts, 'start.mjs'))).stdout).periodDirectory;
+    await writeJson(join(monthDirectory, 'monthly-brief.judgement.json'), {
+      narration: {
+        media: [{ text: 'Six films this month.', targets: [] }],
+        projects: [
+          { text: 'The briefs led the month.', targets: ['alfred-control-center'] },
+          { text: 'Prejemesi was quiet.', targets: [] },
+          { text: 'Nothing else moved.', targets: [] },
+        ],
+      },
+    });
+    const answers = { '/api/monthly-brief/2026-11': { available: true, media: [{ title: 'Film' }], health: [] }, '/api/monthly-brief/2026-11/projects': { available: true, chapter: { projects: [] } } };
+    const { exitCode, stdout } = await withCore(answers, (port) => runScript(fixture, join(monthlyScripts, 'monthly-brief.mjs'), [monthDirectory], { ALFRED_PORT: port }));
+    assert.equal(exitCode, 0, stdout);
+    const served = await readJson(join(monthDirectory, 'sources', 'served.json'));
+    assert.deepEqual(served.chapters.month, { status: 'read', answer: answers['/api/monthly-brief/2026-11'] });
+    assert.equal(served.chapters.projects.status, 'read');
+    const document = await readJson(join(monthDirectory, 'monthly-brief.json'));
+    assert.deepEqual(document.sources, [{ name: 'Alfred control center', status: 'read', reason: null }]);
+    assert.deepEqual(document.chapters.media.narration, [{ text: 'Six films this month.', targets: [] }]);
+    assert.equal(document.chapters.projects.narration.length, 2);
+    assert.match(stdout, /projects narration has 3 sentences; kept the first two, cut "Nothing else moved\."/);
+    assert.match(stdout, /No narration: health\./);
+  });
+});
+
+test('monthly-brief.mjs explains its usage', async () => {
+  await withFixture(async (fixture) => {
+    const { exitCode, stdout } = await runScript(fixture, join(monthlyScripts, 'monthly-brief.mjs'), ['relative']);
+    assert.equal(exitCode, 1);
+    assert.match(stdout, /Usage: monthly-brief\.mjs <absolute month directory>/);
+  });
+});
+
+async function startWeek(fixture: Fixture): Promise<string> {
+  await writeFakeApp(fixture, { period: '2026-W48', window: { start: '2026-11-21', end: '2026-11-27' } });
+  const { exitCode, stdout } = await runScript(fixture, join(weeklyScripts, 'start.mjs'), ['--day', '2026-11-27']);
+  assert.equal(exitCode, 0, stdout);
+  return JSON.parse(stdout).periodDirectory;
+}
+
+function calendarSource(calendars: unknown[], events: unknown[]) {
+  return { status: 'ok', data: { account: 'me@example.com', calendars, events } };
+}
+
+async function idOf(kind: string, reference: string): Promise<string> {
+  return (await exec(process.execPath, [idScript, kind, reference], { timeout: 20_000 })).stdout.trim();
+}
+
+test('the weekly start names next week: the seven days after the window', async () => {
+  await withFixture(async (fixture) => {
+    const weekDirectory = await startWeek(fixture);
+    assert.equal(weekDirectory, join(fixture.retained, 'weekly-brief', '2026-W48'));
+    const run = await readJson(join(weekDirectory, 'start.json'));
+    assert.deepEqual(run.calendarDays, ['2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04']);
+  });
+});
+
+test('the weekly document writes next week\'s calendar, the judged changes the core counts and the retro findings', async () => {
+  await withFixture(async (fixture) => {
+    const weekDirectory = await startWeek(fixture);
+    await writeJson(join(weekDirectory, 'sources', 'personal.json'), calendarSource(
+      [{ id: 'me@example.com', access: 'owner', primary: true }, { id: 'partner@example.com', access: 'reader' }],
+      [
+        { id: 'park', calendarId: 'me@example.com', day: '2026-11-28', start: '09:00', end: '10:00', title: 'Park run', place: 'Stromovka' },
+        { id: 'brunch', calendarId: 'partner@example.com', day: '2026-11-29', start: '10:00', end: '11:30', title: 'Family brunch' },
+        { id: 'past', calendarId: 'me@example.com', day: '2026-11-27', start: '09:00', end: '10:00', title: 'In the window' },
+      ],
+    ));
+    await writeJson(join(weekDirectory, 'sources', 'work.json'), { status: 'unavailable', reason: 'work gatherer: timed out after 8 minutes' });
+    await writeJson(join(weekDirectory, 'sources', 'retro-signals.json'), { sessions: [] });
+    await mkdir(join(fixture.vault, '_Projekty', 'mpx'), { recursive: true });
+    await writeFile(join(fixture.vault, '_Projekty', 'mpx', 'mpx.md'), '# mpx\n\n## Tasks\n- [ ] an existing task\n');
+    const guardSignature = 'bash-guard-blocked:arithmetic';
+    await writeJson(join(weekDirectory, 'weekly-brief.judgement.json'), {
+      calendars: { 'partner@example.com': 'wife' },
+      calendarNames: { wife: 'Lucie' },
+      changes: {
+        'skill:commit': { overview: 'stages by path, never everything', summary: ['Never runs git add -A'] },
+        'skill:gone': { overview: 'not this week', summary: [] },
+      },
+      retro: [
+        {
+          signature: guardSignature, title: 'A hook blocked shell arithmetic in four sessions', because: 'Allow arithmetic in the Bash guard', minutesLost: 40,
+          file: 'content/hooks/bash-guard.md', logTail: ['blocked count=$((count + 1))'],
+          fix: { projectName: 'mpx', prompt: 'Let the Bash guard allow shell arithmetic.' },
+          task: { title: 'Allow arithmetic in the Bash guard', destination: { notePath: '_Projekty/mpx/mpx.md', heading: 'Tasks' }, priority: 3 },
+        },
+        {
+          signature: 'playwright-timeout', title: 'Playwright waits hit the default', minutesLost: 0,
+          task: { title: 'Wait for the grid', destination: { notePath: '_Projekty/mpx/mpx.md', heading: 'Backlog' } },
+        },
+        { signature: guardSignature, title: 'The same failure again' },
+      ],
+      narration: { agents: [{ text: 'A blocked shell pattern cost the most time.', targets: ['unknown-target'] }] },
+    });
+    const changeRows = [
+      { id: 'skill:commit', kind: 'skill', name: 'commit', state: 'changed', linesAdded: 3, linesRemoved: 1, files: [], overview: null, summary: [] },
+      { id: 'default-context', kind: 'default-context', name: 'Default context', state: 'changed', linesAdded: 2, linesRemoved: 0, files: [], overview: null, summary: [] },
+    ];
+    const answers = { '/api/weekly-brief/2026-W48/agent-changes': { available: true, chapter: { changes: changeRows } } };
+    const { exitCode, stdout } = await withCore(answers, (port) => runScript(fixture, join(weeklyScripts, 'weekly-brief.mjs'), [weekDirectory], { ALFRED_PORT: port }));
+    assert.equal(exitCode, 0, stdout);
+    const documentPath = join(weekDirectory, 'weekly-brief.json');
+    const document = await readJson(documentPath);
+    assert.equal(document.kind, 'weekly');
+    assert.equal(document.period, '2026-W48');
+    assert.deepEqual(document.sources.map((source: { name: string; status: string }) => [source.name, source.status]), [
+      ['Personal calendar', 'read'], ['Work calendar', 'not-read'], ['Agent changes', 'read'], ['Agent transcripts', 'read'],
+    ]);
+
+    const calendar = document.chapters.calendar;
+    assert.deepEqual(calendar.calendars, [{ id: 'personal', name: 'Personal' }, { id: 'wife', name: 'Lucie' }]);
+    assert.equal(calendar.days.length, 7);
+    assert.deepEqual(calendar.days[0], { date: '2026-11-28', allDay: [], events: [{ start: '09:00', end: '10:00', title: 'Park run', calendar: 'personal', place: 'Stromovka', link: null }] });
+    assert.equal(calendar.days[1].events[0].calendar, 'wife');
+
+    const agents = document.chapters.agents;
+    assert.deepEqual(agents.changes, [{ id: 'skill:commit', overview: 'stages by path, never everything', summary: ['Never runs git add -A'] }]);
+    assert.match(stdout, /summarises changes the core does not count this week: skill:gone; left out/);
+    assert.match(stdout, /Changes without a summary[^\n]*\n {2}default-context {2}Default context, changed, \+2 -0/);
+
+    const [guard, playwright] = agents.retro;
+    assert.equal(agents.retro.length, 2);
+    assert.equal(guard.id, await idOf('retro', guardSignature), 'a finding is named by its signature, so a rebuild keeps its decisions');
+    assert.deepEqual(guard.options, [
+      { kind: 'action', label: 'Run the fix', icon: 'play', execution: { kind: 'session', projectName: 'mpx', prompt: 'Let the Bash guard allow shell arithmetic.' } },
+      { kind: 'task', title: 'Allow arithmetic in the Bash guard', destination: { notePath: '_Projekty/mpx/mpx.md', heading: 'Tasks' }, priority: 3 },
+      { kind: 'seen' },
+    ]);
+    assert.equal(guard.short, 'Allow arithmetic in the Bash guard');
+    assert.equal(guard.minutesLost, 40);
+    assert.deepEqual(playwright.options, [{ kind: 'seen' }]);
+    assert.equal(playwright.minutesLost, null);
+    assert.match(stdout, /_Projekty\/mpx\/mpx\.md has no heading "Backlog"; the task is left out/);
+    assert.match(stdout, /"The same failure again" repeats the signature/);
+    assert.match(stdout, /agents narration targets nothing on the page: unknown-target/);
+    assert.match(stdout, /Summary: 1 change without a summary; the document is valid\. No narration: calendar\.\n?$/);
+    assert.deepEqual((await validatorCalls(fixture)).at(-1), ['--kind', 'weekly', documentPath]);
+  });
+});
+
+test('the weekly document without the core keeps the judged changes and says the core\'s were not read', async () => {
+  await withFixture(async (fixture) => {
+    const weekDirectory = await startWeek(fixture);
+    await writeJson(join(weekDirectory, 'weekly-brief.judgement.json'), { changes: { 'skill:commit': { overview: 'stages by path', summary: [] } } });
+    const { exitCode, stdout } = await runScript(fixture, join(weeklyScripts, 'weekly-brief.mjs'), [weekDirectory]);
+    assert.equal(exitCode, 0, stdout);
+    const document = await readJson(join(weekDirectory, 'weekly-brief.json'));
+    assert.deepEqual(document.chapters.agents.changes, [{ id: 'skill:commit', overview: 'stages by path', summary: [] }]);
+    assert.deepEqual(document.sources.map((source: { status: string }) => source.status), ['not-read', 'not-read', 'not-read', 'not-read']);
+    assert.match(stdout, /Changes without a summary[^\n]*\n {2}not read: [^\n]*did not answer/);
+  });
+});
+
+test('a monthly document without narration passes the app validator', { skip: appSkip }, async () => {
+  await withFixture(async (fixture) => {
+    await writeFakeApp(fixture, { period: '2026-11', window: { start: '2026-11-01', end: '2026-11-30' } });
+    const monthDirectory = JSON.parse((await runScript(fixture, join(monthlyScripts, 'start.mjs'))).stdout).periodDirectory;
+    const { exitCode, stdout } = await runScript(fixture, join(monthlyScripts, 'monthly-brief.mjs'), [monthDirectory], { MPX_PROJECTS: dirname(REAL_APP_DIRECTORY) });
+    assert.equal(exitCode, 0, stdout);
+    assert.match(stdout, /Valid: every chapter can be shown\./);
+  });
+});

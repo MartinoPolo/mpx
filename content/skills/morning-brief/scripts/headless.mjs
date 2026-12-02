@@ -1,4 +1,4 @@
-// The headless cheap-model recipe shared by gather.mjs, apply.mjs, news-digest.mjs and mailboxes.mjs: one Claude session per
+// The headless cheap-model recipe shared by gatherer.mjs, apply.mjs, news-digest.mjs and mailboxes.mjs: one Claude session per
 // account, launched through mpx in print mode with only the listed tools allowed.
 import { spawn, spawnSync } from 'node:child_process';
 import { isAbsolute, join } from 'node:path';
