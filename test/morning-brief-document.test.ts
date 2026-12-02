@@ -70,7 +70,10 @@ function workSource() {
         skipped: 12,
       },
       mail: [],
-      alerts: [{ kind: 'sentry', project: 'web', title: 'TypeError in checkout', count: 2, first: '2026-11-17T02:56:02+01:00', last: '2026-11-18T03:11:08+01:00', resolved: false, url: 'https://mail.google.com/mail/?authuser=me@work.example#all/alert-1' }],
+      alerts: [
+        { kind: 'pipeline', project: 'web', title: 'Build failed on main', count: 2, first: '2026-11-17T02:56:02+01:00', last: '2026-11-18T03:11:08+01:00', resolved: false, url: 'https://mail.google.com/mail/?authuser=me@work.example#all/alert-1' },
+        { kind: 'sentry', project: 'web', title: 'TypeError in checkout', count: 3, first: '2026-11-17T04:00:00+01:00', last: '2026-11-18T02:00:00+01:00', resolved: false, url: 'https://mail.google.com/mail/?authuser=me@work.example#all/alert-2' },
+      ],
       calendars: [{ id: 'work@example.com', name: 'work', access: 'owner', primary: true }],
       events: [{ id: 'standup', calendarId: 'work@example.com', day: '2026-11-18', start: '09:50', end: '10:00', allDay: false, title: 'Standup', place: 'Zoom', url: 'https://calendar.example/standup', attendees: 3 }],
     },
@@ -243,8 +246,10 @@ test('the document maps gathered data to the contract before any judgement', asy
     assert.deepEqual(personal.items.map((item: { id: string; threadId: string; messageId: string | null; snippet: string; alert: unknown; options: unknown }) => [item.id, item.threadId, item.messageId, item.snippet, item.alert, item.options]),
       [[await idOf('mail', 'thread-vat'), 'thread-vat', 'message-vat-2', 'Please approve by Friday', null, [{ kind: 'snooze' }]]]);
     assert.deepEqual(personal.quiet.map((message: { from: string }) => message.from), ['Shop', 'Strava']);
-    const [alert] = mailbox(document, 'work').items;
-    assert.deepEqual([alert.id, alert.from, alert.subject, alert.receivedAt, alert.messageId, alert.alert, alert.options], [await idOf('mail', 'alert-1'), 'Sentry', 'TypeError in checkout', '2026-11-18T03:11:08+01:00', null, { kind: 'sentry', project: 'web' }, [{ kind: 'seen' }]]);
+    const [alert, ...moreAlerts] = mailbox(document, 'work').items;
+    assert.deepEqual([alert.id, alert.from, alert.subject, alert.receivedAt, alert.messageId, alert.alert, alert.options], [await idOf('mail', 'alert-1'), 'Pipeline', 'Build failed on main', '2026-11-18T03:11:08+01:00', null, { kind: 'pipeline', project: 'web' }, [{ kind: 'seen' }]]);
+    assert.deepEqual(moreAlerts, [], 'work Sentry mail is never an alert');
+    assert.deepEqual(mailbox(document, 'work').quiet.map((message: { from: string; subject: string }) => [message.from, message.subject]), [['Sentry', 'TypeError in checkout']]);
 
     const slack = document.chapters.slack;
     assert.equal(slack.items.length, 1);
@@ -284,7 +289,7 @@ test('the document maps gathered data to the contract before any judgement', asy
     assert.deepEqual(capture.bookmarks, []);
     assert.match(stdout, /Bookmarks without judgement:\n {2}1001 {2}Headlamp/);
     assert.doesNotMatch(stdout, /Agent essay|Model notes/, 'the app lists the reading folder under News > Saved itself');
-    assert.match(stdout, new RegExp(`Items without judgement[^\\n]*:\\n {2}mail personal:\\n {4}${await idOf('mail', 'thread-vat')} {2}Accountant: VAT draft {2}\\[default: Snooze\\]\\n {2}mail work:\\n {4}mail-[0-9a-f]{12} {2}Sentry: TypeError in checkout {2}\\[default: Dismiss\\]\\n`));
+    assert.match(stdout, new RegExp(`Items without judgement[^\\n]*:\\n {2}mail personal:\\n {4}${await idOf('mail', 'thread-vat')} {2}Accountant: VAT draft {2}\\[default: Snooze\\]\\n {2}mail work:\\n {4}mail-[0-9a-f]{12} {2}Pipeline: Build failed on main {2}\\[default: Dismiss\\]\\n`));
     assert.match(stdout, / {4}code-[0-9a-f]{12} {2}mpx #218 Skill palette aliases {2}\[default: Merge\]\n/);
     assert.match(stdout, /\n {2}capture notes:\n {4}note-[0-9a-f]{12} {2}buy present sam 🔼 {2}\[under Dump\] {2}\[default: keep\]\n/);
     assert.match(stdout, /Summary: 10 items and 2 bookmarks without judgement; the document is not valid\. No narration: calendar, mail, slack, code, agents, capture, projects, plan, health\.\n?$/);
@@ -408,7 +413,7 @@ test('"default" accepts an item\'s default, and only a mail whose options reply 
     const alertId = await idOf('mail', 'alert-1');
     const codeId = await idOf('code', 'https://github.com/owner/mpx/pull/218', 'ready');
     const presentId = await idOf('note', 'Daily/2026-11-18.md', 'buy present sam 🔼');
-    const reply = { kind: 'reply', gist: 'On it', subject: 'Re: TypeError in checkout', body: 'Looking at it.', attachments: [] };
+    const reply = { kind: 'reply', gist: 'On it', subject: 'Re: Build failed on main', body: 'Looking at it.', attachments: [] };
     await writeJson(join(fixture.dayDirectory, 'daily-brief.judgement.json'), {
       options: { [vatId]: 'default', [codeId]: 'default', [alertId]: [reply] },
       notes: { [presentId]: 'default' },
@@ -419,7 +424,7 @@ test('"default" accepts an item\'s default, and only a mail whose options reply 
     assert.equal(document.chapters.capture.notes.find((note: { id: string }) => note.id === presentId).suggestion.action, 'keep');
     assert.match(stdout, /Summary: 6 items and 2 bookmarks without judgement;/);
     assert.doesNotMatch(stdout, /The judgement names items the document does not have/);
-    assert.match(stdout, /Mail "Sentry: TypeError in checkout" has no messageId; its reply draft would start a new mail instead of replying\./);
+    assert.match(stdout, /Mail "Pipeline: Build failed on main" has no messageId; its reply draft would start a new mail instead of replying\./);
   });
 });
 

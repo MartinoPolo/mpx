@@ -42,6 +42,8 @@ const AGENT_OUTCOMES = { ok: 'succeeded', fail: 'failed', check: 'blocked', part
 // A partial run that ended stopped short of its goal; only its own end time says so, as a running one has a duration.
 const ENDED_PARTIAL_OUTCOME = 'blocked';
 const ALERT_SENDERS = { sentry: 'Sentry', pipeline: 'Pipeline', monitoring: 'Monitoring' };
+// Work Sentry mail never shows as an alert: the work gatherer counts it as a notification, and one it still reports is quiet.
+const QUIET_WORK_ALERT_KINDS = ['sentry'];
 const IMAP_REASON = 'Not read yet: its password needs your Windows Hello approval, so Unlock reads it at the desk.';
 // Projects targets are Orca's project names, which only the app reads; Plan and Health sentences target nothing.
 const UNCHECKED_TARGET_CHAPTERS = ['projects'];
@@ -344,7 +346,7 @@ function alertOf(alert) {
   return Object.hasOwn(ALERT_SENDERS, alert.kind) && project ? { kind: alert.kind, project } : null;
 }
 
-function connectorMailbox(id, label, result) {
+function connectorMailbox(id, label, result, quietAlertKinds = []) {
   const data = result.data ?? {};
   const primaryCalendar = (data.calendars ?? []).find((calendar) => calendar.primary)?.id;
   const items = [];
@@ -365,7 +367,7 @@ function connectorMailbox(id, label, result) {
     const from = ALERT_SENDERS[alert.kind] ?? 'Alert';
     const subject = text(alert.title) || 'Alert';
     const receivedAt = text(alert.last) || text(alert.first);
-    if (alert.resolved) {
+    if (alert.resolved || quietAlertKinds.includes(alert.kind)) {
       quiet.push(quietMail({ from, received: receivedAt, subject }));
       continue;
     }
@@ -403,7 +405,7 @@ function imapMailbox(mailbox) {
 }
 
 function mailChapter(imapMailboxes) {
-  const mailboxes = [connectorMailbox('personal', 'Personal', personal), connectorMailbox('work', 'Work', work), ...imapMailboxes];
+  const mailboxes = [connectorMailbox('personal', 'Personal', personal), connectorMailbox('work', 'Work', work, QUIET_WORK_ALERT_KINDS), ...imapMailboxes];
   return { narration: narrationOf('mail'), mailboxes };
 }
 
