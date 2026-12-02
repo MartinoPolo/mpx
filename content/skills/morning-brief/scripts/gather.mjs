@@ -2,17 +2,14 @@
 // Runs one headless, connector-enabled Claude session per account and stores each JSON answer in
 // <day>/sources/. Calendars cover the calendarDays of <day>/start.json.
 // Usage: gather.mjs <day-directory> --since <iso> --until <iso> [--only personal|work]
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { contentRoot, extractJson, readEnvelope, runHeadless, sessionLog } from './headless.mjs';
+import { CALENDAR_READ_TOOLS, GMAIL_READ_TOOLS, runGatherer, SLACK_READ_TOOLS } from './gatherer.mjs';
+import { contentRoot } from './headless.mjs';
 
 const TIMEOUT_MILLISECONDS = 12 * 60 * 1000;
-const CALENDAR_READ_TOOLS = ['list_calendars', 'list_events', 'get_event', 'search_events'].map((tool) => `mcp__claude_ai_Google_Calendar__${tool}`);
-const GMAIL_READ_TOOLS = ['search_threads', 'get_thread', 'get_message', 'list_labels'].map((tool) => `mcp__claude_ai_Gmail__${tool}`);
-const SLACK_READ_TOOLS = ['search_public_and_private', 'search_public', 'search_channels', 'search_users', 'read_channel', 'read_thread',
-  'read_user_profile', 'list_user_channels', 'get_reactions'].map((tool) => `mcp__claude_ai_Slack__slack_${tool}`);
 
 // Work calendar tools are listed before the connector exists so it is picked up once approved.
 const GATHERER_TOOLS = {
@@ -49,26 +46,17 @@ try {
   process.exit(1);
 }
 
-async function runGatherer(name) {
+async function gather(name) {
   const prompt = (await readFile(join(promptDirectory, `${name}.md`), 'utf8'))
     .replaceAll('%SINCE%', values.since)
     .replaceAll('%UNTIL%', values.until)
     .replaceAll('%TODAY%', today)
     .replaceAll('%CALENDAR_DAYS%', calendarDays);
-  const outcome = await runHeadless({ account: name, tools: GATHERER_TOOLS[name], prompt, cwd: dayDirectory, timeoutMilliseconds: TIMEOUT_MILLISECONDS });
-  const { durationMilliseconds } = outcome;
-  await writeFile(join(dayDirectory, 'sources', `${name}.log`), sessionLog(outcome));
-  let record;
-  try {
-    const envelope = readEnvelope(outcome, TIMEOUT_MILLISECONDS);
-    record = { status: 'ok', durationMilliseconds, costUsd: envelope.total_cost_usd ?? null, data: extractJson(String(envelope.result ?? '')) };
-  } catch (error) {
-    record = { status: 'unavailable', durationMilliseconds, reason: `${name} gatherer: ${error.message}` };
-  }
-  await writeFile(join(dayDirectory, 'sources', `${name}.json`), `${JSON.stringify(record, null, 2)}\n`);
-  return [name, record.status, record.reason ?? `${Math.round(durationMilliseconds / 1000)} s`];
+  return runGatherer({
+    account: name, tools: GATHERER_TOOLS[name], prompt, cwd: dayDirectory, sourcesDirectory: join(dayDirectory, 'sources'), timeoutMilliseconds: TIMEOUT_MILLISECONDS,
+  });
 }
 
-const results = await Promise.all(selected.map(runGatherer));
+const results = await Promise.all(selected.map(gather));
 for (const [name, status, detail] of results) console.log(`${name}: ${status} (${detail})`);
 process.exit(results.every(([, status]) => status === 'ok') ? 0 : 2);
