@@ -195,7 +195,6 @@ const changeLines = changeRows
   ? unsummarised.map((change) => `  ${change.id}  ${change.name}, ${change.state}, +${change.linesAdded} -${change.linesRemoved}`)
   : [`  not read: ${served.chapters['agent-changes'].reason ?? 'the core answered without them'}`];
 const retroLines = document.chapters.agents.retro.map((finding) => `  ${finding.id}  ${finding.title}  [${finding.options.map((option) => option.kind).join(', ')}]`);
-const unnarratedChapters = NARRATED_CHAPTERS.filter((chapterName) => document.chapters[chapterName].narration.length === 0);
 const report = [
   `Wrote ${documentPath} for ${run.period} (${run.window.start} to ${run.window.end})`,
   `Calendar days: ${run.calendarDays.join(', ')}; ${document.sources.slice(0, 2).map((source) => `${source.name} ${source.status === 'read' ? 'read' : `not read (${source.reason})`}`).join('; ')}`,
@@ -204,8 +203,7 @@ const report = [
   `Retro findings:\n${retroLines.join('\n') || '  none'}`,
   `Problems:\n${problems.map((problem) => `  ${problem}`).join('\n') || '  none'}`,
   validation.report,
-  `Summary: ${unsummarised.length} change${unsummarised.length === 1 ? '' : 's'} without a summary; the document is ${validation.valid ? 'valid' : 'not valid'}.`
-    + (unnarratedChapters.length ? ` No narration: ${unnarratedChapters.join(', ')}.` : ''),
+  `Summary: ${unsummarised.length} change${unsummarised.length === 1 ? '' : 's'} without a summary; the document is ${validation.valid ? 'valid' : 'not valid'}.`,
 ].join('\n');
 await writeFile(join(weekDirectory, 'weekly-brief.log'), `${report}\n`);
 console.log(report);

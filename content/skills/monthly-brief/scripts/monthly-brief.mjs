@@ -55,14 +55,12 @@ const documentPath = periodDocumentPath(run);
 const validation = validateBrief(documentPath, KIND);
 
 const servedLines = Object.entries(served.chapters).map(([name, chapter]) => `  ${name}: ${chapter.status === 'read' ? 'read' : `not read, ${chapter.reason}`}`);
-const unnarratedChapters = CHAPTER_NAMES.filter((chapterName) => document.chapters[chapterName].narration.length === 0);
 const report = [
   `Wrote ${documentPath} for ${run.period} (${run.window.start} to ${run.window.end})`,
   `Served by the core, in ${join(monthDirectory, SERVED_FILE)}:\n${servedLines.join('\n')}`,
   `Problems:\n${problems.map((problem) => `  ${problem}`).join('\n') || '  none'}`,
   validation.report,
-  `Summary: the document is ${validation.valid ? 'valid' : 'not valid'}.`
-    + (unnarratedChapters.length ? ` No narration: ${unnarratedChapters.join(', ')}.` : ''),
+  `Summary: the document is ${validation.valid ? 'valid' : 'not valid'}.`,
 ].join('\n');
 await writeFile(join(monthDirectory, 'monthly-brief.log'), `${report}\n`);
 console.log(report);

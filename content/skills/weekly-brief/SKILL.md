@@ -2,7 +2,7 @@
 name: weekly-brief
 description:
   'Builds the weekly brief document the Alfred control center shows: next week''s calendar, summaries
-  of the window''s skill and instruction changes, the retro of repeated agent failures, and narration'
+  of the window''s skill and instruction changes, and the retro of repeated agent failures'
 triggers:
   weekly brief; weekly summary
 metadata:
@@ -82,10 +82,8 @@ commands with a bounded foreground wait, never by ending the turn.
     existing heading of the project's vault note, `_Projekty/<project>/<project>.md`.
 
   The script adds Seen to every finding and leaves out a task whose heading does not exist.
-- `narration`: `calendar` and `agents`, at most two sentences each, as
-  [brief narration]({{MPX_SHARED_INSTRUCTIONS}}/BRIEF_NARRATION.md) says; none where nothing is worth
-  saying. Targets: calendar days on `calendar`; change ids and retro finding ids, as the report
-  prints them, on `agents`.
+
+Write no `narration`: the weekly brief is read, not narrated.
 
 ## Deliver
 
