@@ -6,7 +6,7 @@
 // Usage: wishlists.mjs <day-directory>
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { WISHLISTS_FILE } from './document-narration.mjs';
+import { WISHLISTS_FILE } from './daily-brief-files.mjs';
 import { localIso } from './local-time.mjs';
 import { failureOf, runCommand } from './run-command.mjs';
 import { writeSourceFile } from './source-file.mjs';

@@ -370,7 +370,6 @@ test('daily-brief.mjs writes the wife chapter second, with default suggestions u
         'wife-chat': { action: 'seen' },
         'wife-gone': 'default',
       },
-      narration: { wife: [{ text: 'She asks for one payment.', targets: ['wife-payment'] }] },
     });
     const judged = await runDocument(fixture);
     const [payment, , , gift] = judged.document.chapters.wife.requests;
@@ -378,9 +377,8 @@ test('daily-brief.mjs writes the wife chapter second, with default suggestions u
     assert.deepEqual(gift.suggestion, { action: 'gifts', wording: 'A gift she likes', category: 'wishlist', priority: 3, due: null, wishlistIds: [], together: 'shared' });
     assert.match(judged.stdout, /The wife judgement of wife-gift has an invalid wishlistIds \["abc123","unknown"\]; its default stands\./);
     assert.match(judged.stdout, /The judgement names items the document does not have: wife-gone\./);
-    assert.deepEqual(judged.document.chapters.wife.narration, [{ text: 'She asks for one payment.', targets: ['wife-payment'] }]);
+    assert.deepEqual(judged.document.chapters.wife.narration, []);
     assert.match(judged.stdout, /Summary: 0 items and 0 bookmarks without judgement;/);
-    assert.doesNotMatch(judged.stdout, /narrat\w+ chapters the document does not have/);
   });
 });
 

@@ -11,7 +11,7 @@ import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { briefItemId } from './brief-id.mjs';
 import { appDataDirectory, dismissalsOf, latestOutcome } from './brief-outcome.mjs';
-import { WIFE_FILE } from './document-narration.mjs';
+import { WIFE_FILE } from './daily-brief-files.mjs';
 import { isInstant, localDate, localIso } from './local-time.mjs';
 import { failureOf, runCommand } from './run-command.mjs';
 import { writeSourceFile } from './source-file.mjs';

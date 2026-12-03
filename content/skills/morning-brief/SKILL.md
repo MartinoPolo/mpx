@@ -2,8 +2,7 @@
 name: morning-brief
 description:
   'Builds the daily brief document the Alfred control center shows: calendar, mail, Slack, Obsidian
-  captures and AI news since the last brief, each item with a judged suggestion and the chapters
-  with narration'
+  captures and AI news since the last brief, each item with a judged suggestion'
 argument-hint: '[--no-state] [--rebuild]'
 triggers:
   morning brief; morning summary; daily brief
@@ -72,8 +71,8 @@ wait, never by ending the turn.
      major), and up to two lesser `stories` on other topics; routine changelogs and minor tool
      releases never qualify. At most one pick is an AI lab's own article (Anthropic's engineering
      and research posts, Claude's blog) when it teaches something, never the lead while news
-     qualifies. Each pick gets a summary of what happened and why it matters, and the
-     lead at most one narration sentence, into `sources/news-digest.json`. Exit code 2 from either:
+     qualifies. Each pick gets a summary of what happened and why it matters, into
+     `sources/news-digest.json`. Exit code 2 from either:
      continue.
    - `node "<skill-dir>/scripts/wife.mjs" <dayDirectory>` starts Beeper (Alfred's
      `scripts/beeper.ps1 -Wait`) and reads, without a model, the wife's one-to-one chats that
@@ -93,13 +92,12 @@ wait, never by ending the turn.
    `state.json` as the last one, so the next window starts where this one ended. It lists the items
    with their ids, then **Items without judgement** with each item's default, **Bookmarks without
    judgement**, the move destinations, the open health episode notes by path, its problems, the app's
-   validator and a summary line: what is unjudged, whether the document is valid, then the chapters without narration (information: none is right where
-   nothing is worth saying). It keeps the same report in `daily-brief.log`. Write
-   `<dayDirectory>/daily-brief.judgement.json`, narration included, and rerun until the summary
-   counts `0 items and 0 bookmarks without judgement`, the document is valid, and every problem you
-   can fix is fixed. Exit code 2 means a chapter is still invalid or the validator could not run.
+   validator and a summary line: what is unjudged and whether the document is valid. It keeps the
+   same report in `daily-brief.log`. Write `<dayDirectory>/daily-brief.judgement.json` and rerun
+   until the summary counts `0 items and 0 bookmarks without judgement`, the document is valid, and
+   every problem you can fix is fixed. Exit code 2 means a chapter is still invalid or the validator could not run.
    This step is done when its summary reads `0 items and 0 bookmarks without judgement; the document
-   is valid.` The narration is text only: the app voices a sentence when the user plays it.
+   is valid.`
 5. `powershell -NoProfile -File "<Alfred home>/scripts/beeper.ps1" -Stop`, also when an earlier step
    failed, so Beeper is off when the brief is finished; it quits only a Beeper `wife.mjs` started.
    Alfred's home is the parent folder of `MPX_AI_RETAINED`.
@@ -132,9 +130,9 @@ stays out), and the kept lines; brings back what it marks snoozed or
 undecided; leaves the kept articles (`keptBookmarks`) unjudged; and prints its chapter feedback for
 you to follow.
 
-`daily-brief.judgement.json` adds the judgement. `options`, `notes`, `bookmarks`, `wife` and
-`narration` are required work, covering every item the script lists without judgement; the other keys as they
-apply:
+`daily-brief.judgement.json` adds the judgement, without `narration`: the daily brief is read, not
+narrated. `options`, `notes`, `bookmarks` and `wife` are required work, covering every item the
+script lists without judgement; the other keys as they apply:
 
 - `calendars`: gatherer calendar id to `work`, `personal`, `wife` or `skip`; by default the work
   account's and free/busy calendars are work, my own personal and the rest skipped.
@@ -155,7 +153,7 @@ apply:
   reports a name it cannot address, which the app refuses until I add one. A Slack reply's `to`
   and `where` are only shown: it goes to the permalink's thread. An unjudged item keeps a default:
   a mail ask snoozed, other messages dismissed.
-  Judge and narrate only what was read: a thread the gatherer could not read in full is said to be
+  Judge only what was read: a thread the gatherer could not read in full is said to be
   not read in full, never filled in.
 - `notes`: every capture id to a decisive suggestion I can accept with one click, read with its
   `heading` path and `nested` lines, and a `because` of a few words; `"default"` only when nothing
@@ -193,19 +191,6 @@ apply:
   one short practical hint. Read each listed note yourself, without a subagent: what to try or watch
   given its check-ins, no diagnosis, and to see a doctor when it worsens over several days. Never
   quote a note. A hint for any other path is a problem and left out.
-- `narration`: per document chapter (`calendar`, `wife`, `mail`, `slack`, `capture`, `projects`,
-  `plan`, `health`) an overview of at most two short sentences (`text`, `targets`)
-  saying what matters, such as the event that shapes the day or how many messages wait;
-  none where nothing is worth saying. `news` speaks the digest's sentence about the lead unless you
-  write one.
-  `daily-brief.mjs` keeps the first two and reports the rest.
-  Targets are item ids, mailbox ids or calendar days, and `[]` for a sentence about nothing shown,
-  always on `plan` and `health`. On `projects` they are Orca's project names, exactly as the app's
-  `GET /api/projects` lists them, letter case included, which `daily-brief.mjs` cannot check.
-
-## Narration
-
-Follow [brief narration]({{MPX_SHARED_INSTRUCTIONS}}/BRIEF_NARRATION.md).
 
 ## Connector run
 

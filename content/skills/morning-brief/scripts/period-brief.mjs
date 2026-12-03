@@ -5,7 +5,6 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { runAppScript } from './alfred-app.mjs';
-import { keptNarration } from './document-narration.mjs';
 import { extractJson } from './headless.mjs';
 import { localIso } from './local-time.mjs';
 import { writeSourceFile } from './source-file.mjs';
@@ -16,6 +15,9 @@ const DEFAULT_CORE_PORT = '4777';
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const PERIOD_PATTERN = /^\d{4}-(?:W\d{2}|\d{2})$/;
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
+// A chapter's narration is an overview: it keeps its first sentences, the rest is cut.
+const NARRATION_SENTENCE_LIMIT = 2;
+const CUT_SENTENCE_LENGTH = 60;
 
 export const START_FILE = 'start.json';
 export const SERVED_FILE = join('sources', 'served.json');
@@ -104,10 +106,18 @@ export async function readPeriodJson(path, problems) {
   }
 }
 
-/** The judgement's sentences of `chapterName`, the first two kept. */
+/** The judgement's sentences of `chapterName`, the first two kept, each with its text and targets; `problems` names the sentences cut. */
 export function periodNarration(judgement, chapterName, problems) {
   const sentences = Array.isArray(judgement.narration?.[chapterName]) ? judgement.narration[chapterName] : [];
-  return keptNarration(chapterName, sentences, problems);
+  if (sentences.length > NARRATION_SENTENCE_LIMIT) {
+    const clip = (sentence) => {
+      const sentenceText = typeof sentence?.text === 'string' ? sentence.text.trim() : '';
+      return sentenceText.length > CUT_SENTENCE_LENGTH ? `${sentenceText.slice(0, CUT_SENTENCE_LENGTH - 1)}…` : sentenceText;
+    };
+    const cut = sentences.slice(NARRATION_SENTENCE_LIMIT).map((sentence) => `"${clip(sentence)}"`).join(', ');
+    problems.push(`${chapterName} narration has ${sentences.length} sentences; kept the first two, cut ${cut}.`);
+  }
+  return sentences.slice(0, NARRATION_SENTENCE_LIMIT).map((sentence) => ({ text: sentence?.text, targets: sentence?.targets }));
 }
 
 export function periodDocumentPath(run) {
