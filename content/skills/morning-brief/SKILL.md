@@ -56,8 +56,10 @@ wait, never by ending the turn.
      control center's Projects page decides. One with local activity in the window carries its Git
      state.
    - `node "<skill-dir>/scripts/triage.mjs" <dayDirectory>` writes `sources/triage.json`: every
-     capture of `Ideas.md` and of the daily notes from the window's first day to today, an open
-     bullet or task not nested under another list line, with its `id`, `notePath`, `line`,
+     capture of `Ideas.md`, of the daily notes from the window's first day to today and of each
+     project note's inbox (`_Projekty/<project>/<project>.md` under a heading named Inbox, Ideas or
+     Nápady and its subheadings; folders starting with `_` skipped), an open bullet or task not
+     nested under another list line, with its `id`, `notePath`, `line`,
      `heading` path, `task`, `hasNested` and `nested` lines; the counts it left out (ticked,
      started, empty, paragraphs, the sections Current Priorities and Token burn ideas); and the move
      `destinations`.
@@ -163,6 +165,8 @@ apply:
   - `move` with `destination` (`notePath`, `heading`: one of the move destinations), `priority` (1
     lowest to 5 highest) and optional new `wording`: normally, for a line under a project heading,
     into that project's note under its best heading.
+  - A line from a project note's inbox is already in its project: move it under that note's Tasks
+    heading with a priority when it is work to do, or research, delete or keep it.
   - `research` with the question as `wording`, for a question or a brainstorm.
   - Already built, merged or done: `done` on a task, `delete` on a plain bullet, with the evidence
     in `because`; superseded: `delete`. `progress` with the `link` of the issue or pull request

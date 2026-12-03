@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// Writes <day>/sources/triage.json without a model: every capture of Ideas.md and of the daily notes from the first
-// day of the window in <day>/start.json to the brief's day, and the headings a capture can move under. A capture is an
-// open list line (no checkbox or `[ ]`) that is not empty and not nested under another list line, with the headings
-// above it and the lines nested under it. Ticked, started and empty lines, paragraphs and the sections named below are
-// left out and counted.
+// Writes <day>/sources/triage.json without a model: every capture of Ideas.md, of the daily notes from the first day
+// of the window in <day>/start.json to the brief's day and of each project note's inbox, and the headings a capture can
+// move under. A project's inbox is the part of _Projekty/<project>/<project>.md under a heading named Inbox, Ideas or
+// Nápady and its subheadings; folders starting with `_` are no projects. A capture is an open list line (no checkbox
+// or `[ ]`) that is not empty and not nested under another list line, with the headings above it and the lines nested
+// under it. Ticked, started and empty lines, paragraphs and the sections named below are left out and counted; a
+// project note's other sections are skipped uncounted, and the note is listed only when it has a capture.
 // Usage: triage.mjs <day-directory>
 import { stat, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
@@ -18,6 +20,7 @@ const TOKEN_BURN_HEADING = 'Token burn ideas';
 const IDEAS_NOTE = 'Ideas.md';
 const DAILY_FOLDER = 'Daily';
 const PROJECTS_FOLDER = '_Projekty';
+const PROJECT_INBOX_HEADINGS = ['Inbox', 'Ideas', 'Nápady'];
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
 const OPEN_BOXES = [null, ' '];
 const TICKED_BOXES = ['x', 'X'];
@@ -43,7 +46,8 @@ try {
 
 // A wiki link reads as its alias, else its target, as Obsidian shows it.
 const visibleText = (headingText) => headingText.replace(/\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (link, target, alias) => alias ?? target).trim() || headingText;
-const isNamed = (headingText, name) => headingText.toLowerCase() === name.toLowerCase();
+const isNamed = (headingText, name) => headingText.normalize('NFC').toLowerCase() === name.normalize('NFC').toLowerCase();
+const isProjectInbox = (heading) => heading.some((text) => PROJECT_INBOX_HEADINGS.some((name) => isNamed(text, name)));
 
 // The days from the window's first local day to the brief's day, each YYYY-MM-DD.
 function windowDays() {
@@ -58,7 +62,8 @@ async function readVaultNote(notePath) {
   return readFile(join(vaultDirectory, notePath), 'utf8').catch(() => undefined);
 }
 
-function capturesOf(notePath, noteText, leftOut) {
+// The captures of the note's lines whose heading path `isTriaged` accepts.
+function capturesOf(notePath, noteText, leftOut, isTriaged = () => true) {
   const entries = readNote(noteText);
   const headings = [];
   const captures = [];
@@ -75,6 +80,7 @@ function capturesOf(notePath, noteText, leftOut) {
     if (listIndent !== null && entry.indent > listIndent) return;
     listIndent = entry.kind === 'list' ? entry.indent : null;
     const heading = headings.map(({ text }) => text);
+    if (!isTriaged(heading)) return;
     if (heading.some((text) => isNamed(text, CURRENT_PRIORITIES_HEADING))) leftOut.currentPriorities++;
     else if (heading.some((text) => isNamed(text, TOKEN_BURN_HEADING))) leftOut.tokenBurnIdeas++;
     else if (entry.kind === 'text') leftOut.paragraphs++;
@@ -92,19 +98,25 @@ function capturesOf(notePath, noteText, leftOut) {
 
 // The headings below each project note's title, and Ideas.md's token burn heading as it is written, the places the
 // app moves a capture under.
-async function moveDestinations() {
+async function moveDestinations(projectNotes) {
   const headingsOf = (noteText) => readNote(noteText).filter((entry) => entry.kind === 'heading' && entry.level > 1).map((entry) => entry.text);
-  const projectFolders = (await readdir(join(vaultDirectory, PROJECTS_FOLDER), { withFileTypes: true }).catch(() => []))
-    .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
-  const destinations = [];
-  for (const folder of projectFolders) {
-    const notePath = `${PROJECTS_FOLDER}/${folder}/${folder}.md`;
-    const noteText = await readVaultNote(notePath);
-    if (noteText !== undefined) destinations.push({ notePath, headings: headingsOf(noteText) });
-  }
+  const destinations = projectNotes.map(({ notePath, noteText }) => ({ notePath, headings: headingsOf(noteText) }));
   const tokenBurnHeading = headingsOf((await readVaultNote(IDEAS_NOTE)) ?? '').find((text) => isNamed(visibleText(text), TOKEN_BURN_HEADING));
   if (tokenBurnHeading) destinations.push({ notePath: IDEAS_NOTE, headings: [tokenBurnHeading] });
   return destinations;
+}
+
+// Each project folder's main note with its text, in folder name order.
+async function readProjectNotes() {
+  const projectFolders = (await readdir(join(vaultDirectory, PROJECTS_FOLDER), { withFileTypes: true }).catch(() => []))
+    .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  const projectNotes = [];
+  for (const folder of projectFolders) {
+    const notePath = `${PROJECTS_FOLDER}/${folder}/${folder}.md`;
+    const noteText = await readVaultNote(notePath);
+    if (noteText !== undefined) projectNotes.push({ folder, notePath, noteText });
+  }
+  return projectNotes;
 }
 
 const leftOut = { ticked: 0, started: 0, otherStatus: 0, empty: 0, paragraphs: 0, currentPriorities: 0, tokenBurnIdeas: 0 };
@@ -116,7 +128,15 @@ for (const notePath of [IDEAS_NOTE, ...windowDays().map((day) => `${DAILY_FOLDER
   notes.push(notePath);
   captures.push(...capturesOf(notePath, noteText, leftOut));
 }
-const triage = { notes, captures, leftOut, destinations: await moveDestinations() };
+const projectNotes = await readProjectNotes();
+for (const { folder, notePath, noteText } of projectNotes) {
+  if (folder.startsWith('_')) continue;
+  const inboxCaptures = capturesOf(notePath, noteText, leftOut, isProjectInbox);
+  if (!inboxCaptures.length) continue;
+  notes.push(notePath);
+  captures.push(...inboxCaptures);
+}
+const triage = { notes, captures, leftOut, destinations: await moveDestinations(projectNotes) };
 const triagePath = join(dayDirectory, TRIAGE_FILE);
 await writeFile(`${triagePath}.partial`, `${JSON.stringify(triage, null, 2)}\n`);
 await rename(`${triagePath}.partial`, triagePath);
