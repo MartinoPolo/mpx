@@ -126,6 +126,55 @@ test('every open top-level list line of Ideas.md and the window\'s daily notes i
   });
 });
 
+const PROJECT_NOTE = [
+  '---',
+  'project: alfred',
+  '---',
+  '# alfred',
+  '## Tasks',
+  '- [ ] an existing task',
+  '- a plain bullet among the tasks',
+  '## Inbox',
+  '- [ ] check the tray icon',
+  '- [x] ticked inbox line',
+  '- [/] started inbox line',
+  '- [ ] ',
+  '\t- under the empty line',
+  '## Ideas ',
+  '- voice the narration',
+  '\t- in Czech too',
+  '### Mail',
+  '- [ ] sort the newsletters',
+  '## Notes',
+  '- a note, no idea',
+  '',
+].join('\n');
+
+test('a project note\'s Inbox, Ideas and Nápady sections and their subheadings are captures, and its other sections and _ folders are not', async () => {
+  await withVault(async ({ dayDirectory, vault }) => {
+    await writeNote(vault, '_Projekty/alfred/alfred.md', PROJECT_NOTE);
+    await writeNote(vault, '_Projekty/kitchen/kitchen.md', '# kitchen\n## Úkoly\n- [ ] measure the wall\n#### NÁPADY\n- a new fridge\n');
+    await writeNote(vault, '_Projekty/quiet/quiet.md', '# quiet\n## Inbox\n- [x] all done\n## Tasks\n- [ ] one task\n');
+    await writeNote(vault, '_Projekty/_Someday/_Someday.md', '# Someday\n## Inbox\n- someday idea\n');
+
+    const { exitCode, stdout } = await runTriage(dayDirectory, vault);
+    assert.equal(exitCode, 0);
+    const triage = await readTriage(dayDirectory);
+    assert.deepEqual(triage.notes, ['_Projekty/alfred/alfred.md', '_Projekty/kitchen/kitchen.md']);
+    assert.deepEqual(triage.captures, [
+      await capture('_Projekty/alfred/alfred.md', 'check the tray icon', ['alfred', 'Inbox'], true),
+      await capture('_Projekty/alfred/alfred.md', 'voice the narration', ['alfred', 'Ideas'], false, [{ depth: 1, text: 'in Czech too' }]),
+      await capture('_Projekty/alfred/alfred.md', 'sort the newsletters', ['alfred', 'Ideas', 'Mail'], true),
+      await capture('_Projekty/kitchen/kitchen.md', 'a new fridge', ['kitchen', 'Úkoly', 'NÁPADY'], false),
+    ]);
+    assert.deepEqual(triage.leftOut, { ticked: 2, started: 1, otherStatus: 0, empty: 1, paragraphs: 0, currentPriorities: 0, tokenBurnIdeas: 0 });
+    assert.deepEqual(triage.destinations.map((destination) => destination.notePath), [
+      '_Projekty/_Someday/_Someday.md', '_Projekty/alfred/alfred.md', '_Projekty/kitchen/kitchen.md', '_Projekty/quiet/quiet.md',
+    ]);
+    assert.match(stdout, /^4 captures from _Projekty\/alfred\/alfred\.md, _Projekty\/kitchen\/kitchen\.md in /);
+  });
+});
+
 test('a token burn heading written as a wiki link is left out and offered as written, and without one Ideas.md is no destination', async () => {
   await withVault(async ({ dayDirectory, vault }) => {
     await writeNote(vault, 'Ideas.md', '# Ideas\n## [[Token burn ideas]]\n- harvest the receipts\n## Inbox\n- an idea\n');
