@@ -90,16 +90,16 @@ const prompt = readFileSync(0, 'utf8');
 const log = process.env.FAKE_MODEL_LOG;
 const attempt = readFileSync(log, 'utf8').split('\n').filter(Boolean).length + 1;
 appendFileSync(log, JSON.stringify({ args: process.argv.slice(2), prompt }) + '\n');
-const valid = { lead: { link: '${LEAD_LINK}', summary: 'A faster model for coding agents.' }, stories: [{ link: '${SANDBOX_LINK}', summary: 'An open sandbox for running agents.' }], narration: { text: 'Model Nine leads.', links: ['${LEAD_LINK}'] } };
+const valid = { lead: { link: '${LEAD_LINK}', summary: 'A faster model for coding agents.' }, stories: [{ link: '${SANDBOX_LINK}', summary: 'An open sandbox for running agents.' }] };
 const answers = {
   valid: [valid],
   unknown: [{ ...valid, lead: { link: 'https://invented.example/', summary: 'Invented.' } }, { ...valid, lead: { link: 'https://invented.example/', summary: 'Invented.' } }],
   'malformed-then-valid': ['I could not decide.', valid],
   'beyond-the-limits': [
     { ...valid, stories: [...valid.stories, { link: '${ASK_LINK}', summary: 'How people review model output.' }, { link: '${RELEASE_LINK}', summary: 'Hooks run in parallel.' }] },
-    { ...valid, narration: { text: 'Model Nine leads, and a sandbox opened.', links: ['${LEAD_LINK}', '${SANDBOX_LINK}'] } },
+    { ...valid, stories: [valid.stories[0], valid.stories[0]] },
   ],
-  'stories-without-lead': [{ ...valid, lead: null, narration: null }, { ...valid, lead: null, narration: null }],
+  'stories-without-lead': [{ ...valid, lead: null }, { ...valid, lead: null }],
 }[process.env.FAKE_MODEL_SCENARIO];
 const answer = answers[attempt - 1];
 process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: typeof answer === 'string' ? answer : JSON.stringify(answer), total_cost_usd: 0.002, usage: { input_tokens: 1200, cache_read_input_tokens: 0 } }));
@@ -272,6 +272,8 @@ test('the digest picks candidates in one run without tools, and the document wri
     assert.match(run.prompt, new RegExp(LEAD_LINK));
     assert.match(run.args.join(' '), /Routine changelogs, minor tool or version releases/, 'the system prompt keeps changelogs out');
     assert.match(run.args.join(' '), /At most one article among the picks/, 'a lab article complements the news');
+    assert.doesNotMatch(run.args.join(' '), /narration/, 'the digest asks for no narration');
+    assert.doesNotMatch(digest.stdout, /narration/);
 
     const { exitCode, stdout, document } = await writeDocument(fixture, process.env.MPX_PROJECTS);
     const [leadId, storyId] = [await idOf(LEAD_LINK), await idOf(SANDBOX_LINK)];
@@ -280,7 +282,7 @@ test('the digest picks candidates in one run without tools, and the document wri
       { id: leadId, kind: 'lead', title: 'Introducing Model Nine', summary: 'A faster model for coding agents.', source: 'Vendor', link: LEAD_LINK, publishedAt: '2026-11-17T16:00:00.000Z', score: null, commentCount: null },
       { id: storyId, kind: 'story', title: 'Show HN: An open agent sandbox', summary: 'An open sandbox for running agents.', source: 'Hacker News', link: SANDBOX_LINK, publishedAt: '2026-11-17T12:00:00.000Z', score: 412, commentCount: 120 },
     ]);
-    assert.deepEqual(document.chapters.news.narration, [{ text: 'Model Nine leads.', targets: [leadId] }]);
+    assert.deepEqual(document.chapters.news.narration, []);
     assert.deepEqual(document.sources.filter((source: { name: string }) => source.name.startsWith('AI news')).map((source: { name: string; status: string }) => [source.name, source.status]), [
       ['AI news: Tool', 'read'], ['AI news: Vendor', 'read'], ['AI news: Hacker News', 'read'], ['AI news: Gone', 'not-read'], ['AI news: Slow', 'not-read'], ['AI news: r/ClaudeAI', 'not-read'],
     ]);
@@ -324,7 +326,7 @@ test('a malformed answer is retried once', async () => {
   });
 });
 
-test('the digest refuses more stories than allowed, a narration beyond the lead and stories without a lead', async () => {
+test('the digest refuses more stories than allowed, a candidate picked twice and stories without a lead', async () => {
   await withFixture(async (fixture) => {
     await gatherNews(fixture);
     const overLimits = await digestNews(fixture, 'beyond-the-limits');
@@ -332,7 +334,7 @@ test('the digest refuses more stories than allowed, a narration beyond the lead 
     const [, retry] = await modelRuns(fixture);
     assert.match(retry.prompt, /refused because stories must be a list of at most 2/);
     const record = await readJson(join(fixture.dayDirectory, 'sources', 'news-digest.json'));
-    assert.match(record.reason, /last because the narration names a link that is not the lead$/);
+    assert.match(record.reason, /last because a candidate is picked twice$/);
 
     await writeFile(fixture.modelLog, '');
     const withoutLead = await digestNews(fixture, 'stories-without-lead');

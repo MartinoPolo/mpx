@@ -40,7 +40,6 @@ test('shared instruction, provider, rule, output-style, and helper closure is ca
     'claude/CLAUDE.md',
     'pi/APPEND_SYSTEM.md',
     'shared/AGENTS.md',
-    'shared/BRIEF_NARRATION.md',
     'shared/COMPACT.md',
     'shared/ISSUE_TEMPLATE.md',
     'shared/ORCA.md',

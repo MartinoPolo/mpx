@@ -10,7 +10,7 @@ import https from 'node:https';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { NEWS_FILE } from './document-narration.mjs';
+import { NEWS_FILE } from './daily-brief-files.mjs';
 
 const USER_AGENT = 'mpx-morning-brief (daily AI news digest)';
 const MAXIMUM_REDIRECTS = 3;

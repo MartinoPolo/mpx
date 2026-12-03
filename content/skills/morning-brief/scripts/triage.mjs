@@ -10,7 +10,7 @@
 import { stat, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { briefItemId } from './brief-id.mjs';
-import { TRIAGE_FILE } from './document-narration.mjs';
+import { TRIAGE_FILE } from './daily-brief-files.mjs';
 import { nestedLines, readNote } from './note-lines.mjs';
 
 // My priority list, which the weekly brief keeps.

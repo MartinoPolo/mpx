@@ -162,10 +162,6 @@ async function judgement() {
         { title: 'Answer the freeze question', reason: 'Slack, Tom: asked last night', link: PERMALINK, due: null },
         { title: 'Plan the weekly brief', reason: 'Alfred note: open idea', link: 'obsidian://open?vault=Vault&file=_Projekty%2Falfred%2Falfred', due: null },
       ],
-      narration: {
-        calendar: [{ text: 'Today the stand-up, then the dentist.', targets: ['2026-11-18'] }],
-        mail: [{ text: 'Approve the VAT draft.', targets: [vatId] }, { text: 'Centrum was not read.', targets: ['centrum'] }],
-      },
     },
   };
 }
@@ -227,36 +223,20 @@ test('the document maps gathered data to the contract before any judgement', asy
     assert.doesNotMatch(stdout, /Agent essay|Model notes/, 'the app lists the reading folder under News > Saved itself');
     assert.match(stdout, new RegExp(`Items without judgement[^\\n]*:\\n {2}mail personal:\\n {4}${await idOf('mail', 'thread-vat')} {2}Accountant: VAT draft {2}\\[default: Snooze\\]\\n {2}mail work:\\n {4}mail-[0-9a-f]{12} {2}Pipeline: Build failed on main {2}\\[default: Dismiss\\]\\n`));
     assert.match(stdout, /\n {2}capture notes:\n {4}note-[0-9a-f]{12} {2}buy present sam 🔼 {2}\[under Dump\] {2}\[default: keep\]\n/);
-    assert.match(stdout, /Summary: 6 items and 2 bookmarks without judgement; the document is not valid\. No narration: calendar, mail, slack, capture, projects, plan, health\.\n?$/);
+    assert.match(stdout, /Summary: 6 items and 2 bookmarks without judgement; the document is not valid\.\n?$/);
     assert.ok(document.sources.every((source) => source.status === 'read'));
   });
 });
 
-test('the judgement adds options, suggestions, bookmarks, mailboxes without a connector and narration', async () => {
+test('the judgement adds options, suggestions, bookmarks and mailboxes without a connector', async () => {
   await withFixture(async (fixture) => {
     const before = await runDocument(fixture);
     const { vatId, presentId, weeklyId, judgement: sessionJudgement } = await judgement();
-    const calendarNarration = [
-      ...sessionJudgement.narration.calendar,
-      { text: 'Tomorrow is empty.', targets: ['2026-11-19'] },
-      { text: 'Yesterday ended on the night train.', targets: ['2026-11-17'] },
-    ];
-    await writeJson(join(fixture.dayDirectory, 'daily-brief.judgement.json'), {
-      ...sessionJudgement,
-      narration: {
-        ...sessionJudgement.narration,
-        calendar: calendarNarration,
-        slack: [{ text: 'Nothing waits.', targets: ['slack-unknown'] }],
-        triage: [{ text: 'Three captures.', targets: [] }],
-      },
-    });
+    await writeJson(join(fixture.dayDirectory, 'daily-brief.judgement.json'), sessionJudgement);
     const { stdout, document } = await runDocument(fixture);
 
-    assert.deepEqual(document.chapters.calendar.narration, calendarNarration.slice(0, 2), 'a chapter keeps its first two sentences');
-    assert.match(stdout, /calendar narration has 3 sentences; kept the first two, cut "Yesterday ended on the night train\."/);
-    assert.match(stdout, /The judgement narrates chapters the document does not have: triage\./);
     assert.deepEqual(document.chapters.capture.notes.find((note: { id: string }) => note.id === weeklyId).suggestion.action, 'research');
-    assert.match(stdout, /Summary: 3 items and 1 bookmark without judgement; the document is not valid\. No narration: capture, projects, plan, health\./);
+    assert.match(stdout, /Summary: 3 items and 1 bookmark without judgement; the document is not valid\.\n?$/);
 
     assert.deepEqual(document.chapters.calendar.calendars.at(-1), { id: 'wife', name: 'Kája' });
     assert.deepEqual(document.chapters.calendar.days[2].allDay, [{ title: 'Name day', calendar: 'wife', link: null }]);
@@ -271,9 +251,6 @@ test('the judgement adds options, suggestions, bookmarks, mailboxes without a co
     assert.deepEqual(presentNote.suggestion, sessionJudgement.notes[presentId]);
     assert.deepEqual(document.chapters.capture.bookmarks, [{ id: await idOf('bookmark', '1001'), bookmarkId: '1001', kind: 'shop', suggestion: sessionJudgement.bookmarks[1001].suggestion, csfd: null }]);
     assert.deepEqual(document.chapters.plan.reminders, sessionJudgement.reminders);
-    assert.deepEqual(document.chapters.mail.narration, sessionJudgement.narration.mail);
-    assert.match(stdout, /slack narration targets nothing on the page: slack-unknown/);
-    assert.doesNotMatch(stdout, /mail narration targets nothing/);
 
     const itemIds = (run: BriefDocument) => [...run.chapters.mail.mailboxes.flatMap((entry: { items: unknown[] }) => entry.items), ...run.chapters.slack.items].map((item: { id: string }) => item.id);
     assert.deepEqual(itemIds(document), itemIds(before.document), 'a rebuilt document keeps its ids');
@@ -300,7 +277,6 @@ test('the report lists move destinations and the capture suggestions the app wou
         [await noteId('idea with details')]: { action: 'delete', because: 'Stale' },
         [await noteId('plain and judged done')]: { action: 'done', because: 'Finished' },
       },
-      narration: { plan: [{ text: 'The invoice first.', targets: ['invoice'] }] },
     });
     const { stdout, document } = await runDocument(fixture);
 
@@ -317,7 +293,6 @@ test('the report lists move destinations and the capture suggestions the app wou
     assert.equal(noteOf('plain and judged done').suggestion.action, 'done', 'the session\'s judgement replaces the triage area\'s');
     assert.equal(noteOf('harvest the old photos'), undefined, 'the token burn ideas are not triaged');
     assert.match(stdout, /Summary: 3 items and 2 bookmarks without judgement;/);
-    assert.match(stdout, /plan narration targets nothing on the page: invoice \(its sentences target \[\]\)/);
     assert.equal(await readFile(join(fixture.dayDirectory, 'daily-brief.log'), 'utf8'), stdout);
   });
 });
@@ -382,12 +357,14 @@ test('a judged mail reply goes to the sender and the named recipients, each with
   });
 });
 
-test('a narration sentence keeps only its text and targets, for the app voices it on demand', async () => {
+test('the document carries no narration, even when a judgement writes some', async () => {
   await withFixture(async (fixture) => {
-    const sentence = { text: 'Approve the VAT draft today.', targets: [], audio: 'chosen-by-the-session.wav', audioSeconds: 2 };
-    await writeJson(join(fixture.dayDirectory, 'daily-brief.judgement.json'), { narration: { mail: [sentence] } });
-    const { document } = await runDocument(fixture);
-    assert.deepEqual(document.chapters.mail.narration, [{ text: sentence.text, targets: [] }]);
+    await writeJson(join(fixture.dayDirectory, 'daily-brief.judgement.json'), {
+      narration: { mail: [{ text: 'Approve the VAT draft today.', targets: [] }], triage: [{ text: 'Three captures.', targets: [] }] },
+    });
+    const { stdout, document } = await runDocument(fixture);
+    for (const [chapterName, chapter] of Object.entries(document.chapters)) assert.deepEqual(chapter.narration, [], chapterName);
+    assert.doesNotMatch(stdout, /narrat/i);
   });
 });
 
@@ -585,8 +562,7 @@ test('a --no-state run gives a valid document and writes no page and no record o
     assert.equal(exitCode, 0, stdout);
     assert.match(stdout, /Valid: every chapter can be shown\./);
     assert.match(stdout, /without judgement; the document is valid\./);
-    const sentences = Object.values(document.chapters).flatMap((chapter) => chapter.narration);
-    assert.equal(sentences.length, 3);
+    assert.deepEqual(Object.values(document.chapters).flatMap((chapter) => chapter.narration), [], 'the document is valid without narration');
     for (const pageFile of ['index.html', 'process.json']) assert.equal(existsSync(join(fixture.dayDirectory, pageFile)), false, pageFile);
     assert.equal(existsSync(statePath(fixture)), false);
   });

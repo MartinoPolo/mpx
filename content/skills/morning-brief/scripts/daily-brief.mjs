@@ -5,13 +5,13 @@
 // news from sources/news.json with the picks and summaries of sources/news-digest.json, the wife's requests from
 // sources/wife.json with the wishlists of sources/wishlists.json, each request with a default suggestion until the
 // judgement's `wife` key words it; sources/triage-judgement.json
-// and <day>/daily-brief.judgement.json add the judgement; the app voices the narration on demand. The
+// and <day>/daily-brief.judgement.json add the judgement; the brief is read, not narrated, so every chapter's narration
+// is empty. The
 // latest outcome the app wrote leaves out dismissed items and kept lines and brings back snoozed and undecided ones. Prints the items with their ids, every item and bookmark still
 // without judgement with its default, the move destinations, the open health episode notes by path (never their
-// contents), and a summary line counting what is unjudged and naming the
-// chapters without narration, and keeps the same report in <day>/daily-brief.log. Unless --no-state, records the brief
-// in <home>/state.json as the last one, so start.mjs begins the next window where this one ended. Exit code 2 when the
-// document is invalid or could not be validated.
+// contents), and a summary line counting what is unjudged, and keeps the same report in <day>/daily-brief.log. Unless
+// --no-state, records the brief in <home>/state.json as the last one, so start.mjs begins the next window where this one
+// ended. Exit code 2 when the document is invalid or could not be validated.
 // Usage: daily-brief.mjs <day-directory> [--no-state]
 import { readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
@@ -21,9 +21,9 @@ import { briefItemId } from './brief-id.mjs';
 import { dismissalsOf, idsIn, latestOutcome } from './brief-outcome.mjs';
 import { calendarSchedule } from './calendar-schedule.mjs';
 import {
-  documentSentences, JUDGEMENT_FILE, keptNarration, NEWS_DIGEST_FILE, NEWS_FILE, NEWS_STORY_LIMIT, TRIAGE_FILE,
-  TRIAGE_JUDGEMENT_FILE, WIFE_FILE, WISHLISTS_FILE,
-} from './document-narration.mjs';
+  JUDGEMENT_FILE, NEWS_DIGEST_FILE, NEWS_FILE, NEWS_STORY_LIMIT, TRIAGE_FILE, TRIAGE_JUDGEMENT_FILE, WIFE_FILE,
+  WISHLISTS_FILE,
+} from './daily-brief-files.mjs';
 import { isInstant, localIso } from './local-time.mjs';
 import { nestedLines, readNote } from './note-lines.mjs';
 import { plainText } from './wife-found.mjs';
@@ -35,9 +35,6 @@ const ALERT_SENDERS = { sentry: 'Sentry', pipeline: 'Pipeline', monitoring: 'Mon
 // Work Sentry mail never shows as an alert: the work gatherer counts it as a notification, and one it still reports is quiet.
 const QUIET_WORK_ALERT_KINDS = ['sentry'];
 const IMAP_REASON = 'Not read yet: its password needs your Windows Hello approval, so Unlock reads it at the desk.';
-// Projects targets are Orca's project names, which only the app reads; Plan and Health sentences target nothing.
-const UNCHECKED_TARGET_CHAPTERS = ['projects'];
-const UNTARGETED_CHAPTERS = ['plan', 'health'];
 const MEDICAL_RECORDS_FOLDER = 'Medical records';
 const FRONTMATTER_FENCE = /^---\s*$/;
 // The app's vault writers: a move or delete takes the line out, refused while lines are nested under it; done and
@@ -131,11 +128,6 @@ function captureSource() {
   return { name, status: 'read', reason: null };
 }
 
-// A chapter keeps its first sentences, each with its clip; the rest is reported.
-function narrationOf(chapterName) {
-  return keptNarration(chapterName, documentSentences(judgement, newsDigest, chapterName), problems);
-}
-
 // The text of every list line of a vault note, as the app finds a task: without its marker and checkbox. A started
 // line (`[/]`) is no capture: it is work in progress or a line handed to research. The app refuses to move, tick or
 // delete a line with lines nested under it.
@@ -205,7 +197,7 @@ function calendarChapter() {
   const schedule = calendarSchedule({
     personal: personal.data, work: work.data, dates: start.calendarDays, assignments: judgement.calendars, calendarNames: judgement.calendarNames, problems,
   });
-  return { narration: narrationOf('calendar'), ...schedule };
+  return { narration: [], ...schedule };
 }
 
 function threadIdOf(mail) {
@@ -330,7 +322,7 @@ function imapMailbox(mailbox) {
 
 function mailChapter(imapMailboxes) {
   const mailboxes = [connectorMailbox('personal', 'Personal', personal), connectorMailbox('work', 'Work', work, QUIET_WORK_ALERT_KINDS), ...imapMailboxes];
-  return { narration: narrationOf('mail'), mailboxes };
+  return { narration: [], mailboxes };
 }
 
 function slackPost(message) {
@@ -371,7 +363,7 @@ function slackChapter() {
     });
   }
   const skippedCount = Number.isInteger(slack.skipped) && slack.skipped >= 0 ? slack.skipped : 0;
-  return { narration: narrationOf('slack'), items, handled, skippedCount };
+  return { narration: [], items, handled, skippedCount };
 }
 
 // The captures triage.mjs listed whose line still stands in its note, each with its heading path and nested lines.
@@ -406,7 +398,7 @@ async function captureChapter() {
       csfd: bookmarkJudgement.csfd ?? null,
     });
   }
-  return { narration: narrationOf('capture'), notes, bookmarks, wishlists: judgement.wishlists ?? offeredWishlists.map(({ id, label }) => ({ id, label })) };
+  return { narration: [], notes, bookmarks, wishlists: judgement.wishlists ?? offeredWishlists.map(({ id, label }) => ({ id, label })) };
 }
 
 // Each news source as a document source: a dead one is a problem, one waiting for access is only listed.
@@ -459,7 +451,7 @@ function newsChapter() {
       commentCount: countOrNull(candidate.commentCount),
     });
   }
-  return { narration: narrationOf('news'), items };
+  return { narration: [], items };
 }
 
 const wifeStatus = () => (wifeSource?.status === 'read' ? 'read' : 'not-read');
@@ -530,7 +522,7 @@ function wifeChapter() {
     id: request.id, short: shorten(firstLineOf(request)), link: null, options: [], ...request, text: request.text || '(attachment only)', suggestion: defaultWifeSuggestion({ ...request, links }),
   }));
   return {
-    narration: narrationOf('wife'),
+    narration: [],
     status: wifeStatus(),
     reason: wifeReason(),
     readAt: wifeStatus() === 'read' && isInstant(wifeSource.readAt) ? wifeSource.readAt : null,
@@ -650,24 +642,6 @@ function applyJudgement(document, destinations) {
   if (unknownIds.length) problems.push(`The judgement names items the document does not have: ${unknownIds.join(', ')}.`);
 }
 
-function checkNarrationTargets(document) {
-  const targets = new Set([
-    ...itemLists(document).flatMap(([, items]) => items.map((item) => item.id)),
-    ...document.chapters.mail.mailboxes.map((mailbox) => mailbox.id),
-    ...document.chapters.calendar.days.map((calendarDay) => calendarDay.date),
-    ...(document.chapters.news?.items ?? []).map((item) => item.id),
-  ]);
-  for (const [chapterName, chapter] of Object.entries(document.chapters)) {
-    if (UNCHECKED_TARGET_CHAPTERS.includes(chapterName)) continue;
-    const unknown = (chapter.narration ?? []).flatMap((sentence) => sentence.targets ?? [])
-      .filter((target) => UNTARGETED_CHAPTERS.includes(chapterName) || !targets.has(target));
-    const hint = UNTARGETED_CHAPTERS.includes(chapterName) ? ` (its sentences target [])` : '';
-    if (unknown.length) problems.push(`${chapterName} narration targets nothing on the page: ${unknown.join(', ')}${hint}.`);
-  }
-  const unknownChapters = Object.keys(judgement.narration ?? {}).filter((chapterName) => !Object.hasOwn(document.chapters, chapterName));
-  if (unknownChapters.length) problems.push(`The judgement narrates chapters the document does not have: ${unknownChapters.join(', ')}.`);
-}
-
 const imapMailboxes = (judgement.mailboxes ?? []).map(imapMailbox);
 const episodePaths = await openEpisodePaths();
 const document = {
@@ -691,10 +665,10 @@ const document = {
     mail: mailChapter(imapMailboxes),
     slack: slackChapter(),
     capture: await captureChapter(),
-    projects: { narration: narrationOf('projects') },
-    plan: { narration: narrationOf('plan'), reminders: judgement.reminders ?? [] },
+    projects: { narration: [] },
+    plan: { narration: [], reminders: judgement.reminders ?? [] },
     ...(news ? { news: newsChapter() } : {}),
-    health: { narration: narrationOf('health'), hints: healthHints(episodePaths) },
+    health: { narration: [], hints: healthHints(episodePaths) },
   },
 };
 dropRepeatedItems(document);
@@ -702,7 +676,6 @@ const latest = await latestOutcome(day, readJson);
 const { report: outcomeReport, returnedIds } = latest ? await applyOutcome(document, latest) : { report: 'No outcome from the app yet.', returnedIds: new Set() };
 const destinations = Array.isArray(triage?.destinations) ? triage.destinations : [];
 applyJudgement(document, destinations);
-checkNarrationTargets(document);
 
 const documentPath = join(dayDirectory, 'daily-brief.json');
 // The app may read the document at any moment; it never sees half of one.
@@ -746,7 +719,6 @@ const unjudgedBookmarks = bookmarksToJudge
   .filter((bookmark) => !documentBookmarkIds.has(String(bookmark.id)) && !keptArticleIds.has(String(bookmark.id))
     && !judgement.bookmarks?.[String(bookmark.id)])
   .map((bookmark) => `  ${bookmark.id}  ${bookmark.title}  ${bookmark.url}`);
-const unnarratedChapters = Object.entries(document.chapters).filter(([, chapter]) => chapter.narration.length === 0).map(([chapterName]) => chapterName);
 const validation = validateBrief(documentPath, 'daily');
 const destinationLines = destinations.map(({ notePath, headings }) => `  ${notePath}: ${headings.join(' | ') || 'no headings'}`);
 const hintedPaths = new Set(document.chapters.health.hints.map((hint) => hint.conditionId));
@@ -763,8 +735,7 @@ const report = [
   `Problems:\n${problems.map((problem) => `  ${problem}`).join('\n') || '  none'}`,
   validation.report,
   `Summary: ${plural(unjudgedItemCount, 'item')} and ${plural(unjudgedBookmarks.length, 'bookmark')} without judgement; `
-    + `the document is ${validation.valid ? 'valid' : 'not valid'}.`
-    + (unnarratedChapters.length ? ` No narration: ${unnarratedChapters.join(', ')}.` : ''),
+    + `the document is ${validation.valid ? 'valid' : 'not valid'}.`,
 ].join('\n');
 await writeFile(join(dayDirectory, 'daily-brief.log'), `${report}\n`);
 console.log(report);
