@@ -90,6 +90,37 @@
       "url": "https://blog.google/innovation-and-ai/technology/ai/rss/"
     },
     {
+      "name": "Anthropic",
+      "app": "claude",
+      "kind": "news",
+      "format": "feed",
+      "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml",
+      "datedByDay": true
+    },
+    {
+      "name": "Anthropic Engineering",
+      "app": "claude",
+      "kind": "article",
+      "format": "feed",
+      "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_engineering.xml",
+      "datedByDay": true
+    },
+    {
+      "name": "Anthropic Research",
+      "app": "claude",
+      "kind": "article",
+      "format": "feed",
+      "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_research.xml",
+      "datedByDay": true
+    },
+    {
+      "name": "Claude blog",
+      "app": "claude",
+      "kind": "article",
+      "format": "feed",
+      "url": "https://claude.com/blog/rss.xml"
+    },
+    {
       "name": "Claude Code",
       "app": "claude",
       "kind": "release",

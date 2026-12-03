@@ -64,13 +64,15 @@ wait, never by ending the turn.
    - `node "<skill-dir>/scripts/news.mjs" <dayDirectory>`, then
      `node "<skill-dir>/scripts/news-digest.mjs" <dayDirectory>`. The first reads the feeds of
      [news-sources.json](news-sources.json) without a model into `sources/news.json`: the window's
-     candidates from AI news, analysis and vendor feeds, and each source as read, dead or not read;
+     candidates from AI news, analysis, vendor and lab article feeds, and each source as read, dead or not read;
      never work around a dead source. The digest is one run of the cheapest tier without tools
      (`--model`, default `haiku`) that judges the feed text as data, following `taste.md`. It picks
      the `lead`, the day's most consequential AI story for a developer who works daily with AI agents
      (industry, research, policy, security, how people use AI; a model launch only when genuinely
      major), and up to two lesser `stories` on other topics; routine changelogs and minor tool
-     releases never qualify. Each pick gets a summary of what happened and why it matters, and the
+     releases never qualify. At most one pick is an AI lab's own article (Anthropic's engineering
+     and research posts, Claude's blog) when it teaches something, never the lead while news
+     qualifies. Each pick gets a summary of what happened and why it matters, and the
      lead at most one narration sentence, into `sources/news-digest.json`. Exit code 2 from either:
      continue.
    - `node "<skill-dir>/scripts/wife.mjs" <dayDirectory>` starts Beeper (Alfred's
