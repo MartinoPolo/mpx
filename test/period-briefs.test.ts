@@ -123,7 +123,7 @@ test('the monthly document is valid without narration while the core is unreacha
     assert.equal(document.sources[0].status, 'not-read');
     assert.match(document.sources[0].reason, /did not answer: ECONNREFUSED/);
     assert.match(stdout, /month: not read/);
-    assert.match(stdout, /Summary: the document is valid\. No narration: health, media, projects\.\n?$/);
+    assert.match(stdout, /Summary: the document is valid\.\n?$/);
     assert.deepEqual((await validatorCalls(fixture)).at(-1), ['--kind', 'monthly', documentPath]);
   });
 });
@@ -153,7 +153,7 @@ test('the monthly document reads what the core serves for the month and keeps tw
     assert.deepEqual(document.chapters.media.narration, [{ text: 'Six films this month.', targets: [] }]);
     assert.equal(document.chapters.projects.narration.length, 2);
     assert.match(stdout, /projects narration has 3 sentences; kept the first two, cut "Nothing else moved\."/);
-    assert.match(stdout, /No narration: health\./);
+    assert.match(stdout, /Summary: the document is valid\.\n?$/);
   });
 });
 
@@ -268,7 +268,7 @@ test('the weekly document writes next week\'s calendar, the judged changes the c
     assert.match(stdout, /_Projekty\/mpx\/mpx\.md has no heading "Backlog"; the task is left out/);
     assert.match(stdout, /"The same failure again" repeats the signature/);
     assert.match(stdout, /agents narration targets nothing on the page: unknown-target/);
-    assert.match(stdout, /Summary: 1 change without a summary; the document is valid\. No narration: calendar\.\n?$/);
+    assert.match(stdout, /Summary: 1 change without a summary; the document is valid\.\n?$/);
     assert.deepEqual((await validatorCalls(fixture)).at(-1), ['--kind', 'weekly', documentPath]);
   });
 });

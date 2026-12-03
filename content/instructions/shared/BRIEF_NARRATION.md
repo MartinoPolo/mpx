@@ -1,6 +1,6 @@
 # Brief Narration
 
-How the daily, weekly and monthly brief skills word a chapter's narration, which the Alfred control
+How the daily brief skill words a chapter's narration, which the Alfred control
 center reads aloud.
 
 - Numbers and names, no filler. Write for the ear: no paths, symbols or URLs.
