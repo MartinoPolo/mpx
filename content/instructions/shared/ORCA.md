@@ -64,7 +64,8 @@ orca orchestration worker-start --environment local --worktree current --agent <
   --launch-profile <profile> --model <id> --effort <level> --task-title '<title>' --spec-file <brief>
 ```
 
-- Always pass `--launch-profile`: `ccw` or `piw` under `MPX_WORK`, otherwise the personal profile.
+- Always pass `--launch-profile`: `piw` for every Pi worker, the only paid Pi account, in personal
+  projects too; for Claude, `ccw` under `MPX_WORK`, otherwise the personal profile.
   Without one, a worker of a different agent than yours runs the built-in personal account without MPX.
   Profiles are in Orca Settings; a missing one fails the start with the configured names.
 - Take model ids from `content/runtime-profiles.json` roles: a Claude alias, or a Pi `provider/id`.
