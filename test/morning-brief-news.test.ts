@@ -51,6 +51,25 @@ const NEWS_FEED = `<?xml version="1.0" encoding="UTF-8"?>
   </item>
 </channel></rss>`;
 
+const DAY_DATED_FEED = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Lab Engineering</title>
+  <item>
+    <title>How we test agents</title>
+    <link>https://lab.example/engineering/testing-agents</link>
+    <pubDate>Tue, 17 Nov 2026 00:00:00 +0000</pubDate>
+  </item>
+  <item>
+    <title>Posted on the brief's day</title>
+    <link>https://lab.example/engineering/today</link>
+    <pubDate>Wed, 18 Nov 2026 00:00:00 +0000</pubDate>
+  </item>
+  <item>
+    <title>Posted the day before the window</title>
+    <link>https://lab.example/engineering/older</link>
+    <pubDate>Mon, 16 Nov 2026 00:00:00 +0000</pubDate>
+  </item>
+</channel></rss>`;
+
 const FRONT_PAGE = {
   hits: [
     { objectID: '1', title: 'Show HN: An open agent sandbox', url: 'https://sandbox.example/', points: 412, num_comments: 120, created_at: '2026-11-17T12:00:00Z' },
@@ -95,6 +114,7 @@ function serveFeeds(): Promise<Server> {
       '/release.atom': ['application/atom+xml', RELEASE_FEED],
       '/news.rss': ['application/rss+xml', NEWS_FEED],
       '/front-page.json': ['application/json', JSON.stringify(FRONT_PAGE)],
+      '/lab.rss': ['application/rss+xml', DAY_DATED_FEED],
     };
     if (request.url === '/moved.rss') {
       answer.writeHead(301, { location: '/news.rss' }).end();
@@ -223,6 +243,21 @@ test('a feed whose entries are all excluded titles is read, not dead', async () 
   });
 });
 
+test('a feed dated by the day alone counts each entry at its day end, so it reaches one brief', async () => {
+  await withFixture(async (fixture) => {
+    const settings = JSON.parse(await readFile(fixture.sourcesFile, 'utf8'));
+    const base = new URL(settings.sources.find((source: { name: string }) => source.name === 'Vendor').url).origin;
+    settings.sources = [{ name: 'Lab Engineering', app: 'claude', kind: 'article', format: 'feed', url: `${base}/lab.rss`, datedByDay: true }];
+    await writeFile(fixture.sourcesFile, JSON.stringify(settings));
+    const { exitCode } = await gatherNews(fixture);
+    assert.equal(exitCode, 0);
+    const news = await readJson(join(fixture.dayDirectory, 'sources', 'news.json'));
+    assert.deepEqual(news.candidates.map(({ kind, link }: { kind: string; link: string }) => [kind, link]), [
+      ['article', 'https://lab.example/engineering/testing-agents'],
+    ]);
+  });
+});
+
 test('the digest picks candidates in one run without tools, and the document writes the news chapter', { skip: appSkip }, async () => {
   await withFixture(async (fixture) => {
     await gatherNews(fixture);
@@ -236,6 +271,7 @@ test('the digest picks candidates in one run without tools, and the document wri
     assert.match(run.prompt, /Security incidents over funding rounds/, 'the taste reaches the digest');
     assert.match(run.prompt, new RegExp(LEAD_LINK));
     assert.match(run.args.join(' '), /Routine changelogs, minor tool or version releases/, 'the system prompt keeps changelogs out');
+    assert.match(run.args.join(' '), /At most one article among the picks/, 'a lab article complements the news');
 
     const { exitCode, stdout, document } = await writeDocument(fixture, process.env.MPX_PROJECTS);
     const [leadId, storyId] = [await idOf(LEAD_LINK), await idOf(SANDBOX_LINK)];

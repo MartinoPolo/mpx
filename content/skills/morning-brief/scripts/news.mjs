@@ -14,6 +14,7 @@ import { NEWS_FILE } from './document-narration.mjs';
 
 const USER_AGENT = 'mpx-morning-brief (daily AI news digest)';
 const MAXIMUM_REDIRECTS = 3;
+const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
 const HACKER_NEWS_ITEM ='https://news.ycombinator.com/item?id=';
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
@@ -124,8 +125,9 @@ function readUrl(url, deadline, redirectsLeft = MAXIMUM_REDIRECTS) {
   });
 }
 
-function isInWindow(entry) {
-  const published = Date.parse(entry.publishedAt);
+// A feed that dates its entries by the day alone counts each as published at that day's end, so it reaches one brief.
+function isInWindow(entry, source) {
+  const published = Date.parse(entry.publishedAt) + (source.datedByDay ? DAY_MILLISECONDS : 0);
   return published >= windowStart && published <= windowEnd;
 }
 
@@ -153,7 +155,7 @@ async function readSource(source) {
     return { ...listing, status: 'dead', reason: `unreadable answer from ${source.url}: ${error.message}`, entries: [] };
   }
   if (entries.length === 0) return { ...listing, status: 'dead', reason: `${source.url} lists no entries`, entries: [] };
-  const inWindow = entries.filter((entry) => entry.title && URL.canParse(entry.link) && isInWindow(entry))
+  const inWindow = entries.filter((entry) => entry.title && URL.canParse(entry.link) && isInWindow(entry, source))
     .filter((entry) => !source.aiTitlesOnly || keywordPattern.test(entry.title))
     .filter((entry) => !source.excludeTitles || !new RegExp(source.excludeTitles, 'i').test(entry.title))
     .sort((left, right) => (right.score ?? 0) - (left.score ?? 0) || Date.parse(right.publishedAt) - Date.parse(left.publishedAt))

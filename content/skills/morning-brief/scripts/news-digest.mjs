@@ -21,6 +21,7 @@ const SYSTEM_PROMPT = `You pick the AI news for one reader's morning brief from 
 - lead: the day's most consequential AI story for a developer who works daily with AI agents: an industry move, a research result, policy or regulation, a security incident, how people use AI; a model launch only when it is genuinely major. null when none stands out.
 - stories: at most ${NEWS_STORY_LIMIT} stories of lesser importance, each on a different topic from the lead and from each other; none without a lead.
 - Routine changelogs, minor tool or version releases, tips and sponsored or promotional posts never qualify. A candidate of kind release is a changelog entry.
+- A candidate of kind article is an AI lab's own post: an engineering write-up, research or a guide. At most one article among the picks, and only one that teaches the reader something about how AI is built or used; a product or plan announcement there is news, judged like any other. The lead is an article only when no news qualifies.
 - One story often appears in several candidates: pick it once, by the candidate whose excerpt says most.
 - summary: one or two short sentences in plain words: what happened, taken only from the candidates' titles and excerpts, and why it matters to the reader; at most ${MAXIMUM_SUMMARY_CHARACTERS} characters; null when they say no more than the title.
 - narration: at most one short spoken sentence about the lead, without links or symbols, with the lead's link; null without a lead or when nothing is worth saying.
