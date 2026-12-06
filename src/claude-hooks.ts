@@ -8,19 +8,27 @@ import { formatEditedFile } from './safeguards/format.js';
 import { checkClaudeStop, claudeLedgerContext, HITL_LEDGER_DIRECTORY, type ClaudeRunEvent } from './hitl-ledger.js';
 import { CLAUDE_UNFINISHED_PROMPT, saveUnfinished } from './unfinished-command.js';
 import { missingClaudePackWarning } from './claude-pack-presence.js';
+import { LIMIT_RESUME_DIRECTORY, scheduleLimitResume } from './claude-limit-resume.js';
 
-export interface ClaudeHookInput extends ClaudeRunEvent { hook_event_name: string; source?: string; cwd?: string; tool_name?: string; tool_input?: Record<string, unknown> }
+export interface ClaudeHookInput extends ClaudeRunEvent { hook_event_name: string; source?: string; error?: string; cwd?: string; tool_name?: string; tool_input?: Record<string, unknown> }
 export interface ClaudeHookResult { code: number; stdout: string; stderr: string }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Counters the native post-summary footer that says to continue without asking, which would skip open questions.
 export const POST_COMPACTION_RESTART = 'Context was just compacted. Before continuing, re-read the plan, state, and critical files the summary names, and check in-flight work by its IDs. If the summary lists open questions or pending approvals, wait for the user instead of continuing past them.';
 /** Claude native context/tool transport. Claude appends PreCompact stdout to the summarizer instructions, after any `/compact` arguments. */
-export async function handleClaudeHook(event: ClaudeHookInput, contentRoot = root, env = process.env, ledgerDirectory = HITL_LEDGER_DIRECTORY): Promise<ClaudeHookResult> {
+export async function handleClaudeHook(event: ClaudeHookInput, contentRoot = root, env = process.env, ledgerDirectory = HITL_LEDGER_DIRECTORY, limitResumeDirectory = LIMIT_RESUME_DIRECTORY): Promise<ClaudeHookResult> {
   const result: ClaudeHookResult = { code: 0, stdout: '', stderr: '' };
   if (event.hook_event_name === 'Stop') {
     const { reason, notice } = await checkClaudeStop(event, ledgerDirectory);
     if (reason) result.stdout = JSON.stringify({ decision: 'block', reason });
     else if (notice) result.stdout = JSON.stringify({ systemMessage: notice });
+    return result;
+  }
+  if (event.hook_event_name === 'StopFailure') {
+    if (event.error !== 'rate_limit') return result;
+    const skipped = await scheduleLimitResume({ sessionId: event.session_id, transcriptPath: event.transcript_path, message: event.last_assistant_message, terminalHandle: env.ORCA_TERMINAL_HANDLE, directory: limitResumeDirectory });
+    if (skipped) result.stderr = `MPX limit auto-resume not scheduled: ${skipped}.
+`;
     return result;
   }
   const cwd = event.cwd ?? process.cwd();
