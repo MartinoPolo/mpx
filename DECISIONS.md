@@ -15,6 +15,10 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   Stop hook keeps a per-session ledger of open HITL items in the temp directory and mirrors it to
   `questions.md` in the session's folder beside the transcript: both restate what the transcript
   already holds and are never an authority.
+  The one exception to "no daemon" is a one-shot waiter per Claude session stopped by a usage
+  limit: Claude's built-in wait does not start in Remote Control sessions or notification-started
+  turns, so the `StopFailure` hook waits for the reset and types a continue prompt through
+  `orca terminal send`. It exits after one attempt and keeps only a per-session temp file.
 - **Keep independently chosen utilities independent.** MPX installation and retirement must not
   uninstall user utilities or absorb their state; ownership does not follow functional overlap.
 - **Support Git Bash as the Windows shell contract.** Preserve shell identity so native hooks run

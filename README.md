@@ -102,6 +102,10 @@ A Claude session started without them, such as an Orca restore through plain `cl
 skills; its SessionStart hook names the missing packs and the `mpx resume` command that relaunches
 it. Orca restores through a Claude launch profile whose directory holds the transcript, so give each
 Claude account a profile whose command is its shortcut.
+A Claude session in an Orca terminal that stops at a usage limit resumes on its own: the
+`StopFailure` hook starts a waiter that sends a continue prompt after the reset, unless the session
+already moved on, the prompt holds a draft, or it resumed three times in 24 hours. Outcomes are logged
+in `mpx-limit-resume/resume.log` in the temp directory.
 Preview sync/setup before allowing writes; preserve unrelated native and project files.
 Claude Code sync owns `autoCompactWindow`; change the trigger through
 `CLAUDE_AUTO_COMPACT_TRIGGER_TOKENS` in `src/runtime-install.ts`. It also owns the
