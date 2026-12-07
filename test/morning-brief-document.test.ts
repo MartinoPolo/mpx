@@ -283,8 +283,8 @@ test('the report lists move destinations and the capture suggestions the app wou
     assert.match(stdout, /Move destinations \(note: headings\):\n {2}_Projekty\/alfred\/alfred\.md: Ideas \| Tasks\n {2}Ideas\.md: Token burn ideas\n/);
     assert.match(stdout, /"buy present sam 🔼" moves to _Projekty\/alfred\/alfred\.md under "Someday", which is not among the move destinations/);
     assert.doesNotMatch(stdout, /"crawl every receipt" moves to/, 'Ideas.md\'s token burn heading is a move destination');
-    assert.match(stdout, /note-[0-9a-f]{12} {2}capture notes: idea with details {2}\[under Dump\] {2}\[lines nested under it: keep\] {2}\[plain bullet: no done or progress\]/);
-    assert.match(stdout, /"idea with details" has lines nested under it; the app refuses to delete it, so suggest keep\./);
+    assert.match(stdout, /note-[0-9a-f]{12} {2}capture notes: idea with details {2}\[under Dump\] {2}\[plain bullet: no done or progress\]/);
+    assert.doesNotMatch(stdout, /"idea with details" has/, 'a move or delete takes the nested lines along');
     assert.match(stdout, /"plain and judged done" has no checkbox; the app refuses done on it/);
     const noteOf = (lineText: string) => document.chapters.capture.notes.find((note: { lineText: string }) => note.lineText === lineText);
     assert.deepEqual(noteOf('idea with details').nested, [{ depth: 1, text: 'a detail' }]);
@@ -294,6 +294,65 @@ test('the report lists move destinations and the capture suggestions the app wou
     assert.equal(noteOf('harvest the old photos'), undefined, 'the token burn ideas are not triaged');
     assert.match(stdout, /Summary: 3 items and 2 bookmarks without judgement;/);
     assert.equal(await readFile(join(fixture.dayDirectory, 'daily-brief.log'), 'utf8'), stdout);
+  });
+});
+
+test('the judgement groups neighbouring captures of one heading, and a group the app would refuse stays separate', async () => {
+  await withFixture(async (fixture) => {
+    await writeFile(join(fixture.vault, 'Daily', '2026-11-18.md'),
+      '# Dump\n\n- [ ] chapter markers\n\t- one per topic\n- [ ] name each chapter\n- plain idea\n- [ ] far away task\n\n# Later\n\n- [ ] another heading\n');
+    await runTriage(fixture);
+    const noteId = (line: string) => idOf('note', 'Daily/2026-11-18.md', line);
+    const markers = await noteId('chapter markers');
+    const names = await noteId('name each chapter');
+    const plain = await noteId('plain idea');
+    const far = await noteId('far away task');
+    const other = await noteId('another heading');
+    const move = { action: 'move', destination: { notePath: '_Projekty/alfred/alfred.md', heading: 'Ideas' }, priority: 3, because: 'One idea' };
+    await writeJson(join(fixture.dayDirectory, 'sources', 'triage-judgement.json'), {
+      notes: { [markers]: { action: 'keep' }, [names]: { action: 'keep' } },
+      groups: [
+        { captures: [markers, names], suggestion: move },
+        { captures: [markers, far] },
+        { captures: [plain, other] },
+        { captures: [far, other] },
+      ],
+    });
+    const { stdout, document } = await runDocument(fixture);
+
+    const groupId = await idOf('note-group', 'Daily/2026-11-18.md', 'chapter markers', 'name each chapter');
+    assert.deepEqual(document.chapters.capture.groups, [{ id: groupId, noteIds: [markers, names], suggestion: move }]);
+    assert.deepEqual(document.chapters.capture.notes.find((note: { id: string }) => note.id === names).suggestion, { action: 'keep' }, 'a grouped line keeps its own suggestion for a split');
+    assert.match(stdout, new RegExp(`Capture groups \\(one row in the app, its captures in order\\):\\n {2}${groupId} {2}move: ${markers} chapter markers \\| ${names} name each chapter\\n`));
+    assert.match(stdout, new RegExp(`A capture group names ${markers}, which an earlier group holds; its captures stay separate\\.`));
+    assert.match(stdout, /A capture group names captures that are not neighbours in their order; its captures stay separate\./);
+    assert.match(stdout, /A capture group names lines of different notes or headings; its captures stay separate\./);
+  });
+});
+
+test('the session\'s groups replace the triage area\'s, a group takes its first line\'s suggestion by default, and an older triage judgement still reads', async () => {
+  await withFixture(async (fixture) => {
+    await writeFile(join(fixture.vault, 'Daily', '2026-11-18.md'), '# Dump\n\n- [ ] first step\n- second step\n- [ ] third step\n');
+    await runTriage(fixture);
+    const noteId = (line: string) => idOf('note', 'Daily/2026-11-18.md', line);
+    const first = await noteId('first step');
+    const second = await noteId('second step');
+    await writeJson(join(fixture.dayDirectory, 'sources', 'triage-judgement.json'), { [first]: { action: 'done', because: 'Finished' } });
+    await writeJson(join(fixture.dayDirectory, 'daily-brief.judgement.json'), { groups: [{ captures: [first, second], suggestion: 'default' }] });
+    const { stdout, document } = await runDocument(fixture);
+
+    assert.deepEqual(document.chapters.capture.groups.map((group: { noteIds: string[]; suggestion: unknown }) => [group.noteIds, group.suggestion]), [
+      [[first, second], { action: 'done', because: 'Finished' }],
+    ]);
+    assert.match(stdout, /The group "first step" and 1 more line has a line without a checkbox; the app refuses done on it/);
+  });
+});
+
+test('a document without groups leaves the key out', async () => {
+  await withFixture(async (fixture) => {
+    const { stdout, document } = await runDocument(fixture);
+    assert.equal('groups' in document.chapters.capture, false);
+    assert.match(stdout, /Capture groups \(one row in the app, its captures in order\):\n {2}none\n/);
   });
 });
 

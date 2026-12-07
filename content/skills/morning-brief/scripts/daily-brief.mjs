@@ -5,7 +5,7 @@
 // news from sources/news.json with the picks and summaries of sources/news-digest.json, the wife's requests from
 // sources/wife.json with the wishlists of sources/wishlists.json, each request with a default suggestion until the
 // judgement's `wife` key words it; sources/triage-judgement.json
-// and <day>/daily-brief.judgement.json add the judgement; the brief is read, not narrated, so every chapter's narration
+// and <day>/daily-brief.judgement.json add the judgement, with the groups of neighbouring captures the app shows as one row; the brief is read, not narrated, so every chapter's narration
 // is empty. The
 // latest outcome the app wrote leaves out dismissed items and kept lines and brings back snoozed and undecided ones. Prints the items with their ids, every item and bookmark still
 // without judgement with its default, the move destinations, the open health episode notes by path (never their
@@ -25,7 +25,7 @@ import {
   WISHLISTS_FILE,
 } from './daily-brief-files.mjs';
 import { isInstant, localIso } from './local-time.mjs';
-import { nestedLines, readNote } from './note-lines.mjs';
+import { readNote } from './note-lines.mjs';
 import { plainText } from './wife-found.mjs';
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -37,9 +37,8 @@ const QUIET_WORK_ALERT_KINDS = ['sentry'];
 const IMAP_REASON = 'Not read yet: its password needs your Windows Hello approval, so Unlock reads it at the desk.';
 const MEDICAL_RECORDS_FOLDER = 'Medical records';
 const FRONTMATTER_FENCE = /^---\s*$/;
-// The app's vault writers: a move or delete takes the line out, refused while lines are nested under it; done and
-// progress change the checkbox, refused on a plain bullet.
-const REMOVING_ACTIONS = ['move', 'delete'];
+// The app's vault writers: a move or delete takes the line out with the lines nested under it; done and progress
+// change the checkbox, refused on a plain bullet.
 const CHECKBOX_ACTIONS = ['done', 'progress'];
 const SEEN = { kind: 'seen' };
 const SNOOZE = { kind: 'snooze' };
@@ -87,8 +86,12 @@ const work = gathererResult(await readJson(join(dayDirectory, 'sources', 'work.j
 const capture = await readJson(join(dayDirectory, '..', '..', 'bookmarks', 'capture.json'));
 const judgement = (await readJson(join(dayDirectory, JUDGEMENT_FILE))) ?? {};
 const triage = await readJson(join(dayDirectory, TRIAGE_FILE));
-// The session's judgement may replace a suggestion of the triage area.
-const noteSuggestions = { ...(await readJson(join(dayDirectory, TRIAGE_JUDGEMENT_FILE))), ...judgement.notes };
+// The triage area's judgement holds `notes` and `groups`; an older one is the map of capture id to suggestion alone.
+const triageJudgement = (await readJson(join(dayDirectory, TRIAGE_JUDGEMENT_FILE))) ?? {};
+const isGroupedTriageJudgement = 'notes' in triageJudgement || 'groups' in triageJudgement;
+// The session's judgement may replace a suggestion of the triage area, and its groups, when it gives them, all of them.
+const noteSuggestions = { ...(isGroupedTriageJudgement ? triageJudgement.notes : triageJudgement), ...judgement.notes };
+const captureGroupJudgements = judgement.groups ?? (isGroupedTriageJudgement ? triageJudgement.groups : undefined) ?? [];
 const news = await readJson(join(dayDirectory, NEWS_FILE));
 const newsDigest = await readJson(join(dayDirectory, NEWS_DIGEST_FILE));
 const wifeSource = await readJson(join(dayDirectory, WIFE_FILE));
@@ -129,22 +132,20 @@ function captureSource() {
 }
 
 // The text of every list line of a vault note, as the app finds a task: without its marker and checkbox. A started
-// line (`[/]`) is no capture: it is work in progress or a line handed to research. The app refuses to move, tick or
-// delete a line with lines nested under it.
+// line (`[/]`) is no capture: it is work in progress or a line handed to research. The app refuses to tick a plain
+// bullet.
 async function noteLines(notePath) {
   if (!noteLineCache.has(notePath)) {
     const entries = readNote(await readFile(join(vaultDirectory, notePath), 'utf8').catch(() => ''));
     const open = new Set();
     const started = new Set();
-    const nested = new Set();
     const plain = new Set();
-    entries.forEach((entry, index) => {
-      if (entry.kind !== 'list' || !entry.text) return;
+    for (const entry of entries) {
+      if (entry.kind !== 'list' || !entry.text) continue;
       (entry.box === '/' ? started : open).add(entry.text);
       if (entry.box === null) plain.add(entry.text);
-      if (nestedLines(entries, index).length > 0) nested.add(entry.text);
-    });
-    noteLineCache.set(notePath, { open, started, nested, plain });
+    }
+    noteLineCache.set(notePath, { open, started, plain });
   }
   return noteLineCache.get(notePath);
 }
@@ -187,10 +188,9 @@ async function isNoteLineOpen(notePath, lineText) {
   return !vaultDirectory || (await noteLines(notePath)).open.has(lineText);
 }
 
-// What the app's writers would refuse for a capture line already read: `nested` and `plain` are both false without a vault.
-function lineShapeOf({ notePath, lineText }) {
-  const lines = noteLineCache.get(notePath);
-  return { nested: Boolean(lines?.nested.has(lineText)), plain: Boolean(lines?.plain.has(lineText)) };
+// Whether a capture line already read is a plain bullet, which the app refuses to tick; false without a vault.
+function isPlainBullet({ notePath, lineText }) {
+  return Boolean(noteLineCache.get(notePath)?.plain.has(lineText));
 }
 
 function calendarChapter() {
@@ -604,13 +604,13 @@ async function applyOutcome(document, { outcomeDay, outcome }) {
   return { report, returnedIds };
 }
 
-// The problems the app's writers would meet when the suggestion is accepted.
-function checkNoteSuggestion(note, destinations) {
-  const { action, destination } = note.suggestion;
-  const { nested, plain } = lineShapeOf(note);
-  const label = `"${shorten(note.lineText)}"`;
-  if (nested && REMOVING_ACTIONS.includes(action)) problems.push(`${label} has lines nested under it; the app refuses to ${action} it, so suggest keep.`);
-  if (plain && CHECKBOX_ACTIONS.includes(action)) problems.push(`${label} has no checkbox; the app refuses ${action} on it, so suggest delete or keep.`);
+// The problems the app's writers would meet when the suggestion of a capture, or of a group of `lines`, is accepted.
+function checkNoteSuggestion({ action, destination }, lines, destinations) {
+  const [first] = lines;
+  const label = lines.length > 1 ? `The group "${shorten(first.lineText)}" and ${plural(lines.length - 1, 'more line')}` : `"${shorten(first.lineText)}"`;
+  if (CHECKBOX_ACTIONS.includes(action) && lines.some(isPlainBullet)) {
+    problems.push(`${label} ${lines.length > 1 ? 'has a line without a checkbox' : 'has no checkbox'}; the app refuses ${action} on it, so suggest delete or keep.`);
+  }
   if (action !== 'move' || !vaultDirectory || !triage) return;
   const offered = destinations.find((candidate) => candidate.notePath === destination?.notePath);
   if (!offered?.headings.includes(destination?.heading)) {
@@ -630,7 +630,7 @@ function applyJudgement(document, destinations) {
       else if (options !== undefined && options !== ACCEPT_DEFAULT) problems.push(`The options of ${item.id} are neither a list nor "${ACCEPT_DEFAULT}"; its default stands.`);
       const suggestion = noteSuggestions[item.id];
       if (suggestion && suggestion !== ACCEPT_DEFAULT) item.suggestion = suggestion;
-      if (listName === 'capture notes') checkNoteSuggestion(item, destinations);
+      if (listName === 'capture notes') checkNoteSuggestion(item.suggestion, [item], destinations);
       if (listName === 'wife') item.suggestion = judgedWifeSuggestion(item, judgement.wife?.[item.id], wishlistIds);
       const offersReply = item.options?.some((option) => option.kind === 'reply');
       if (listName.startsWith('mail') && offersReply && !item.messageId) {
@@ -640,6 +640,48 @@ function applyJudgement(document, destinations) {
   }
   const unknownIds = [...Object.keys(judgement.options ?? {}), ...Object.keys(noteSuggestions), ...Object.keys(judgement.wife ?? {})].filter((id) => !knownIds.has(id));
   if (unknownIds.length) problems.push(`The judgement names items the document does not have: ${unknownIds.join(', ')}.`);
+}
+
+// Why the app would refuse a group of `captureIds`, whose notes are `members`, or null: it joins two or more
+// neighbouring captures of one note under one heading, each in one group only.
+function captureGroupRefusal(captureIds, members, notes, groupedIds) {
+  if (captureIds.length < 2) return 'names fewer than two captures';
+  const missingIndex = members.findIndex((member) => member === undefined);
+  if (missingIndex !== -1) return `names ${captureIds[missingIndex]}, which is not a capture of the document`;
+  const regroupedId = captureIds.find((id) => groupedIds.has(id));
+  if (regroupedId !== undefined) return `names ${regroupedId}, which an earlier group holds`;
+  const [first] = members;
+  const firstIndex = notes.indexOf(first);
+  if (members.some((member, index) => notes[firstIndex + index] !== member)) return 'names captures that are not neighbours in their order';
+  const placeOf = (note) => JSON.stringify([note.notePath, note.heading]);
+  if (members.some((member) => placeOf(member) !== placeOf(first))) return 'names lines of different notes or headings';
+  return null;
+}
+
+// The judgement's groups of neighbouring captures, each one row in the app with the first line's suggestion unless it
+// gives its own; a group the app would refuse is a problem, and its captures stay rows of their own.
+function captureGroups(notes, destinations) {
+  if (!Array.isArray(captureGroupJudgements)) {
+    problems.push('The capture groups of the judgement are not a list; no group made.');
+    return [];
+  }
+  const groupedIds = new Set();
+  const groups = [];
+  for (const groupJudgement of captureGroupJudgements) {
+    const captureIds = Array.isArray(groupJudgement?.captures) ? groupJudgement.captures.map(String) : [];
+    const members = captureIds.map((id) => notes.find((note) => note.id === id));
+    const refusal = captureGroupRefusal(captureIds, members, notes, groupedIds);
+    if (refusal !== null) {
+      problems.push(`A capture group ${refusal}; its captures stay separate.`);
+      continue;
+    }
+    const [first] = members;
+    const suggestion = groupJudgement.suggestion && groupJudgement.suggestion !== ACCEPT_DEFAULT ? groupJudgement.suggestion : first.suggestion;
+    checkNoteSuggestion(suggestion, members, destinations);
+    for (const id of captureIds) groupedIds.add(id);
+    groups.push({ id: briefItemId('note-group', first.notePath, ...members.map((member) => member.lineText)), noteIds: captureIds, suggestion });
+  }
+  return groups;
 }
 
 const imapMailboxes = (judgement.mailboxes ?? []).map(imapMailbox);
@@ -676,6 +718,9 @@ const latest = await latestOutcome(day, readJson);
 const { report: outcomeReport, returnedIds } = latest ? await applyOutcome(document, latest) : { report: 'No outcome from the app yet.', returnedIds: new Set() };
 const destinations = Array.isArray(triage?.destinations) ? triage.destinations : [];
 applyJudgement(document, destinations);
+const groups = captureGroups(document.chapters.capture.notes, destinations);
+// Written only when there are groups, so a document without any stays valid for an app that does not know them.
+if (groups.length > 0) document.chapters.capture.groups = groups;
 
 const documentPath = join(dayDirectory, 'daily-brief.json');
 // The app may read the document at any moment; it never sees half of one.
@@ -693,10 +738,11 @@ async function recordLastBrief() {
 
 function itemLabel(item) {
   if (!item.lineText) return item.short ?? item.bookmarkId;
-  const { nested, plain } = lineShapeOf(item);
   const heading = item.heading?.length ? `  [under ${item.heading.join(' > ')}]` : '';
-  return `${item.lineText}${heading}${nested ? '  [lines nested under it: keep]' : ''}${plain ? '  [plain bullet: no done or progress]' : ''}`;
+  return `${item.lineText}${heading}${isPlainBullet(item) ? '  [plain bullet: no done or progress]' : ''}`;
 }
+const noteTextById = new Map(document.chapters.capture.notes.map((note) => [note.id, note.lineText]));
+const groupLines = groups.map(({ id, noteIds, suggestion }) => `  ${id}  ${suggestion.action}: ${noteIds.map((noteId) => `${noteId} ${noteTextById.get(noteId)}`).join(' | ')}`);
 const itemLines = itemLists(document).flatMap(([listName, items]) => items.map((item) => `  ${item.id}  ${listName}: ${itemLabel(item)}`));
 // A bookmark is judged once it is in the document; a returned item keeps the judgement of the day it came from.
 const judgedIds = new Set([...Object.keys(judgement.options ?? {}), ...Object.keys(noteSuggestions), ...Object.keys(judgement.wife ?? {}), ...returnedIds]);
@@ -727,6 +773,7 @@ const report = [
   `Wrote ${documentPath}`,
   outcomeReport,
   `Items:\n${itemLines.join('\n') || '  none'}`,
+  `Capture groups (one row in the app, its captures in order):\n${groupLines.join('\n') || '  none'}`,
   ...(document.chapters.news ? [`News:\n${document.chapters.news.items.map((item) => `  ${item.id}  ${item.kind}: ${item.title} (${item.source})`).join('\n') || '  none'}`] : []),
   `Items without judgement (judge each in daily-brief.judgement.json, or "${ACCEPT_DEFAULT}" to accept the default shown):\n${unjudgedItemLines.join('\n') || '  none'}`,
   `Bookmarks without judgement:\n${unjudgedBookmarks.join('\n') || '  none'}`,
