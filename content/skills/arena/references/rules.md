@@ -1,0 +1,185 @@
+# Arena rules
+
+How the page behaves and why. A change to the page that breaks one of these needs the curator's
+agreement first.
+
+## Modes
+
+`ARENA.mode` picks how many people review; everything else, from the look to the keys, is shared.
+
+- **team:** a curator prepares the draft, then colleagues vote on each line (the sections below).
+- **solo:** one reviewer answers an agent's proposed changes. The phase stays prep and the page
+  shows no seats, admin requests, people panel or "Open to the team". Lines without an open
+  suggestion start approved once, so the review asks only about what changed. Suggestions start
+  folded behind Show, since the reviewer reads the line first; in team mode they start open because
+  reviewing them is what colleagues are there for.
+- A decision-only board (photos, mockups, options) uses the Decisions tab: options, a drag board
+  for many items, and the curator's own answer.
+
+## Design principles
+
+- One product: new arena types reuse this page's look and components rather than a restyled copy.
+- Controls never shift sideways: every line keeps its buttons in the same columns, hidden or shown,
+  and text does not jump in size or position when a box starts editing.
+- Clicking a line's text edits it, with no intermediate step; undo and redo are header buttons as
+  well as shortcuts.
+- Progress counts the items still to address, so headings and deleted lines never stall it.
+- The page says what to review in it, and an open question says why it is asked.
+- Lines show which source they come from and mark lines shared by several; conflicts between
+  sources come in as options or suggestions rather than being settled silently. Fixes the curator
+  already asked for are applied directly, never re-raised as suggestions.
+
+## Why one curator
+
+- One person curates each subject and the team critiques the result. Fully democratic drafting
+  over an incoherent AI-made draft took a full day for a single file.
+- One artifact per subject and round; a finished round stays untouched as the record.
+- During a round, line text lives in the page database, so admin edits persist without
+  republishing; the round starts from and syncs back to its source in git.
+
+## Roles and phases
+
+- **Admin:** the artifact owner by default. Someone else requests admin from the page; the owner
+  approves and can take it back. Line text, phase and decisions are writable by Editors only, so
+  handing admin to a colleague means sharing the artifact with them as an Editor.
+- **Prep:** the admin approves (green), edits in place, adds, reorders and deletes lines; deletion
+  exists only here. Shift+Enter while editing breaks a line, and leaving the box turns each piece
+  into its own line below, so a long sentence becomes items voted on separately; a fenced block
+  never splits. Tab nests a line as a sub-bullet of the one above, Shift+Tab un-nests it; nesting
+  keeps the votes. A file header button approves or withdraws every line at once. Colleagues see a
+  read-only draft under a red "work in progress" banner.
+- **Open to team:** the admin's approval counts as one keep vote and silence accepts a line, so
+  nobody waits for others. Any drop or reword opens the line; it settles when one option has more
+  than 66% of the votes ("don't care" is optional and not counted). Reasons are optional.
+- The admin can return to prep, decide stalemated lines and mark lines or sections that need a
+  closer look; the mark does not change the settle rule.
+
+## Votes
+
+- Others' votes and notes stay hidden until you have voted on every line of a section, or reveal
+  the section or file. Vote counts and open lines always show.
+- Editing a line's text resets the other votes on it. Lines the team rejects collapse into a
+  "Removed" list per section, with undo.
+- **Resolved file:** automatic when no line is open, every line has a vote from someone other than
+  the admin, and two colleagues each voted on more than 10% of the lines (at least 3); the admin
+  can also resolve manually. Later votes become follow-ups.
+
+## Keyboard
+
+- Lines work like a spreadsheet with a text editor in each cell: a focused row navigates, its box
+  edits. Hidden rows are skipped.
+- One keymap for every mode, so a reviewer never relearns it. On a focused row ↑/↓ move, and
+  Enter, F2 or E edits. A approves or keeps (K is an alias from earlier rounds); on a line with an
+  open suggestion of one wording it takes that wording, with several it shows them. O keeps the
+  original wording of a changed line and approves it. D drops while voting and deletes in prep,
+  the first press arming it as the delete button does. N is "don't care". R opens a note for the
+  agent. A vote, approval or deletion moves on to the next row. Alt+↑/↓ moves the line for the
+  admin.
+- In a box, Enter accepts what the box shows, changed or not, and focuses the next row: pressing
+  Enter after editing means the wording is final, so it needs no separate click. ↑ on the first
+  visual line and ↓ on the last continue editing the neighbouring line at the same column and accept
+  nothing. Esc drops the typing.
+- A suggestion's own wording is also accepted with Enter; notes keep Ctrl+Enter because they are
+  prose of several lines.
+
+## Notes
+
+- Team notes: anyone taking part discusses a line, a decision card or a whole file in notes of any
+  length; line notes follow the hiding rule above, decision and file notes always show. Only the
+  author deletes a note.
+- Notes for the agent: only the admin writes and sees them, in a blue "For the agent" box. The agent
+  answers each and marks it done; the admin can reopen it. Tabs and the header count the open ones.
+
+## File links
+
+- The tab strip puts Decisions and Sources on their own row, then skills (paths ending in
+  `SKILL.md`) and shared files in two labelled bands, the shared band tinted with lighter tabs, so
+  the two kinds of file never mix.
+- A file tab's bottom edge is its progress meter and a pill counts the lines still to approve in
+  prep or still open while voting; the file header repeats both as a wide bar with the count
+  written out. A fully approved file in prep, or a resolved one while voting, turns its tab green
+  with a check. Orange marks the selected file in every state.
+- A skill's folder and tab title follow the `name:` line of its frontmatter, without the prefixes
+  offered in the `d.prefix` decision, so editing that line renames the skill.
+- A file uses another when one of its lines names the other's full path. Links are read from the
+  line text on every change and never stored, so editing a line rewires them.
+- Paths in lines open the named file. A used file's header lists who uses it, each opening the line
+  that names it, and who reaches it through another file. Hovering or keyboard-focusing a tab lights
+  the files it uses and that use it, dashed when only through another file; phones rely on the
+  header list.
+- Every file tab and header estimates the file's tokens as characters ÷ 4 (±20%, always shown with
+  "≈"), from the text it would be generated with, unsettled lines as currently worded; the page
+  cannot reach a tokenizer. A skill's estimate is its whole `SKILL.md` with inlined parts; its
+  header adds the frontmatter as always loaded and the range of the reference files it names,
+  which an agent opens only when needed. A shared file's header says how many skills inline or
+  open it.
+
+## Shared parts
+
+- A file under `shared/` is a part that the build inlines wherever a skill includes it, so a skill
+  in the arena reads as it will be installed. A section with `include` shows the part's own lines
+  in place, inside a tinted block headed by the part's path and, smaller, the other files including
+  it: an edit there changes every one of them. The preview marks inlined lines the same way.
+- A part has no title of its own, and a file whose only heading repeats its title drops that
+  heading, since neither helps the model.
+- Including a part counts as using it, for the header list and the lit tabs. Its lines count
+  toward the part's progress, not the including file's.
+
+## Code hosts
+
+- One source builds the workflow skills once per code host. A line with a host (GitLab or Gerrit)
+  goes only into that host's build; a line without one is shared.
+- A run of consecutive host lines is a split block: GitLab lines in a purple left column, Gerrit
+  lines in a teal right column, each in its order, with "No … line" on an empty side. Each line keeps
+  all its controls and is voted on alone, so the curator approves each host's wording side by side.
+  Phones stack the columns, GitLab first. A shared part's host lines split the same way in place;
+  outside a block, as in the Removed list or a compare, a host line carries its host's tag.
+- In prep the admin sets a line's host in its notes panel. "Split by host" makes a shared line the
+  GitLab side and adds a Gerrit copy right after it, approved when the original was; a column's plus
+  adds lines with that column's host to the block. A host change is logged and undone like any edit
+  but keeps the votes, like nesting, since the text voted on is unchanged. Alt+↑/↓ moves a host line
+  past the other column's lines and a shared line past a whole block, so every move shows.
+- Tabs and headers of files with host lines count their shared, GitLab-only and Gerrit-only lines;
+  a summary beside Sources totals them, a part counted once, and opens a table per file.
+- The preview, copies, downloads and token estimates follow a GitLab | Gerrit toggle each viewer
+  keeps; a header whose two builds differ shows both estimates, and the JSON export holds both builds.
+- Versions keep the host, so compare shows a host change. Progress, settling and resolving treat
+  host lines like any other line.
+
+## History
+
+- Every change is logged and visible to everyone. Each person undoes and redoes their own changes
+  (header buttons, Ctrl+Z); the admin can also undo anyone's draft changes. Votes are undone only
+  by their author, and sealed votes show in the log without their pick.
+
+## Decisions and suggestions
+
+- Structural choices live on a Decisions tab as radio buttons, or checkboxes where a decision allows
+  several picks. Everyone sees every option, the unpicked ones as legible as the pick; only the
+  admin changes picks. Pros, cons and how other products do it (with source links) show while a
+  decision is open and sit behind an info toggle once it is decided. A choice between states for
+  many items is a drag board. Fixed options rarely say it all, so the admin also answers in their
+  own words, beside a pick or alone, shown as text and edited behind a pencil; a settled decision
+  without options is a plain statement.
+- Lines that follow from a decision, or one of its options, link to it. A line written for picks
+  that no longer hold is a red conflict, counted on its tab and the Decisions tab. A line written
+  while the decision was open, or before its answer or board was reworded, gets a quieter dashed
+  recheck mark on the line only. The admin approving, deciding or rewording the line after the
+  change settles a recheck; "Still fits" settles either kind, one line at a time or all at once.
+  Only real conflicts are red because a red mark on every reworded decision buried them.
+- While voting is open, colleagues propose a change to a decision on its card, seeing first what
+  follows from it; the admin accepts or dismisses each proposal.
+- Suggestions sit on the line they change: the line turns into a red row showing what goes, each
+  variant is a green row showing what comes, with its own Accept, and a solid badge names the
+  confidence. A variant names its `author`; a Claude or OpenAI model gets its provider's mark, so
+  the curator sees which model wrote which wording. Clicking a variant's text opens a blue row for the admin's own version, diffed against
+  that variant; the variants keep their Accept beside it. Keep leaves the line as it is. Accepting
+  approves the line for the admin and carries no warning mark. A decided line keeps a sparkle
+  button that reopens its suggestion and restores the text from before, while the text is unchanged. Lines the draft removed stay restorable
+  in a per-file list.
+- A version is a frozen snapshot of every file's text in `versions/v<n>`, frozen by the admin's
+  button or by an agent before and after each batch, so the admin's edits and an agent's never share
+  one version. Snapshots rather than replayed history, because undone entries and concurrent writes
+  make a replay unreliable. Compare shows any two versions, or one and now, line against line across
+  files; each change names who made it, from the history, else whoever froze the later version.
+- A Sources tab lists every input considered, from the database document `content/sources`.

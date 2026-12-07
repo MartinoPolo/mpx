@@ -1,0 +1,22 @@
+{
+  "db": {
+    "rules": [
+      { "path": "grants", "read": "view", "write": "owner" },
+      { "path": "people", "read": "view", "write": "owner" },
+      { "path": "people/{self}", "read": "view", "write": "interact" },
+      { "path": "requests", "read": "view", "write": "owner" },
+      { "path": "requests/{self}", "read": "view", "write": "interact" },
+      { "path": "votes", "read": "view", "write": "owner" },
+      { "path": "votes/{self}", "read": "view", "write": "interact" },
+      { "path": "docs", "read": "view", "write": "admin" },
+      { "path": "state", "read": "view", "write": "admin" },
+      { "path": "decisions", "read": "view", "write": "admin" },
+      { "path": "content", "read": "view", "write": "admin" },
+      { "path": "proposals", "read": "view", "write": "admin" },
+      { "path": "choices", "read": "view", "write": "admin" },
+      { "path": "versions", "read": "view", "write": "admin" }
+    ]
+  },
+  "downloads": {},
+  "user": { "scopes": ["profile"] }
+}
