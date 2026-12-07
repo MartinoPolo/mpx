@@ -108,8 +108,15 @@ wait, never by ending the turn.
 
 Obsidian triage (`triage.json`, `repos.json`) is judgement only: the script chose the captures. Give
 every capture a suggestion as [`notes`](#daily-briefjson) takes it, in `sources/triage-judgement.json`
-(capture id to suggestion). Before suggesting work, check the vault and the active repositories:
-one already filed, done, built or superseded is resolved, with the evidence as `because`.
+as `{ "notes": { <capture id>: <suggestion> }, "groups": [...] }`. Before suggesting work, check the
+vault and the active repositories: one already filed, done, built or superseded is resolved, with the
+evidence as `because`.
+
+Weigh every run of neighbouring captures of one note under one heading: lines that are one note (the
+steps of one task, the parts of one idea written as separate lines) are one group,
+`{ "captures": [<ids in their order>], "suggestion": <suggestion> }`, which the app shows as one row
+and moves, deletes or hands over together. Lines that only share a topic stay apart: one capture per
+line is the default. A grouped capture keeps its own suggestion, used if I split the group.
 
 `$MPX_AI_RETAINED/morning-brief/taste.md`, when present, holds my preferences (whose calendars are
 whose, news taste); the main session, the triage and the news digest follow it.
@@ -173,9 +180,12 @@ script lists without judgement; the other keys as they apply:
     candidate`, and it moves to `Ideas.md` under its token burn heading when that is a destination.
   - `keep` only when the line should stay where it is.
 
-  Only a move carries `destination` and `priority`, and only a move or research `wording`. The app
-  refuses to move or delete a line with lines nested under it and to tick a plain bullet; the script
-  marks both, and refused suggestions are problems. An unjudged capture is kept.
+  Only a move carries `destination` and `priority`, and only a move or research `wording`. A move or
+  delete takes the line's nested lines along. The app refuses to tick a plain bullet; the script marks
+  one, and refused suggestions are problems. An unjudged capture is kept.
+- `groups`: the [triage](#triage)'s groups of neighbouring captures; when given, they replace the
+  triage's whole. A group's `suggestion` (`"default"`: its first capture's) acts on all its lines; the
+  script refuses a group of captures that are not neighbours under one heading, leaving them apart.
 - `bookmarks`: every `capture.json` bookmark id to its `kind`, `suggestion` and `csfd`;
   `wishlists` lists the wishlists a shop find can move to.
 - `wife`: every wife request id to `{ wording, category, priority, action, due, wishlistIds,
