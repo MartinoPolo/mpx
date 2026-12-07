@@ -67,6 +67,7 @@ Never write to the database of an arena kept as a finished record.
 
 ## Suggest changes and freeze versions
 
+- Suggest only on lines the curator has approved or written; change an unreviewed line in place.
 - A suggestion is a `proposals` document `{v: 2, doc, kind, confidence, why, sources, variants,
   status: "open", order, batch}`. `replace` and `delete` name the `line` and its current text as
   `base`; `insert` names `after` (line ids, nearest first) and `section`. `variants` are
