@@ -28,6 +28,9 @@ agreement first.
 - Lines show which source they come from and mark lines shared by several; conflicts between
   sources come in as options or suggestions rather than being settled silently. Fixes the curator
   already asked for are applied directly, never re-raised as suggestions.
+- A suggestion shows as a change only on text the curator has already responded to, by approving
+  or writing it. A first draft, or a line nobody has reviewed yet, carries the agent's wording as the
+  line itself, edited in place, since a diff against unreviewed text tells the reviewer nothing.
 
 ## Why one curator
 
