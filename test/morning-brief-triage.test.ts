@@ -48,6 +48,7 @@ const IDEAS_NOTE = [
 ].join('\r\n');
 
 type Capture = { id: string; notePath: string; line: string; heading: string[]; task: boolean; hasNested: boolean; nested: { depth: number; text: string }[] };
+const TASKS_DESTINATION = { notePath: 'Tasks.md', headings: ['Shopping', 'Presents', 'Household', 'Errands', 'Other'] };
 type Triage = { notes: string[]; captures: Capture[]; leftOut: Record<string, number>; destinations: { notePath: string; headings: string[] }[] };
 type TriageRun = { exitCode: number; stdout: string; stderr: string };
 
@@ -120,7 +121,8 @@ test('every open top-level list line of Ideas.md and the window\'s daily notes i
     assert.deepEqual(triage.destinations, [
       { notePath: '_Projekty/alfred/alfred.md', headings: ['Ideas', 'Tasks'] },
       { notePath: 'Ideas.md', headings: ['Token burn ideas'] },
-    ]);
+      TASKS_DESTINATION,
+    ], 'Tasks.md\'s sections are offered before the note exists');
     assert.match(stdout, /^8 captures from Ideas\.md, Daily\/2026-11-17\.md, Daily\/2026-11-18\.md in .*triage\.json\n/);
     assert.match(stdout, /Left out: 2 ticked, 1 started, 1 with another status, 1 empty, 1 paragraphs, 1 under Current Priorities, 2 under Token burn ideas\.\n$/);
   });
@@ -169,7 +171,7 @@ test('a project note\'s Inbox, Ideas and Nápady sections and their subheadings 
     ]);
     assert.deepEqual(triage.leftOut, { ticked: 2, started: 1, otherStatus: 0, empty: 1, paragraphs: 0, currentPriorities: 0, tokenBurnIdeas: 0 });
     assert.deepEqual(triage.destinations.map((destination) => destination.notePath), [
-      '_Projekty/_Someday/_Someday.md', '_Projekty/alfred/alfred.md', '_Projekty/kitchen/kitchen.md', '_Projekty/quiet/quiet.md',
+      '_Projekty/_Someday/_Someday.md', '_Projekty/alfred/alfred.md', '_Projekty/kitchen/kitchen.md', '_Projekty/quiet/quiet.md', 'Tasks.md',
     ]);
     assert.match(stdout, /^4 captures from _Projekty\/alfred\/alfred\.md, _Projekty\/kitchen\/kitchen\.md in /);
   });
@@ -181,12 +183,12 @@ test('a token burn heading written as a wiki link is left out and offered as wri
     assert.equal((await runTriage(dayDirectory, vault)).exitCode, 0);
     const triage = await readTriage(dayDirectory);
     assert.deepEqual(triage.captures.map((entry) => [entry.line, entry.heading]), [['an idea', ['Ideas', 'Inbox']]]);
-    assert.deepEqual(triage.destinations, [{ notePath: 'Ideas.md', headings: ['[[Token burn ideas]]'] }]);
+    assert.deepEqual(triage.destinations, [{ notePath: 'Ideas.md', headings: ['[[Token burn ideas]]'] }, TASKS_DESTINATION]);
 
     await writeNote(vault, 'Ideas.md', '# Token burn ideas\n- a line under the title\n');
     assert.equal((await runTriage(dayDirectory, vault)).exitCode, 0);
     const titled = await readTriage(dayDirectory);
-    assert.deepEqual(titled.destinations, [], 'a note\'s title is no heading to move under');
+    assert.deepEqual(titled.destinations, [TASKS_DESTINATION], 'a note\'s title is no heading to move under');
     assert.equal(titled.leftOut.tokenBurnIdeas, 1);
   });
 });
