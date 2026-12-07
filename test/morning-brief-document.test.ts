@@ -260,12 +260,13 @@ test('the judgement adds options, suggestions, bookmarks and mailboxes without a
 test('the report lists move destinations and the capture suggestions the app would refuse, and is kept in the log', async () => {
   await withFixture(async (fixture) => {
     await writeFile(join(fixture.vault, 'Daily', '2026-11-18.md'),
-      '# Dump\n\n- [ ] buy present sam 🔼\n- idea with details\n\t- a detail\n- plain and resolved\n- plain and judged done\n- crawl every receipt\n');
+      '# Dump\n\n- [ ] buy present sam 🔼\n- idea with details\n\t- a detail\n- plain and resolved\n- plain and judged done\n- crawl every receipt\n- a scarf for mum\n');
     await writeFile(join(fixture.vault, 'Ideas.md'), '## Token burn ideas\n- harvest the old photos\n');
     await runTriage(fixture);
     const noteId = (line: string) => idOf('note', 'Daily/2026-11-18.md', line);
     const resolvedSuggestion = { action: 'delete', because: 'Done yesterday' };
     const tokenBurnMove = { action: 'move', destination: { notePath: 'Ideas.md', heading: 'Token burn ideas' }, priority: 2, because: 'Token burn candidate: crawls every mailbox' };
+    const presentMove = { action: 'move', destination: { notePath: 'Tasks.md', heading: 'Presents' }, priority: 3, because: 'A present, no project' };
     await writeJson(join(fixture.dayDirectory, 'sources', 'triage-judgement.json'), {
       [await noteId('plain and resolved')]: resolvedSuggestion,
       [await noteId('crawl every receipt')]: tokenBurnMove,
@@ -276,11 +277,13 @@ test('the report lists move destinations and the capture suggestions the app wou
         [await noteId('buy present sam 🔼')]: { action: 'move', destination: { notePath: '_Projekty/alfred/alfred.md', heading: 'Someday' }, priority: 3 },
         [await noteId('idea with details')]: { action: 'delete', because: 'Stale' },
         [await noteId('plain and judged done')]: { action: 'done', because: 'Finished' },
+        [await noteId('a scarf for mum')]: presentMove,
       },
     });
     const { stdout, document } = await runDocument(fixture);
 
-    assert.match(stdout, /Move destinations \(note: headings\):\n {2}_Projekty\/alfred\/alfred\.md: Ideas \| Tasks\n {2}Ideas\.md: Token burn ideas\n/);
+    assert.match(stdout, /Move destinations \(note: headings\):\n {2}_Projekty\/alfred\/alfred\.md: Ideas \| Tasks\n {2}Ideas\.md: Token burn ideas\n {2}Tasks\.md: Shopping \| Presents \| Household \| Errands \| Other\n/);
+    assert.doesNotMatch(stdout, /"a scarf for mum" moves to/, 'Tasks.md\'s sections are move destinations before the note exists');
     assert.match(stdout, /"buy present sam 🔼" moves to _Projekty\/alfred\/alfred\.md under "Someday", which is not among the move destinations/);
     assert.doesNotMatch(stdout, /"crawl every receipt" moves to/, 'Ideas.md\'s token burn heading is a move destination');
     assert.match(stdout, /note-[0-9a-f]{12} {2}capture notes: idea with details {2}\[under Dump\] {2}\[plain bullet: no done or progress\]/);
@@ -290,6 +293,7 @@ test('the report lists move destinations and the capture suggestions the app wou
     assert.deepEqual(noteOf('idea with details').nested, [{ depth: 1, text: 'a detail' }]);
     assert.deepEqual(noteOf('plain and resolved').suggestion, resolvedSuggestion, 'the triage area\'s suggestion stands');
     assert.deepEqual(noteOf('crawl every receipt').suggestion, tokenBurnMove);
+    assert.deepEqual(noteOf('a scarf for mum').suggestion, presentMove);
     assert.equal(noteOf('plain and judged done').suggestion.action, 'done', 'the session\'s judgement replaces the triage area\'s');
     assert.equal(noteOf('harvest the old photos'), undefined, 'the token burn ideas are not triaged');
     assert.match(stdout, /Summary: 3 items and 2 bookmarks without judgement;/);

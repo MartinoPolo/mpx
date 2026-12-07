@@ -5,7 +5,8 @@
 // Nápady and its subheadings; folders starting with `_` are no projects. A capture is an open list line (no checkbox
 // or `[ ]`) that is not empty and not nested under another list line, with the headings above it and the lines nested
 // under it. Ticked, started and empty lines, paragraphs and the sections named below are left out and counted; a
-// project note's other sections are skipped uncounted, and the note is listed only when it has a capture.
+// project note's other sections are skipped uncounted, and the note is listed only when it has a capture. Tasks.md's
+// sections are always a destination, as the app creates the note on the first move there.
 // Usage: triage.mjs <day-directory>
 import { stat, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
@@ -18,6 +19,9 @@ const CURRENT_PRIORITIES_HEADING = 'Current Priorities';
 // My backlog of token-heavy jobs, launched when tokens are spare; it is a move destination, never triaged daily.
 const TOKEN_BURN_HEADING = 'Token burn ideas';
 const IDEAS_NOTE = 'Ideas.md';
+// My personal tasks of no project, by section; the app's TASK_SECTIONS.
+const TASKS_NOTE = 'Tasks.md';
+const TASK_SECTIONS = ['Shopping', 'Presents', 'Household', 'Errands', 'Other'];
 const DAILY_FOLDER = 'Daily';
 const PROJECTS_FOLDER = '_Projekty';
 const PROJECT_INBOX_HEADINGS = ['Inbox', 'Ideas', 'Nápady'];
@@ -96,13 +100,14 @@ function capturesOf(notePath, noteText, leftOut, isTriaged = () => true) {
   return captures;
 }
 
-// The headings below each project note's title, and Ideas.md's token burn heading as it is written, the places the
-// app moves a capture under.
+// The headings below each project note's title, Ideas.md's token burn heading as it is written and Tasks.md's
+// sections, the places the app moves a capture under.
 async function moveDestinations(projectNotes) {
   const headingsOf = (noteText) => readNote(noteText).filter((entry) => entry.kind === 'heading' && entry.level > 1).map((entry) => entry.text);
   const destinations = projectNotes.map(({ notePath, noteText }) => ({ notePath, headings: headingsOf(noteText) }));
   const tokenBurnHeading = headingsOf((await readVaultNote(IDEAS_NOTE)) ?? '').find((text) => isNamed(visibleText(text), TOKEN_BURN_HEADING));
   if (tokenBurnHeading) destinations.push({ notePath: IDEAS_NOTE, headings: [tokenBurnHeading] });
+  destinations.push({ notePath: TASKS_NOTE, headings: TASK_SECTIONS });
   return destinations;
 }
 

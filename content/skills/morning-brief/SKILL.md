@@ -61,7 +61,7 @@ wait, never by ending the turn.
      nested under another list line, with its `id`, `notePath`, `line`,
      `heading` path, `task`, `hasNested` and `nested` lines; the counts it left out (ticked,
      started, empty, paragraphs, the sections Current Priorities and Token burn ideas); and the move
-     `destinations`.
+     `destinations`, `Tasks.md`'s sections among them even before that note exists.
    - `node "<skill-dir>/scripts/news.mjs" <dayDirectory>`, then
      `node "<skill-dir>/scripts/news-digest.mjs" <dayDirectory>`. The first reads the feeds of
      [news-sources.json](news-sources.json) without a model into `sources/news.json`: the window's
@@ -157,7 +157,7 @@ script lists without judgement; the other keys as they apply:
   a list with a reply, event or task never ends with them; list one only when it is the suggestion
   itself, alone. A `reply` draft wherever the sender waits for an answer, in my voice and the
   thread's language (`subject` for mail, `where` for Slack); an `event` or `task` where the message
-  asks for one. A mail reply's `to` names its recipients, or is left out for
+  asks for one, a personal task of no project under a `Tasks.md` section. A mail reply's `to` names its recipients, or is left out for
   the sender; `daily-brief.mjs` writes each as `Name <address>` from the gathered message and
   reports a name it cannot address, which the app refuses until I add one. A Slack reply's `to`
   and `where` are only shown: it goes to the permalink's thread. An unjudged item keeps a default:
@@ -178,6 +178,9 @@ script lists without judgement; the other keys as they apply:
     that tracks it.
   - A large token-heavy job (crawling, harvesting, bulk parsing): `because` starts with `Token burn
     candidate`, and it moves to `Ideas.md` under its token burn heading when that is a destination.
+  - A personal, household, errand, shopping or present to-do of no project (a present for someone,
+    the tyre change): move it to `Tasks.md` under its section (Shopping, Presents, Household, Errands
+    or Other) with a priority, rather than keeping it in `Ideas.md` or a daily note.
   - `keep` only when the line should stay where it is.
 
   Only a move carries `destination` and `priority`, and only a move or research `wording`. A move or
