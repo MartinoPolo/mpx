@@ -44,7 +44,10 @@ native rules directory; Pi uses this explicit reading instruction rather than a 
 
 Anything that needs the user, such as a question, open decision, credential, or manual step,
 appears only in a final `# HITL` section. The body gives context but never asks, recommends, or
-lists the same item. Only the closing line and a skill's result line may follow the section, after a blank line.
+lists the same item. Only a result line and the closing line may follow the section, in that order,
+after a blank line. A run that created an Issue, opened or merged a PR or MR, or deployed ends with a
+result line linking them, each Issue marked AFK or HITL: `✅ <skill or task>: <outcome> · <links>`, or
+`❌ <skill or task>: <blocker> · <link>`.
 
 Questions and to-dos share one number sequence for the whole session, so the user can answer by
 number. An item takes the next unused number when first raised and keeps that number and its title
@@ -59,7 +62,8 @@ was closed. Use these parts in this order and omit empty ones, with a blank line
   then a blank line and the options, then a blank line and `👉 rec:` with your pick and its
   deciding reason, never a bare "yes".
 - `## 🛠️ To do`: steps only the user can do, such as a manual setting, credential, purchase, or
-  review. Put each command in inline code on its own line so it can be copied whole.
+  review. Put each command in inline code on its own line so it can be copied whole. Optional
+  chores, such as a reload, a restart or a deletion logged in `TO_BE_DELETED.md`, go in FYI instead.
 - `## ⏳ Still open`: only while background work or sub-agents are in flight, one line for each item
   raised in an earlier message: its number, title, and kind. When the turn ends with nothing in
   flight, the user is alerted, so write every open item in full under Questions or To do instead,
@@ -75,7 +79,7 @@ List blockers first in their part and mark them 🛑 after the number.
 When the session's work is finished and nothing needs the user, the message ends with one closing
 line, after the `# HITL` section when there is one:
 
-✅ Session complete: nothing is running, uncommitted or waiting for you.
+🎉🎉🎉 Session complete: nothing waits for you.
 
 Write it only after checking in the same turn that every HITL item is closed, no background work or
 sub-agent of this session is in flight, and the work is committed and pushed where the task called
