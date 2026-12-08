@@ -194,6 +194,28 @@ async function checkSolo(browser, html, documentId, lines) {
   await page.close()
 }
 
+// a plain file is written out as typed: bullets stay as written, a nested line continues the line above
+async function checkPlain(browser, html, documentId) {
+  const name = 'plain file'
+  const plainSeed = JSON.parse(JSON.stringify(seed))
+  const document = plainSeed.docs[documentId]
+  const sectionId = byOrder(Object.entries(document.sections)).find(([, section]) => !section.yaml && !section.include)[0]
+  document.plain = true
+  document.lines = {
+    'plain.lead': { section: sectionId, text: 'A paragraph.', order: 0, rev: 1 },
+    'plain.term': { section: sectionId, text: '- **Term:** What it is.', order: 1, rev: 1 },
+    'plain.avoid': { section: sectionId, text: '_Avoid:_ other word', order: 2, rev: 1, indent: 1 },
+  }
+  const { page, settle } = await openPage(browser, html, { name, seed: plainSeed, mode: 'team' })
+  await page.click(`[data-act="view"][data-v="${documentId}"]`)
+  await settle()
+  const rows = await page.$$eval('#pv-body .pl', elements => elements.map(element => element.textContent))
+  const at = rows.indexOf('A paragraph.')
+  check(`${name}: lines are written out as typed`, at >= 0 && rows.slice(at, at + 4).join('|') === 'A paragraph.| |- **Term:** What it is.|  _Avoid:_ other word', rows)
+  check(`${name}: the preview styles bold and emphasis in place`, (await page.$$eval('#pv-body .pl b', elements => elements.map(element => element.textContent))).includes('Term:') && (await page.$$eval('#pv-body .pl em', elements => elements.map(element => element.textContent))).includes('Avoid:'))
+  await page.close()
+}
+
 ;(async () => {
   const chromium = loadChromium()
   const html = fs.readFileSync(pageFile, 'utf8')
@@ -203,6 +225,7 @@ async function checkSolo(browser, html, documentId, lines) {
     await checkTeam(browser, html, 'prep', lines)
     await checkTeam(browser, html, 'open', lines)
     await checkSolo(browser, html, documentId, lines)
+    await checkPlain(browser, html, documentId)
   } finally {
     await browser.close()
   }

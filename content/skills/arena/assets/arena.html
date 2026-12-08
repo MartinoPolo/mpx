@@ -475,6 +475,9 @@ details.round1-gone>summary{color:var(--soft)}
 .pl.k-edited{border-left-color:var(--edit);background:var(--edit-tint)}
 .pl.k-meta{color:var(--faint)}
 .pl.k-pending{color:var(--faint);border-left:4px dashed var(--line)}
+.pl .mk{color:var(--faint)}
+.pl b{font-weight:600}
+.pl code{font-size:inherit;color:var(--edit-ink)}
 .legend{display:flex;gap:10px;flex-wrap:wrap;padding:6px 10px;border-top:2px solid var(--line);font-size:.72rem;color:var(--soft);flex:none}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
 .empty{padding:24px;text-align:center;color:var(--soft)}
@@ -961,6 +964,15 @@ function linkPaths(text){
  for(const m of text.matchAll(pattern)){h+=esc(text.slice(at,m.index))+pathLink(m[0],byPath.get(m[0]));at=m.index+m[0].length}
  return h+esc(text.slice(at));
 }
+/* the preview shows a file's source: bold, emphasis, code and headings are styled in place and their markers stay, dimmed,
+   so what is read is still what the file holds */
+function previewLine(text){
+ const mark=sign=>`<span class="mk">${sign}</span>`;
+ const html=text.split(/(`[^`]+`)/).map(part=>/^`[^`]+`$/.test(part)?`<code>${linkPaths(part)}</code>`
+  :linkPaths(part).replace(/\*\*([^*<]+)\*\*/g,(m,inner)=>mark("**")+`<b>${inner}</b>`+mark("**"))
+   .replace(/(^|[\s(>])([_*])([^\s_*<](?:[^_*<]*[^\s_*<])?)\2(?=$|[\s.,;:!?)<])/g,(m,lead,sign,inner)=>lead+mark(sign)+`<em>${inner}</em>`+mark(sign))).join("");
+ return /^#{1,6}\s/.test(text)?`<b>${html}</b>`:html;
+}
 /* a line box cannot hold links, so the paths it names follow it */
 function namedPathsHtml(text){
  const {byPath,pattern}=fileLinks();const paths=pattern?[...new Set(text.match(pattern)||[])]:[];
@@ -1138,17 +1150,23 @@ async function autoResolve(){
 const isPart=doc=>(doc.path||"").startsWith("shared/");
 /* the host the preview, copies and token estimates build for; each viewer keeps their own */
 let previewHost=lsGet(ARENA.storageKey+"-host")==="gerrit"?"gerrit":"gitlab";
+/* a plain file (doc.plain) is written out as typed, for prose such as a glossary: no bullet is added, a nested line
+   continues the line above, and a line that is not a list item stands apart as a paragraph */
+const isPlainFile=doc=>!!(doc&&doc.plain);
+const isListRow=row=>/^\s*(?:[-*+]|\d+[.)])\s/.test(row.text)||/^ {2}/.test(row.text);
+const spacedRows=rows=>rows.flatMap((row,i)=>i&&!(isListRow(rows[i-1])&&isListRow(row))?[{text:"",kind:"meta"},row]:[row]);
 /* withOpen: unsettled lines in their current text, unmarked, as the file would be generated if they were kept;
    host: the build it is for, which leaves out the other host's lines */
 function fileLines(doc,including,withOpen,host){
  const out=[];const sections=docSections(doc);host=host||previewHost;
  const front=sections.filter(x=>x.section.yaml),body=sections.filter(x=>!x.section.yaml);
- const rowsOf=x=>{const rows=[];x.lines.forEach(l=>{if(l.host&&l.host!==host)return;const prefix=x.section.yaml?"":l.indent?"  - ":"- ";
+ const plain=isPlainFile(doc);
+ const rowsOf=x=>{const rows=[];x.lines.forEach(l=>{if(l.host&&l.host!==host)return;const prefix=x.section.yaml?"":plain?(l.indent?"  ":""):l.indent?"  - ":"- ";
   const f=lineFinal(l.id);if(f){rows.push({text:prefix+f.text,kind:f.kind,ref:l.id,host:l.host});return}
   if(lineStatus(l.id)!=="open")return;
   if(withOpen)rows.push({text:prefix+l.t,kind:"pending",ref:l.id,host:l.host});
   else if(showDrafts)rows.push({text:prefix+(x.section.yaml?"":"? ")+l.t,kind:"pending",ref:l.id,host:l.host});
- });return rows};
+ });return plain&&!x.section.yaml?spacedRows(rows):rows};
  const kept=x=>!voting()||x.section.lead||lineStatus(x.head.id)!=="rejected";
  if(front.length){out.push({text:"---",kind:"meta"});front.filter(kept).forEach(x=>out.push(...rowsOf(x)));out.push({text:"---",kind:"meta"});out.forEach(r=>{r.front=true})}
  else if(!isPart(doc))out.push({text:"# "+doc.title,kind:"meta"});
@@ -2211,7 +2229,7 @@ function renderPreview(){
   ${hasHostLines(hostTotals())?`<span class="hostpick" role="group" aria-label="Build for">${HOSTS.map(h=>`<button type="button" class="${h}" data-act="previewHost" data-host="${h}" aria-pressed="${previewHost===h}" title="Show the files as built for ${HOST_LABELS[h]}: shared lines and ${HOST_LABELS[h]} lines">${HOST_LABELS[h]}</button>`).join("")}</span>`:""}
   ${ib("copy","copyFile","Copy this file")}${downloadsApi?ib("download","downloadFile","Download this file"):""}${ib("files","copyAll","Copy every file")}${downloadsApi?ib("json","exportJson","Download the arena as JSON"):""}</div>
   ${treeOpen?fileTree(files,current):""}
-  <div class="pvbody" id="pv-body"><div class="pl k-meta"># ${esc(current.path)}</div>${current.lines.map(l=>`<div class="pl k-${l.kind}${l.shared?" shared":""}${l.host?" host-"+l.host:""}" ${l.host?`title="${HOST_LABELS[l.host]} only"`:""} ${l.ref?`data-act="jump" data-ref="${esc(l.ref)}"`:""}>${linkPaths(l.text)||" "}</div>`).join("")}</div>
+  <div class="pvbody" id="pv-body"><div class="pl k-meta"># ${esc(current.path)}</div>${current.lines.map(l=>`<div class="pl k-${l.kind}${l.shared?" shared":""}${l.host?" host-"+l.host:""}" ${l.host?`title="${HOST_LABELS[l.host]} only"`:""} ${l.ref?`data-act="jump" data-ref="${esc(l.ref)}"`:""}>${previewLine(l.text)||" "}</div>`).join("")}</div>
   <div class="legend">${voting()?`<span><i style="background:var(--ok)"></i>kept</span><span><i style="background:var(--edit)"></i>reworded</span><span><i style="border:1.5px dashed var(--faint)"></i>unsettled (hidden)</span>`:`<span>The whole draft, as the admin is preparing it.</span>`}</div>`;
  renderPreview.current=current;
 }
@@ -2470,7 +2488,8 @@ async function adminSetText(id,value,accept){
 /* each row of an edited line becomes its own line below it; a fenced block is one line, so it never splits */
 function splitParts(l,value){
  if(l.head||l.yaml||/```/.test(value))return [];
- const parts=value.split(/\r?\n/).map(blockLine).filter(Boolean);
+ const plain=isPlainFile(docById(l.doc));
+ const parts=value.split(/\r?\n/).map(raw=>blockLine(raw,plain)).filter(Boolean);
  return parts.length>1?parts.map((x,i)=>i===0||x.indent?x:Object.assign(x,{indent:l.indent})):[];
 }
 async function adminSaveText(id,value,accept){
@@ -2540,24 +2559,26 @@ async function bringBack(docId,id){
 }
 const nextOrder=()=>{const ps=seats();return (ps.length?Math.max(...ps.map(p=>p.order||0)):0)+1};
 async function setLeft(pid,left){await recorded((left?"marked ":"brought back ")+personName(pid)+(left?" as left":""),null,()=>{const r=clone(roster());r.left=r.left||{};if(left)r.left[pid]=true;else delete r.left[pid];return store.put("state","roster",r)})}
-/* one row of typed or pasted text as a line: list markers are stripped, and an indented marker nests the line */
-function blockLine(raw){
+/* one row of typed or pasted text as a line: list markers are stripped, and an indented marker nests the line;
+   a plain file keeps the row as typed, and indentation alone nests it */
+function blockLine(raw,plain){
+ if(plain){const typed=raw.trim();return typed&&!/^(```|---+$)/.test(typed)?{text:typed,indent:/^\s{2,}/.test(raw)?1:0}:null}
  const marker=raw.match(/^(\s*)(?:[-*•+]|\d+[.)])\s+/);
  const text=raw.slice(marker?marker[0].length:0).trim();
  return text&&!/^(```|---+$)/.test(text)?{text,indent:marker&&marker[1].length>=2?1:0}:null;
 }
 /* a pasted block becomes lines; each Markdown heading in it starts a new section */
-function splitBlock(text){
+function splitBlock(text,plain){
  const groups=[{title:null,lines:[]}];
  text.split(/\r?\n/).forEach(raw=>{
   const heading=raw.match(/^\s*#{1,6}\s+(.+)$/);if(heading){groups.push({title:heading[1].trim(),lines:[]});return}
-  const line=blockLine(raw);if(line)groups[groups.length-1].lines.push(line);
+  const line=blockLine(raw,plain);if(line)groups[groups.length-1].lines.push(line);
  });
  return groups.filter((g,i)=>i>0||g.lines.length);
 }
 /* column: {host, block} adds host lines at the end of the split block starting with the block line */
 async function addLines(docId,sectionId,text,column){
- const groups=splitBlock(text);if(!groups.length){toast("Type or paste the lines first.");return false}
+ const groups=splitBlock(text,isPlainFile(docById(docId)));if(!groups.length){toast("Type or paste the lines first.");return false}
  if(column&&groups.some(g=>g.title!==null)){toast("A heading cannot go inside a host column.");return false}
  const body=docBody(docId);const lay=layoutOf(docId);let target=sectionId,lineCount=0,insertAt=lay.order.indexOf(sectionId);
  const picks={};

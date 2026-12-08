@@ -40,7 +40,9 @@
   page's icon set `P`; a path ending in `SKILL.md` puts the tab under Skills, any other under
   Shared files; within each, a tab separator starts a new `group` and, among shared files, a new
   folder; `dep`
-  names the decision the whole file follows, as a line's `decision` does.
+  names the decision the whole file follows, as a line's `decision` does. `plain: true` writes the
+  file's lines out as typed, for prose such as a glossary: include each `- ` yourself, and a line
+  with `indent` 1 continues the line above.
 - **Section:** becomes a `##` heading. `yaml: true` renders its lines as frontmatter;
   `lead: true` puts its lines above the first heading, without one. `include: "<doc id>"` makes it
   a section without lines that inlines that document, a part under `shared/`, at its place.

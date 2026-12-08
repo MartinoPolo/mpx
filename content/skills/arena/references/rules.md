@@ -125,8 +125,19 @@ agreement first.
   it: an edit there changes every one of them. The preview marks inlined lines the same way.
 - A part has no title of its own, and a file whose only heading repeats its title drops that
   heading, since neither helps the model.
+- The preview shows each file's source. Bold, emphasis, code and headings are styled in place and
+  their markers stay, dimmed, so what is read is still what the file holds.
 - Including a part counts as using it, for the header list and the lit tabs. Its lines count
   toward the part's progress, not the including file's.
+
+## Plain files
+
+- Every line of a file is a bullet, and the page adds the dash, because skills and instructions
+  are lists. A file marked `plain` is prose with its own shape, such as a glossary: its lines are
+  written out exactly as typed, so the box and the generated file show the same dash once.
+- In a plain file a nested line continues the line above without a bullet, and a line that is not
+  a list item becomes a paragraph, set apart by blank lines. Typed and pasted rows keep their list
+  markers; indentation alone nests them.
 
 ## Code hosts
 

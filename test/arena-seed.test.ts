@@ -62,6 +62,17 @@ test('seed turns proposals into open suggestions based on their line', async () 
   }
 });
 
+test('seed keeps a file marked plain', async () => {
+  const { directory, run } = await seedRound({ docs: [{ ...draft.docs[0], plain: true }] });
+  try {
+    await run();
+    const guide = JSON.parse(await readFile(join(directory, 'out', 'docs', 'guide.json'), 'utf8'));
+    assert.equal(guide.plain, true);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('seed rejects a proposal on an unknown line', async () => {
   const { directory, run } = await seedRound({ ...draft, proposals: { 'p.gone': { ...draft.proposals['p.lint'], line: 'guide.gone' } } });
   try {
