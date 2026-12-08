@@ -44,8 +44,8 @@ draft.docs.forEach((doc, documentIndex) => {
       lines[id] = { section: section.id, text, src, why, order: lineIndex, rev: 1, ...dependency(dep), ...(indent ? { indent: 1 } : {}), ...(host ? { host } : {}) }
     })
   })
-  const { id, title, path: filePath, icon, blurb, group, dep } = doc
-  writeDocument('docs', id, { title, path: filePath, icon, blurb, order: documentIndex, sections, lines, ...(group ? { group } : {}), ...dependency(dep) })
+  const { id, title, path: filePath, icon, blurb, group, dep, plain } = doc
+  writeDocument('docs', id, { title, path: filePath, icon, blurb, order: documentIndex, sections, lines, ...(group ? { group } : {}), ...(plain ? { plain: true } : {}), ...dependency(dep) })
 })
 Object.entries(choices).forEach(([id, choice], choiceIndex) => {
   writeDocument('choices', id, { order: choiceIndex, rev: 1, ...choice })
