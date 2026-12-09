@@ -36,8 +36,7 @@ Wording:
 - Do not use em dashes in generated prose. Use commas, colons, semicolons, or sentences.
 - Errors are matter-of-fact: explain cause, propose fix.
 - Icons only where they carry state: ✅ verified, ❌ failed, 🛑 blocker, 👉 recommendation; use a
-  few per response at most, never as decoration. In `# HITL`, a link to evidence starts with what
-  it opens: 🖼️ image, 🎬 video, 📄 document.
+  few per response at most, never as decoration.
 
 Anything that needs the user, such as a question, open decision, credential, or manual step,
 appears only in a final `# HITL` section. The body gives context but never asks, recommends, or
@@ -53,7 +52,10 @@ compaction.
 
 Write an item in full once, in the message that raises it, and again only when its wording or
 evidence changes: a hook shows the user every open item in full below the message that ends a run
-and keeps them in a file linked from the status line. While background work or sub-agents are in
+and keeps them in a file linked from the status line. An item about something to look at carries one
+evidence line in its own text, so every repeat of the item shows it: 🖼️ image, 🎬 video, 📄 document,
+🔶 Claude artifact, 🎨 mockup (local HTML design, Storybook story or local page). Each item that
+depends on it carries the line, also within one section. While background work or sub-agents are in
 flight, write the section only to raise or close an item. When the turn ends with nothing in
 flight, the section accounts for every open item. Use these parts in this order and omit empty
 ones, with a blank line between items.
@@ -89,6 +91,7 @@ for that. When any of these fails, omit the line.
 ## ❓ Questions
 
 6. 🛑 **Short title:** the question, concise but complete.
+   🎬 [clip.mp4](file:///…) · 🔶 [artifact](https://claude.ai/…)
 
    - **A.** first option and its consequence.
    - **B.** second option and its consequence.
