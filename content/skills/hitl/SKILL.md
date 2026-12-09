@@ -34,8 +34,8 @@ with its evidence at hand.
 
 ## 2. Collect and reconcile
 
-Collect every question, decision or permission request; step only the user can do; demo or file
-offered for review and not yet reviewed; unfulfilled user request; and decision the agent made on
+Collect every question, decision or permission request; step only the user can do; video, image,
+Claude artifact, mockup, demo or file offered for review and not yet reviewed; unfulfilled user request; and decision the agent made on
 the user's behalf that the user should check. Start from each item's earliest full wording plus
 later expansions, never the shortest restatement.
 
@@ -51,11 +51,13 @@ Every decision that depends on how something looks gets a picture or clip. For a
 results to check (for example many fixes of one kind), show a few representative examples, the
 worst case included, and state how many they stand for; never produce one capture per item.
 
+- Link every unreviewed video, image, artifact and mockup the session offered from each open item
+  it informs; one that informs none becomes a review to-do.
 - Confirm each file exists and shows the current state. When options compare visually and no single
   comparison exists, compose one, stacked and labelled with the option letters.
 - The user often reads on a phone through remote control, where a `file:///` link opens only after
   the file was sent with the file-send tool (SendUserFile). Send each image or video the user should
-  see and also link it in its item. Keep each file phone-sized (at most 1080 px wide, big labels,
+  see and also link it in its item. Artifacts and mockups are pages: link them, never send them. Keep each file phone-sized (at most 1080 px wide, big labels,
   at most 3 stacked panels; compress first) and within the user's known format preferences.
 
 ## 4. Present
@@ -69,7 +71,7 @@ earlier rounds reused a number, the later item takes the next unused one. Each i
 1. 🛑 **Short title:** the question in at most two lines, readable without the thread.
    Context, only what the decision needs: where (time code, screen, file), what happens now,
    quoted original wording, a plain explanation of unfamiliar terms.
-   🖼️ [still.jpg](file:///…) · 🎬 [clip.mp4](file:///…) · 📄 [notes.md](file:///…)
+   🖼️ [still.jpg](file:///…) · 🎬 [clip.mp4](file:///…) · 🔶 [artifact](https://claude.ai/…) · 🎨 [mockup.html](file:///…)
 
    - **A.** every option in full with its visible consequence and cost.
    - **B.** …
@@ -79,8 +81,8 @@ earlier rounds reused a number, the later item takes the next unused one. Each i
 
 - Every question has a recommendation and every option is written out; never point to a file
   instead of listing the options.
-- Media icons mark only evidence links: 🖼️ image, 🎬 video, 📄 document; one evidence line per item,
-  no other new icons.
+- Evidence icons mark only evidence links: 🖼️ image, 🎬 video, 📄 document, 🔶 Claude artifact,
+  🎨 mockup; one evidence line per item, no other new icons.
 - Decisions the agent already made go in To do as "check", with the evidence.
 - Name items dropped as resolved in the `Closed:` line with the answer that closed each.
 

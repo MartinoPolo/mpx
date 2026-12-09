@@ -37,8 +37,7 @@ native rules directory; Pi uses this explicit reading instruction rather than a 
   sequences, and tables for comparisons.
 - Bold load-bearing phrases and format commands, flags, paths, and identifiers as code.
 - Do not paste whole files back to the user; point to their paths.
-- Icons only where they carry state: ✅ verified, ❌ failed, 🛑 blocker, 👉 recommendation. In
-  `# HITL`, a link to evidence starts with what it opens: 🖼️ image, 🎬 video, 📄 document.
+- Icons only where they carry state: ✅ verified, ❌ failed, 🛑 blocker, 👉 recommendation.
 
 ## HITL
 
@@ -56,7 +55,9 @@ compaction.
 
 The user reads only the latest message, so while any item is open every turn-ending message has the
 section and accounts for every open item. Omit the section only when nothing is open and nothing
-was closed. Use these parts in this order and omit empty ones, with a blank line between items.
+was closed. An item about something to look at carries one evidence line in its own text: 🖼️ image,
+🎬 video, 📄 document, 🔶 Claude artifact, 🎨 mockup (local HTML design, Storybook story or local
+page). Each item that depends on it carries the line, also within one section. Use these parts in this order and omit empty ones, with a blank line between items.
 
 - `## ❓ Questions`: decisions and permission requests. The question with its context comes first,
   then a blank line and the options, then a blank line and `👉 rec:` with your pick and its
