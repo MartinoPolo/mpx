@@ -28,6 +28,8 @@ already upstream. Set `MSYS_NO_PATHCONV=1` from Git Bash so Linux paths survive.
   `pnpm build` from the repository root before launching a harness or running content checks.
   Never hand-edit or force-add generated projections.
 - `src/` contains the compiler, configuration, launch, resume, safeguard, and runtime implementation.
+  Live Claude hooks run `src/claude-hooks.ts` from this checkout, so a broken import there blocks every
+  tool call: remove an import before deleting the module it names.
 - `extensions/` contains thin native Pi adapters.
 - `bin/` contains Git Bash entrypoints.
 - `migration/` contains current acceptance and recovery tooling, not normal runtime APIs.

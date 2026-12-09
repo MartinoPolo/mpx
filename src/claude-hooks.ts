@@ -6,7 +6,6 @@ import { evaluateTool, editedPaths } from './safeguards/tools.js';
 import { repositoryRoot } from './safeguards/fallow.js';
 import { formatEditedFile } from './safeguards/format.js';
 import { checkClaudeStop, claudeLedgerContext, HITL_LEDGER_DIRECTORY, type ClaudeRunEvent } from './hitl-ledger.js';
-import { CLAUDE_UNFINISHED_PROMPT, saveUnfinished } from './unfinished-command.js';
 import { missingClaudePackWarning } from './claude-pack-presence.js';
 import { LIMIT_RESUME_DIRECTORY, scheduleLimitResume } from './claude-limit-resume.js';
 
@@ -32,13 +31,6 @@ export async function handleClaudeHook(event: ClaudeHookInput, contentRoot = roo
     return result;
   }
   const cwd = event.cwd ?? process.cwd();
-  const unfinished = event.hook_event_name === 'UserPromptSubmit' && event.session_id ? event.prompt?.trim().match(CLAUDE_UNFINISHED_PROMPT) : null;
-  if (unfinished && event.session_id) {
-    // Blocking the prompt shows the reason to the user and spends no model turn.
-    const reason = await saveUnfinished({ sessionId: event.session_id, cwd, argument: unfinished[1] ?? '', transcriptPath: event.transcript_path, env });
-    result.stdout = JSON.stringify({ decision: 'block', reason });
-    return result;
-  }
   const currentRoot = await repositoryRoot(cwd);
   const isTrusted = (candidate: string) => currentRoot !== undefined && path.resolve(candidate) === path.resolve(currentRoot);
   if (event.hook_event_name === 'UserPromptSubmit') {
