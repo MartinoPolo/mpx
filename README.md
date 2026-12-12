@@ -38,6 +38,17 @@ For a manual update, work from `"$MPX_PROJECTS/mpx"`:
 Do not use `pi update`, `xpi update`, `pi update --self`, `pi update --all`, or a global npm
 installation to update this shared core: those bypass MPX's dependency and patch workflow.
 
+### Refresh model catalogs
+
+Use the native executable: MPX launchers prepend skill flags that Pi's update subcommand rejects.
+Select each account root from `mpx launch-preview pi personal` or `mpx launch-preview pi work`:
+
+```bash
+PI_CODING_AGENT_DIR="<accountRoot>" "$MPX_PROJECTS/mpx/node_modules/.bin/pi" update --models
+```
+
+A listed model still requires access on that account; refreshing does not grant it.
+
 ### Update extensions and packages
 
 Run from any Git Bash directory, regardless of Pi aliases:
