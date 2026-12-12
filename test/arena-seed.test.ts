@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
-const seedScript = resolve('content/skills/arena/scripts/seed.cjs');
+const seedScript = resolve('content/skills/instructions-arena/scripts/seed.cjs');
 
 const draft = {
   docs: [
