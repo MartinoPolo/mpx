@@ -176,56 +176,33 @@ test('native resume listing and preview recover state without launching or rewri
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
-test('explicit Orca-only sync previews and converges without copying unrelated settings', async () => {
+test('Orca-only sync mirrors Pi extensions, converges, and never touches Claude settings', async () => {
   const f = await fixture();
   try {
     await mkdir(join(f.accounts.personal.pi, 'extensions'));
     for (const name of ['orca-agent-status.ts', 'orca-prefill.ts', 'orca-titlebar-spinner.ts']) {
       await writeFile(join(f.accounts.personal.pi, 'extensions', name), '// @orca-managed-pi-extension\n');
     }
-    await writeFile(join(f.accounts.personal.claude, 'settings.json'), JSON.stringify({ sourceOnly: 'do-not-copy', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'agent-hooks/claude-hook.cmd' }] }] } }));
+    await writeFile(join(f.accounts.personal.claude, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'agent-hooks/claude-hook.cmd' }] }] } }));
     const target = join(f.accounts.work.claude, 'settings.json');
     await writeFile(target, '{"userOwned":true}\n');
     const preview = await f.run('sync', '--orca-hooks-only', '--preview');
     assert.equal(preview.code, 0, preview.stderr);
     assert.match(preview.stdout, /would-create/);
+    assert.doesNotMatch(preview.stdout, /claude|settings\.json/i);
     assert.deepEqual(await readdir(f.accounts.work.pi), []);
-    assert.equal(await readFile(target, 'utf8'), '{"userOwned":true}\n');
     const first = await f.run('sync', '--orca-hooks-only');
     assert.equal(first.code, 0, first.stderr);
-    assert.match(first.stdout, /created/);
+    assert.deepEqual((await readdir(join(f.accounts.work.pi, 'extensions'))).sort(), [
+      'orca-agent-status.ts', 'orca-prefill.ts', 'orca-titlebar-spinner.ts',
+    ]);
     const second = await f.run('sync', '--orca-hooks-only');
     assert.equal(second.code, 0, second.stderr);
     assert.doesNotMatch(second.stdout, /created|updated/);
     assert.match(second.stdout, /unchanged/);
-    const settings = JSON.parse(await readFile(target, 'utf8'));
-    assert.equal(settings.userOwned, true);
-    assert.equal(settings.sourceOnly, undefined);
-    assert.equal(settings.hooks.Stop.length, 1);
-    assert.notEqual((await f.run('sync', '--orca-hooks-only', '--agents-only')).code, 0);
-  } finally { await rm(f.root, { recursive: true, force: true }); }
-});
-
-test('scoped Orca Pi sync does not access or change Claude settings', async () => {
-  const f = await fixture();
-  try {
-    await mkdir(join(f.accounts.personal.pi, 'extensions'));
-    for (const name of ['orca-agent-status.ts', 'orca-prefill.ts', 'orca-titlebar-spinner.ts']) {
-      await writeFile(join(f.accounts.personal.pi, 'extensions', name), '// @orca-managed-pi-extension\n');
-    }
-    await rm(f.accounts.personal.claude, { recursive: true });
-    const target = join(f.accounts.work.claude, 'settings.json');
-    await writeFile(target, '{"userOwned":true}\n');
-    const preview = await f.run('sync', '--orca-hooks-only', '--harness', 'pi', '--preview');
-    assert.equal(preview.code, 0, preview.stderr);
-    assert.doesNotMatch(preview.stdout, /claude|settings\.json/i);
-    assert.deepEqual(await readdir(f.accounts.work.pi), []);
-    const applied = await f.run('sync', '--orca-hooks-only', '--harness', 'pi');
-    assert.equal(applied.code, 0, applied.stderr);
-    assert.deepEqual((await readdir(join(f.accounts.work.pi, 'extensions'))).sort(), [
-      'orca-agent-status.ts', 'orca-prefill.ts', 'orca-titlebar-spinner.ts',
-    ]);
     assert.equal(await readFile(target, 'utf8'), '{"userOwned":true}\n');
+    assert.notEqual((await f.run('sync', '--orca-hooks-only', '--agents-only')).code, 0);
+    assert.notEqual((await f.run('sync', '--orca-hooks-only', '--harness', 'pi')).code, 0);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 

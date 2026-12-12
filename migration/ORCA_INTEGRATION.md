@@ -30,8 +30,8 @@ Both Pi profiles contain the same three byte-identical Orca-owned native extensi
 - `orca-titlebar-spinner.ts` updates the terminal title and needs-input marker. It does not mutate model
   context.
 
-MPX mirrors only marker-verified Orca files and refuses user-owned conflicts. Harness-scoped sync can
-update Pi without reading or changing Claude settings. MPX's own Pi UI has a narrow Orca-environment/
+MPX mirrors only marker-verified Orca files and refuses user-owned conflicts. Orca installs its
+Claude hooks into each Claude launch profile root itself, so MPX copies no Claude settings. MPX's own Pi UI has a narrow Orca-environment/
 activity boundary but does not post directly to Orca by default.
 
 ### Other Orca files
@@ -42,13 +42,12 @@ Pi/Claude runtime.
 
 ## MPX code coupled to Orca
 
-- `src/orca.ts` safely mirrors Orca-marked Pi extensions and Orca-owned Claude hook registrations between
-  account profiles while preserving unrelated settings.
+- `src/orca.ts` safely mirrors Orca-marked Pi extensions from the personal to the work Pi profile.
 - `src/resurrection.ts` prepares a bounded `orca terminal create` recipe for native Pi resume.
 - `src/pi-ui.ts` recognizes Orca runtime state and exposes an activity-sink boundary; it does not own
   desktop notifications.
 - `src/project.ts` prints optional Orca project configuration text without writing Orca configuration.
-- `src/cli.ts` exposes Orca hook synchronization preview/apply operations.
+- `src/cli.ts` exposes Orca Pi extension synchronization preview/apply operations.
 
 These are small integration adapters that MPX maintains. The actual installed Orca hook and Pi extension
 implementations remain Orca-owned.
