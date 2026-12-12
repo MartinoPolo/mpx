@@ -176,6 +176,9 @@ button,input,textarea,select{font:inherit;color:inherit}
 .sticker{background:var(--panel);border:var(--bw) solid var(--line-strong);border-radius:var(--r);box-shadow:4px 4px 0 var(--shadow)}
 .dochead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px;border-bottom:2px solid var(--line-strong)}
 .dochead h2{font-size:1.15rem}
+/* a skill's title is the admin's rename field: dashed underline at rest, an edit box on hover or focus, same size either way */
+.dochead .title-in{font:inherit;color:inherit;field-sizing:content;min-width:4ch;max-width:calc(100vw - 90px);margin:0;padding:0 4px;border:1.5px solid transparent;border-bottom:1.5px dashed var(--line-strong);border-radius:6px;background:transparent;cursor:text}
+.dochead .title-in:hover,.dochead .title-in:focus{border:1.5px solid var(--edit);background:var(--panel);outline:none}
 .dochead .path{font-family:var(--mono);font-size:.76rem;color:var(--soft);border:1.5px solid var(--line);border-radius:6px;padding:1px 6px}
 .dochead .blurb{flex:1 1 100%;color:var(--soft);font-size:.86rem;margin:0}
 .dochead .usedby,.dochead .tokens{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;margin:0;color:var(--soft);font-size:.82rem}
@@ -545,6 +548,17 @@ details.round1-gone>summary{color:var(--soft)}
 .prov-openai{color:var(--ink)}
 .sg-by .prov{margin-left:2px}
 .row.sg-mine .sg-mark{color:var(--edit-ink);font-size:.7rem}
+/* two or more variants sit side by side like a GitLab | Gerrit block, each column with its author and its own Accept */
+.sg-variants{display:grid;grid-template-columns:repeat(var(--variant-count),minmax(0,1fr));margin:2px 12px 5px calc(var(--sg-indent) - 8px);border:1.5px solid var(--line);border-radius:10px;background:var(--ok-tint)}
+.sg-group>.sg-variants{border-radius:10px}
+.sg-col{min-width:0}
+.sg-col+.sg-col{border-left:1.5px solid var(--line)}
+.sg-col-label{display:flex;align-items:center;gap:6px;min-height:30px;padding:2px 6px 2px 8px;font-size:.74rem;font-weight:700;color:var(--ok-ink);background:color-mix(in oklab,var(--ok) 20%,var(--panel));border-bottom:2px solid var(--ok)}
+.sg-col:first-child .sg-col-label{border-top-left-radius:9px}
+.sg-col:last-child .sg-col-label{border-top-right-radius:9px}
+.sg-col-name{flex:1;min-width:0;overflow-wrap:anywhere}
+.sg-key{flex:none;min-width:18px;height:18px;padding:0 4px;border:1.5px solid var(--ok);border-radius:5px;background:var(--panel);font-family:var(--mono);font-size:.7rem;display:inline-grid;place-items:center}
+.sg-col .sg-t{margin:4px 6px 6px}
 .sg-t{padding:3px 6px;border:1.5px solid transparent;border-radius:6px;line-height:1.45;min-height:28px;overflow-wrap:anywhere}
 .sg-t.editable{cursor:text}
 .sg-t.editable:hover,.sg-t.editable:focus-visible{border-color:var(--edit);background:var(--panel);outline:none}
@@ -667,6 +681,10 @@ details.dec-more>summary{padding:4px 0;color:var(--ink)}
 @media (max-width:760px){
   .prop{margin-left:8px}
   .sg-group{--sg-indent:12px}
+  .sg-variants{grid-template-columns:minmax(0,1fr);margin-inline:8px}
+  .sg-col+.sg-col{border-left:0;border-top:1.5px solid var(--line)}
+  .sg-col:first-child .sg-col-label{border-top-right-radius:9px}
+  .sg-col:last-child .sg-col-label{border-top-right-radius:0}
   .vc-row{grid-template-columns:minmax(0,1fr)}
   details.attn-more{margin-left:8px}
   .dec{margin-inline:6px}
@@ -700,7 +718,8 @@ details.dec-more>summary{padding:4px 0;color:var(--ink)}
    so phones do not zoom into them */
 @media (pointer:coarse){
   :is(.ib,.row .ib,.ib.sm,.host-label .ib,.sg-head .ib,.tile .mv .ib){width:40px;height:40px}
-  .tb,.row>.tally{min-height:40px}
+  .tb,.row>.tally,.sg-col .sg-t.editable,.dochead .title-in{min-height:40px}
+  .sg-key{display:none}
   .row .reorder{display:none!important}
   .row>.add-after{position:static;order:1;opacity:1;visibility:visible;width:40px;height:40px;border:0;background:transparent;color:var(--soft)}
   .row>.add-after .i{width:16px;height:16px;stroke-width:2.2}
@@ -898,21 +917,40 @@ let armed="";
 /* ---------- content: documents, sections and lines live in the docs collection ---------- */
 /* a skill's folder and tab title follow the "name:" line of its frontmatter, so editing that line renames the skill;
    the title drops the skill prefixes offered in the d.prefix choice */
-function skillName(raw){
+function skillNameLineId(raw){
  if(!/(^|\/)SKILL\.md$/.test(raw.path||""))return null;
  const yaml=new Set(Object.keys(raw.sections||{}).filter(s=>raw.sections[s].yaml));
- const id=Object.keys(raw.lines||{}).find(k=>yaml.has(raw.lines[k].section)&&/^name:/.test(raw.lines[k].text||""));if(!id)return null;
+ return Object.keys(raw.lines||{}).find(k=>yaml.has(raw.lines[k].section)&&/^name:/.test(raw.lines[k].text||""))||null;
+}
+const nameOfLine=text=>String(text||"").replace(/^name:\s*/,"").trim();
+function skillName(raw){
+ const id=skillNameLineId(raw);if(!id)return null;
  const decision=(store.get("decisions")||{})[id];
- const text=decision&&decision.status==="edited"&&decision.rev===(raw.lines[id].rev||1)?decision.text:raw.lines[id].text;
- const name=String(text||"").replace(/^name:\s*/,"").trim();
+ const name=nameOfLine(decision&&decision.status==="edited"&&decision.rev===(raw.lines[id].rev||1)?decision.text:raw.lines[id].text);
  return /^[a-z0-9][a-z0-9-]*$/.test(name)?name:null;
+}
+function skillNameParts(name){
+ const choice=(store.get("choices")||{})["d.prefix"];
+ const prefixes=((choice&&choice.options)||[]).map(o=>o.id);
+ const bare=prefixes.reduce((n,p)=>n.startsWith(p+"-")?n.slice(p.length+1):n,name);
+ return {prefix:name.slice(0,name.length-bare.length),bare};
 }
 function withSkillName(raw){
  const name=skillName(raw);if(!name)return raw;
- const choice=(store.get("choices")||{})["d.prefix"];
- const prefixes=((choice&&choice.options)||[]).map(o=>o.id);
- const bare=prefixes.reduce((n,p)=>n.startsWith(p+"-")?n.slice(p.length+1):n,name).replace(/-/g," ");
- return Object.assign({},raw,{path:raw.path.replace(/[^/]+\/SKILL\.md$/,name+"/SKILL.md"),title:bare.charAt(0).toUpperCase()+bare.slice(1)});
+ const words=skillNameParts(name).bare.replace(/-/g," ");
+ return Object.assign({},raw,{path:raw.path.replace(/[^/]+\/SKILL\.md$/,name+"/SKILL.md"),title:words.charAt(0).toUpperCase()+words.slice(1),nameLine:skillNameLineId(raw)});
+}
+/* renaming from the title rewrites the name line as editing that line would, keeping the prefix the line had */
+async function renameSkill(docId,title){
+ const doc=docById(docId);const l=doc&&doc.nameLine&&lineById(doc.nameLine);if(!l||!isAdmin()||liveReadOnly)return;
+ const bare=title.trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"");
+ if(!bare){toast("A skill name needs letters or digits.");render();return}
+ const {prefix}=skillNameParts(nameOfLine(l.t));
+ await adminSaveText(l.id,l.t.replace(/^(name:\s*).*$/,"$1"+prefix+bare),false);
+}
+function docTitleHtml(doc){
+ if(!doc.nameLine||!isAdmin()||liveReadOnly)return `<h2>${esc(doc.title)}</h2>`;
+ return `<h2><input type="text" class="title-in" data-d="${esc(doc.id)}" value="${esc(doc.title)}" aria-label="Skill title: renames the skill, its name line and its folder" title="Rename the skill: Enter saves, Esc drops it" spellcheck="true"></h2>`;
 }
 function allDocs(){const d=store?store.get("docs"):{};return Object.keys(d).map(id=>Object.assign({id},withSkillName(d[id]))).sort(byOrder)}
 function docById(id){const d=store&&store.get("docs")[id];return d?Object.assign({id},withSkillName(d)):null}
@@ -1428,7 +1466,7 @@ function hostsPanel(){
  return `<div class="hint people-panel hosts"><h4>Lines by host</h4><div class="lead">Each build gets the shared lines and its own host's lines. Lines of a shared part count once, in the part.</div><table class="hosts-table"><thead><tr><th>File</th><th>Shared</th><th>GitLab</th><th>Gerrit</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td>All files</td><td>${t.shared}</td><td>${t.gitlab}</td><td>${t.gerrit}</td></tr></tfoot></table></div>`;
 }
 /* one keymap for every mode, so a reviewer never relearns it */
-const KEYS_TEXT="Keys on a focused line: ↑ and ↓ move, Enter or F2 edits, Delete deletes the line in prep and drops it while voting (again restores a dropped line), A writes a note, for the agent when you are the admin. The admin also marks a line for a closer look with W and moves it with Alt+↑ and Alt+↓. In the box, ↑ and ↓ at its edge continue in the neighbouring line and Esc drops your typing; the admin splits a line with Shift+Enter and nests it with Tab. Ctrl+Z and Ctrl+Y undo and redo any change.";
+const KEYS_TEXT="Keys on a focused line: ↑ and ↓ move, Enter or F2 edits, 1, 2, 3… accept that variant of a shown suggestion, Delete deletes the line in prep and drops it while voting (again restores a dropped line), A writes a note, for the agent when you are the admin. The admin also marks a line for a closer look with W and moves it with Alt+↑ and Alt+↓. In the box, ↑ and ↓ at its edge continue in the neighbouring line and Esc drops your typing; the admin splits a line with Shift+Enter and nests it with Tab. Ctrl+Z and Ctrl+Y undo and redo any change.";
 function renderHintHtml(){
  const me=mySeat(),admin=adminId(),adminName=admin&&store.get("people")[admin]?store.get("people")[admin].name:"";
  let h="";
@@ -1441,7 +1479,7 @@ function renderHintHtml(){
  if(liveReadOnly)h+=`<div class="hint">${ic("eye")}<span>View-only access: you can read along, but nothing you do is saved.</span></div>`;
  if(!voting()){
   if(isAdmin()&&SOLO)h+=`<div class="hint prep-admin">${ic("penline")}<span><b>Review.</b> Lines without a suggestion start approved, so only the changes ask for you. Click a line to edit it; Enter in the box approves what it shows, changed or not, and moves on. On a suggestion, Enter opens the suggested wording and Enter there accepts it, or Keep leaves the line; on a proposed deletion Enter keeps the line and Delete confirms it. Suggestions stay folded until you show them. The + under a line adds lines after it. ${KEYS_TEXT}</span></div>`;
-  else if(isAdmin())h+=`<div class="hint prep-admin">${ic("penline")}<span><b>Prep.</b> Approve lines and headings (green), edit them in place, add, reorder and delete; deleting exists only in prep. Click a line to edit it; Enter in the box approves what it shows, changed or not, and moves on. The + under a line adds lines after it. Colleagues see a read-only draft under a work-in-progress banner. When the draft is ready, open it to the team: your approvals then count as your keep votes.${openSuggestionCount()?` Suggestions sit on the line they change (${openSuggestionCount()} still open): the line shows what goes, each green row what comes. Click a green row, or press Enter on the line, to edit it before accepting, or Keep the line; on a proposed deletion Enter keeps the line and Delete confirms it.`:""} The warning sign marks a line to look closer at; “Why look closer” under it gives the reason and the alternatives. ${KEYS_TEXT}</span></div>`;
+  else if(isAdmin())h+=`<div class="hint prep-admin">${ic("penline")}<span><b>Prep.</b> Approve lines and headings (green), edit them in place, add, reorder and delete; deleting exists only in prep. Click a line to edit it; Enter in the box approves what it shows, changed or not, and moves on. The + under a line adds lines after it. Colleagues see a read-only draft under a work-in-progress banner. When the draft is ready, open it to the team: your approvals then count as your keep votes.${openSuggestionCount()?` Suggestions sit on the line they change (${openSuggestionCount()} still open): the line shows what goes, each green row, or column when there are several variants, what comes. Click one, or press Enter on the line, to edit it before accepting, press its number to accept it, or Keep the line; on a proposed deletion Enter keeps the line and Delete confirms it.`:""} The warning sign marks a line to look closer at; “Why look closer” under it gives the reason and the alternatives. ${KEYS_TEXT}</span></div>`;
   else if(SOLO)h+=`<div class="hint">${ic("eye")}<span>A one-person review: you can read along.</span></div>`;
   else h+=`<div class="wip" role="status">${ic("construction")}<span><b>Work in progress: ${admin?esc(adminName||"the admin")+" is":"the admin is"} still editing</b>${admin?"This is a read-only view of the draft. Voting opens when the admin opens it to the team.":"The owner has not opened the arena yet; they prepare the draft or hand that to someone who requests admin."}</span></div>`;
   if(myUserId&&!me&&!liveReadOnly&&!SOLO)h+=`<div class="hint">${ic("login")}<span>Join now so you are counted on every line once voting opens.</span></div>`;
@@ -1510,7 +1548,7 @@ function renderDoc(doc){
   if(admin&&!resolution){const blockers=resolveBlockers(doc);tools+=tb("resolveFile","Mark resolved","Mark this file resolved; "+(blockers.length?"not yet met: "+blockers.join("; "):"every condition is met"),"",`data-v="${esc(doc.id)}"`)}
  }
  let h=`<section class="sticker ${hideDecided&&open?"hide-decided":""} ${done?"file-done":""}" aria-label="${esc(doc.title)}">
- <div class="dochead">${ic(doc.icon)}<h2>${esc(doc.title)}</h2><span class="path">${esc(doc.path)}</span>${depMarker(doc.dep,doc.id,null)}
+ <div class="dochead">${ic(doc.icon)}${docTitleHtml(doc)}<span class="path">${esc(doc.path)}</span>${depMarker(doc.dep,doc.id,null)}
   <div class="tools">
   ${tools}
   ${Object.keys(ROUND1).length?ib("compare","toggleCompare",compareRound1?"Stop comparing with "+PREVIOUS_ROUND:"Compare every line with "+PREVIOUS_ROUND,{pressed:compareRound1}):""}
@@ -1809,8 +1847,12 @@ function suggestionRows(s,depSlots){
  const admin=isAdmin()&&!liveReadOnly;const now=s.kind==="insert"?null:currentText(s);const draft=variantDrafts.get(s.id);const attrs=`data-sg="${esc(s.id)}"`;
  const row=(mark,cls,inner,side)=>`<div class="row ${cls}"><span class="ln"></span><span class="src sg-mark">${mark}</span>${depSlots?`<span class="depslot"></span>`:""}<div class="txt">${inner}</div><div class="side">${side}</div></div>`;
  const editable=(html,extra,title)=>admin?`<div class="sg-t editable" role="button" tabindex="0" data-act="editSuggestion" ${attrs} ${extra} title="${esc(title)}">${html}</div>`:`<div class="sg-t">${html}</div>`;
- let h=s.variants.map((v,i)=>row(variantMark(v),"sg-alt",editable(now===null?`<ins>${esc(v.text)}</ins>`:diffSides(now,v.text)[1],`data-i="${i}"`,"Click to edit this wording before accepting"),
-  admin?tb("acceptSuggestion",ic("check","sm")+(s.kind==="insert"?"Add":"Accept"),"Apply this wording as an approved line; Ctrl+Z undoes it","go",`${attrs} data-i="${i}"`):"")).join("");
+ const columns=s.variants.length>1,byKey=columns&&onItsLine(s);
+ const variantText=(v,i)=>editable(now===null?`<ins>${esc(v.text)}</ins>`:diffSides(now,v.text)[1],`data-i="${i}"`,"Click to edit this wording before accepting");
+ const accept=i=>admin?tb("acceptSuggestion",ic("check","sm")+(s.kind==="insert"?"Add":"Accept"),"Apply this wording as an approved line"+(byKey?` (${i+1} on the line)`:"")+"; Ctrl+Z undoes it","go",`${attrs} data-i="${i}"`):"";
+ let h=columns
+  ?`<div class="sg-variants" style="--variant-count:${s.variants.length}">${s.variants.map((v,i)=>`<div class="sg-col" role="group" aria-label="Variant ${i+1}"><div class="sg-col-label">${byKey?`<span class="sg-key" aria-hidden="true">${i+1}</span>`:""}<span class="sg-col-name">${variantMark(v)}</span>${accept(i)}</div>${variantText(v,i)}</div>`).join("")}</div>`
+  :s.variants.map((v,i)=>row(variantMark(v),"sg-alt",variantText(v,i),accept(i))).join("");
  if(admin&&draft){
   const base=suggestionBase(s).text;
   const inner=editingSuggestion===s.id?`<textarea class="sg-text" ${attrs} rows="1" aria-label="Your wording; Enter accepts it, Shift+Enter starts a new line, Esc drops it" spellcheck="true">${esc(draft.text)}</textarea>`:editable(wordDiff(base,draft.text),'data-mine="1"',"Click to keep editing");
@@ -1824,11 +1866,15 @@ function suggestionCard(s,depSlots){
  const gone=s.kind==="delete"?`<div class="row sg-before"><span class="ln"></span><span class="src"></span><div class="txt"><div class="sg-t"><del>${esc(s.base||"")}</del></div></div></div>`:"";
  return suggestionGroup(s,depSlots,gone+(suggestionFolded(s.id)?"":suggestionRows(s,depSlots)));
 }
-/* Enter in your own wording accepts it and moves on from its line */
+/* accepting from the keyboard, with Enter in your own wording or a variant's number on the line, moves on from its line */
+function acceptAndMoveOn(id,choice){
+ const s=suggestionById(id);
+ return acceptSuggestion(id,choice).then(()=>{const row=s&&s.line&&document.querySelector(`.row[data-row="${CSS.escape(s.line)}"]`);if(row&&!focusNeighbour(row,1))row.focus()});
+}
 function acceptSuggestionBox(box){
- const id=box.dataset.sg;const s=suggestionById(id);const draft=variantDrafts.get(id);const choice={mine:true,i:draft?draft.base:0};
+ const id=box.dataset.sg;const draft=variantDrafts.get(id);
  box.blur();
- acceptSuggestion(id,choice).then(()=>{const row=s&&s.line&&document.querySelector(`.row[data-row="${CSS.escape(s.line)}"]`);if(row&&!focusNeighbour(row,1))row.focus()});
+ acceptAndMoveOn(id,{mine:true,i:draft?draft.base:0});
 }
 function editSuggestion(id,base,mine){
  const s=suggestionById(id);if(!s||!isAdmin())return;
@@ -2732,6 +2778,7 @@ document.addEventListener("focusout",e=>{
  }
  else if(t.matches&&t.matches("textarea.why-in")){const l=lineById(t.dataset.q);if(l&&t.value.trim()!==l.why)updateLineMeta(t.dataset.q,{why:t.value.trim()})}
  else if(t.matches&&t.matches("textarea.attn-in"))saveAttentionNote(t);
+ else if(t.matches&&t.matches("input.title-in")){pending=true;if(t.value.trim()!==t.defaultValue)renameSkill(t.dataset.d,t.value)}
  else if(t.matches&&t.matches("textarea.dec-answer-in")&&t.dataset.mode==="admin"){answerEditing.delete(t.dataset.c);pending=true;saveAnswer(t.dataset.c,t.value)}
  /* leaving a suggestion's box for one of its buttons must not re-render the card under the click */
  const inSuggestion=t.matches&&t.matches("textarea.sg-text");
@@ -2791,6 +2838,7 @@ document.addEventListener("keydown",e=>{
  if(t.matches&&t.matches("textarea.newline")&&e.key==="Escape"){e.preventDefault();act("addLineCancel",t);return}
  if(t.matches&&t.matches("textarea.note-in")&&e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();act("addNote",t);return}
  if(t.matches&&t.matches("textarea.sg-text")){const id=t.dataset.sg;if(e.key==="Escape"){e.preventDefault();variantDrafts.delete(id);t.blur()}else if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();acceptSuggestionBox(t)}return}
+ if(t.matches&&t.matches("input.title-in")){if(e.key==="Escape")t.value=t.defaultValue;if(e.key==="Escape"||e.key==="Enter"){e.preventDefault();t.blur()}return}
  if(t.matches&&t.matches("textarea.dec-answer-in")){if(e.key==="Escape"&&t.dataset.mode==="admin")t.value=t.defaultValue;if(e.key==="Escape"||(e.key==="Enter"&&!e.shiftKey)){e.preventDefault();t.blur()}return}
  if(t.matches&&t.matches("textarea.lt")){
   if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();acceptOnLeave.add(t.dataset.line);const row=t.closest(".row");if(row&&!focusNeighbour(row,1))row.focus();if(document.activeElement===t)t.blur()}
@@ -2812,6 +2860,7 @@ document.addEventListener("keydown",e=>{
    else{const ta=t.querySelector("textarea.lt:not([readonly])");if(ta){ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length)}}
   }
   else if(unmodified&&e.key==="Delete"){e.preventDefault();deleteByKey(t,id,sg)}
+  else if(sgShown&&letter&&/^[1-9]$/.test(letter)&&(sg.variants||[])[Number(letter)-1]){e.preventDefault();acceptAndMoveOn(sg.id,{i:Number(letter)-1})}
   else if(letter==="w"&&isAdmin()&&!liveReadOnly&&lineById(id)){e.preventDefault();setAttention(id,lineById(id).attention?null:{note:""})}
   else if(letter==="a"&&lineById(id)){e.preventDefault();openNoteByKey(id)}
   else if(e.altKey&&(e.key==="ArrowDown"||e.key==="ArrowUp")){e.preventDefault();if(isAdmin()&&t.classList.contains("movable"))moveLine(t.dataset.d,id,e.key==="ArrowDown"?1:-1)}

@@ -88,7 +88,8 @@ agreement first.
   when the suggestion deletes it. Delete deletes in prep, confirming a proposed deletion, and drops
   while voting, on the first press since Ctrl+Z undoes it; on a dropped line, or one in a Removed
   list, it restores it. W marks the line for a closer look and Alt+↑/↓ moves it, for the admin. A
-  opens the note for the agent, or a colleague's team note. Ctrl+Z and Ctrl+Y undo and redo.
+  opens the note for the agent, or a colleague's team note. On a line with a shown suggestion, 1, 2,
+  3… accept that variant. Ctrl+Z and Ctrl+Y undo and redo.
   Approving and the other votes are Enter in the box or the row's buttons. A vote, approval or
   deletion moves on to the next row.
 - In a box, Enter accepts what the box shows, changed or not, and focuses the next row: pressing
@@ -117,7 +118,9 @@ agreement first.
   with a check, and its whole view green with a done chip in the header. Orange marks the selected
   file in every state.
 - A skill's folder and tab title follow the `name:` line of its frontmatter, without the prefixes
-  offered in the `d.prefix` decision, so editing that line renames the skill.
+  offered in the `d.prefix` decision, so editing that line renames the skill. For the admin the
+  title in the file header is a field that edits that line, keeping its prefix, with the same
+  history, undo and vote resets; it does not approve the line. Others read the title as text.
 - A file uses another when one of its lines names the other's full path. Links are read from the
   line text on every change and never stored, so editing a line rewires them.
 - Paths in lines open the named file. A used file's header lists who uses it, each opening the line
@@ -197,14 +200,17 @@ agreement first.
   Only real conflicts are red because a red mark on every reworded decision buried them.
 - While voting is open, colleagues propose a change to a decision on its card, seeing first what
   follows from it; the admin accepts or dismisses each proposal.
-- Suggestions sit on the line they change: the line keeps a plain row with what goes struck, each
-  variant is a green row showing what comes, with its own Accept, and a solid badge names the
-  confidence. A variant names its `author`; a Claude or OpenAI model gets its provider's mark, so
-  the curator sees which model wrote which wording. Clicking a variant's text opens a blue row for the admin's own version, diffed against
-  that variant; the variants keep their Accept beside it. Keep leaves the line as it is. Accepting
-  approves the line for the admin and carries no warning mark. A decided line keeps a sparkle
-  button that reopens its suggestion and restores the text from before, while the text is unchanged. Lines the draft removed stay restorable
-  in a per-file list.
+- Suggestions sit on the line they change: the line keeps a plain row with what goes struck, a
+  single variant is a green row showing what comes, with its own Accept, and a solid badge names the
+  confidence. Two or more variants sit side by side as green columns, styled like a split host
+  block, each with its author, its number and its own Accept, so the curator compares the wordings
+  at a glance; phones stack them in order. A variant names its `author`; a Claude or OpenAI model
+  gets its provider's mark, so the curator sees which model wrote which wording. Clicking a
+  variant's text opens a blue row for the admin's own version, diffed against that variant; the
+  variants keep their Accept beside it. Keep leaves the line as it is. Accepting approves the line
+  for the admin and carries no warning mark. A decided line keeps a sparkle button that reopens its
+  suggestion and restores the text from before, while the text is unchanged. Lines the draft
+  removed stay restorable in a per-file list.
 - A version is a frozen snapshot of every file's text in `versions/v<n>`, frozen by the admin's
   button or by an agent before and after each batch, so the admin's edits and an agent's never share
   one version. Snapshots rather than replayed history, because undone entries and concurrent writes
