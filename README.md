@@ -79,11 +79,13 @@ pnpm status
   Generated `dist/` files are ignored: never edit or commit them.
 - Agent metadata selects a semantic model class; `content/runtime-profiles.json` maps classes to
   harness models and capabilities to tools. Its `mcpServers` map gives Claude agents with a capability their own
-  inline MCP servers, which start only while the agent runs (the `browser` capability carries Chrome DevTools). Pi pins Luna classes to `gpt-6-luna` and Sol classes to `gpt-6.1-sol`; other family references can use
-  provider-qualified aliases resolved by numeric version ordering. Reviewer agents use the dedicated
+  inline MCP servers, which start only while the agent runs (the `browser` capability carries Chrome DevTools). Pi classes name model families (`openai-codex/luna`, `openai-codex/sol`, `openai-codex/astra`),
+  resolved to the newest available version, so a Pi release with a new model needs no MPX change; a
+  concrete ID such as `openai-codex/gpt-6-luna` pins a version. Reviewer agents use the dedicated
   `reviewer` class. A shared `thinking` value may be replaced per harness by `thinkingOverrides`; Pi
-  Luna requires `high` or above. Native Pi `enabledModels` can use family patterns such as
-  `openai-codex/gpt-*-luna:high`; native session defaults and history retain concrete model IDs.
+  Luna requires `high` or above. Native Pi `enabledModels` take the same family names with a thinking suffix, such as
+  `openai-codex/astra:medium`, which Pi's fuzzy match resolves to the newest version (it compares IDs as
+  text, so `6.10` would sort below `6.9`); a glob such as `gpt-*-astra` would list every version.
 - Keep retired content in its `archived/` directory and incomplete skills in `content/skills/drafts/`;
   these are excluded from the build.
 - Contributor guidance: [AGENTS.md](AGENTS.md). Design rationale: [DECISIONS.md](DECISIONS.md).
