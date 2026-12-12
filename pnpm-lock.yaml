@@ -6,7 +6,6 @@ settings:
 
 patchedDependencies:
   '@earendil-works/pi-coding-agent@1.10.0': 4c565b9a894babc85df156c550406b3a028bf2b6379ca2f273c22d6d7f8f23f5
-  '@tifan/pi-inline-skills@1.0.6': 30ddd09db63b5f57b004456e782d884d900baf248c22b2df5207be5ae2faae0e
   '@tintinweb/pi-subagents@0.19.0': 09c0609e6b0170a7662aaba967de3af5a30a3e24f50625024c84faff189f41cf
   pi-compact-transcript@0.10.1: 510fa33084776501d0016bd53213974d3a6b8c077fb3402fed7c181eb5b05988
 
@@ -21,8 +20,8 @@ importers:
         specifier: 1.10.0
         version: 1.10.0
       '@tifan/pi-inline-skills':
-        specifier: 1.0.6
-        version: 1.0.6(patch_hash=30ddd09db63b5f57b004456e782d884d900baf248c22b2df5207be5ae2faae0e)
+        specifier: 1.0.8
+        version: 1.0.8
       '@tintinweb/pi-subagents':
         specifier: 0.19.0
         version: 0.19.0(patch_hash=09c0609e6b0170a7662aaba967de3af5a30a3e24f50625024c84faff189f41cf)(@earendil-works/pi-ai@1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.3))(@earendil-works/pi-coding-agent@1.10.0(patch_hash=4c565b9a894babc85df156c550406b3a028bf2b6379ca2f273c22d6d7f8f23f5)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(ws@8.21.3))(@earendil-works/pi-tui@1.10.0)
@@ -617,8 +616,8 @@ packages:
     peerDependencies:
       acorn: ^8.9.0
 
-  '@tifan/pi-inline-skills@1.0.6':
-    resolution: {integrity: sha512-MTvl92gValjnK+G31/xGNl6igpBT1vUwCEORmbWw+R/6p9eKMUWIMMtKPlGmwFVY6Wd/XdNF5cHydYATOXbj8A==}
+  '@tifan/pi-inline-skills@1.0.8':
+    resolution: {integrity: sha512-s9BOCrjP2rgf5/2++GMFyQuus206ub5DOqu6tW82M7SFtVCUdYuiAYnTRhJjgOx0zFINYzYlwymXBY7Jo7cXzw==}
     engines: {node: '>=20'}
 
   '@tintinweb/pi-subagents@0.19.0':
@@ -1741,7 +1740,7 @@ snapshots:
     dependencies:
       acorn: 8.19.0
 
-  '@tifan/pi-inline-skills@1.0.6(patch_hash=30ddd09db63b5f57b004456e782d884d900baf248c22b2df5207be5ae2faae0e)': {}
+  '@tifan/pi-inline-skills@1.0.8': {}
 
   '@tintinweb/pi-subagents@0.19.0(patch_hash=09c0609e6b0170a7662aaba967de3af5a30a3e24f50625024c84faff189f41cf)(@earendil-works/pi-ai@1.10.0(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.3))(@earendil-works/pi-coding-agent@1.10.0(patch_hash=4c565b9a894babc85df156c550406b3a028bf2b6379ca2f273c22d6d7f8f23f5)(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(ws@8.21.3))(@earendil-works/pi-tui@1.10.0)':
     dependencies:

@@ -19,7 +19,7 @@
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.10.0",
     "@earendil-works/pi-tui": "1.10.0",
-    "@tifan/pi-inline-skills": "1.0.6",
+    "@tifan/pi-inline-skills": "1.0.8",
     "@tintinweb/pi-subagents": "0.19.0",
     "pi-compact-transcript": "0.10.1",
     "shiki": "^3.23.0",

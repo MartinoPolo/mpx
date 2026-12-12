@@ -61,17 +61,5 @@ side effects. This boundary is not covered by automated tests, nor are installed
 or Windows toasts.
 
 The native Pi cancellation event disarms quiet-result recovery without adding model messages or
-notifications. This integration does not deploy the aggregate-aware Orca candidates below; live
-sender/receiver and desktop acceptance remain separate.
-
-## Undeployed candidates
-
-- `patches/orca-pi-aggregate.patch` delays whole-session completion while child, background, question, or
-  follow-up activity remains.
-- `patches/orca-pi-receiver-cancellation.patch` preserves Pi's interrupted flag so Orca labels a turn
-  stopped rather than finished.
-
-Both exist only as tested migration candidates. Neither changes context. Normal cancellation
-notifications are acceptable, so cancellation-specific deployment is unnecessary. Do not deploy the
-aggregate patch unless live use demonstrates premature or duplicate completion; deploy sender/receiver
-changes only as one reviewed Orca change with a single attention writer.
+notifications. Orca marks a user-cancelled Pi run itself; whole-session completion while subagents
+run stays Orca's, with no MPX-side Orca patch.
