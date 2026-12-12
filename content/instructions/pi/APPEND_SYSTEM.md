@@ -25,9 +25,11 @@ native rules directory; Pi uses this explicit reading instruction rather than a 
 
 ## Checkouts
 
-- Work in the checkout where the user launched Pi. The user creates and selects issue checkouts in
-  Orca. Do not create, switch, or remove worktrees; request a user-created checkout when isolation is
-  required.
+- Start in the checkout where the user launched Pi. When isolation helps, such as parallel or
+  unrelated work, create, select, and remove worktrees yourself through the Orca CLI, then use the
+  selected worktree's absolute path in every later tool call.
+- Never switch, reset, or remove a worktree holding uncommitted changes, unmerged commits, unrelated
+  work, or sessions you did not start; use or create another one and report the blocker.
 
 ## Response style
 

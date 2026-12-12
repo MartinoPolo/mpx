@@ -1,8 +1,8 @@
 # Orca CLI
 
 Orca hosts the user's worktrees, terminals, agent sessions and automations. This file says how to
-drive it, not when: create worktrees, launch agents and send input only when the user or the running
-workflow asks, and leave terminals and worktrees you did not start alone.
+drive it. Create, select, and remove worktrees when isolation helps; launch agents and send input
+only when the user or the running workflow asks; leave terminals and worktrees you did not start alone.
 
 ## Conventions
 
