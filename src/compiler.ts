@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import type {
@@ -801,6 +801,14 @@ async function assertWritableDestination(root: string, relative: string): Promis
   }
 }
 
+async function removeEmptiedDirectories(root: string, removedFile: string): Promise<void> {
+  for (let directory = path.posix.dirname(removedFile); !OUTPUT_ROOTS.some((outputRoot) => directory === outputRoot) && directory !== '.'; directory = path.posix.dirname(directory)) {
+    const remaining = await readdir(path.resolve(root, directory)).catch(() => undefined);
+    if (!remaining || remaining.length > 0) return;
+    await rmdir(path.resolve(root, directory));
+  }
+}
+
 export async function build(root: string): Promise<BuildResult> {
   const projections = await projectContent(root);
   const expected = expectedMap(projections);
@@ -813,6 +821,7 @@ export async function build(root: string): Promise<BuildResult> {
   for (const [existing] of actual.regular) {
     if (!expected.has(existing.toLowerCase())) {
       await rm(path.resolve(root, existing));
+      await removeEmptiedDirectories(root, existing);
       changed.add(existing);
     }
   }

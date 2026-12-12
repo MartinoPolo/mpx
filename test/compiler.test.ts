@@ -328,6 +328,9 @@ test('excludes archived and draft skill trees and removes their stale outputs', 
   await build(root);
   assert.deepEqual(await checkOutput(root), []);
   assert.ok(!(await filesBelow(path.join(root, 'dist'))).some(file => file.includes('mp-draft')));
+  for (const directory of ['dist/packs/development/pi/skills', 'dist/packs/development/claude/.claude/skills']) {
+    assert.ok(!(await readdir(path.join(root, directory))).includes('mp-draft'), `${directory}/mp-draft must not linger empty`);
+  }
 });
 
 test('archiving an agent removes both harness outputs without validating archived content', async () => {
