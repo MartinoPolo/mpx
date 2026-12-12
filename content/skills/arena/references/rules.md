@@ -21,6 +21,9 @@ agreement first.
 - One product: new arena types reuse this page's look and components rather than a restyled copy.
 - Controls never shift sideways: every line keeps its buttons in the same columns, hidden or shown,
   and text does not jump in size or position when a box starts editing.
+- Colour follows the consequence, in every arena: deleting or dropping is always red, and where
+  deletion is the proposed action its button is the solid primary one; keeping is green or neutral.
+  A red keep or a green delete reads as the opposite action.
 - Clicking a line's text edits it, with no intermediate step; undo and redo are header buttons as
   well as shortcuts.
 - Progress counts the items still to address, so headings and deleted lines never stall it.

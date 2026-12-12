@@ -111,6 +111,7 @@ button,input,textarea,select{font:inherit;color:inherit}
 .tb{display:inline-flex;align-items:center;gap:5px;border:2px solid var(--line-strong);border-radius:var(--rb);background:var(--panel);padding:1px 8px;font-size:.78rem;font-weight:600;cursor:pointer;white-space:nowrap}
 .tb.bad{border-color:var(--bad);color:var(--bad-ink)}
 .tb.go{background:var(--ok);border-color:var(--ok);color:var(--on-solid)}
+.tb.danger{background:var(--bad);border-color:var(--bad);color:var(--on-solid)}
 .tb:disabled{opacity:.6;cursor:default}
 .crowd{display:flex;gap:2px;align-items:center;flex-wrap:wrap}
 
@@ -1756,7 +1757,7 @@ function suggestionHead(s){
 }
 /* what the line row shows and offers while a suggestion sits on it */
 function suggestionBeforeHtml(s){const now=currentText(s);return s.kind==="delete"?`<del>${esc(now)}</del>`:diffSides(now,suggestionBase(s).text)[0]}
-function suggestionLineActs(s){const attrs=`data-sg="${esc(s.id)}"`;return tb("rejectSuggestion",ic("x","sm")+"Keep","Keep the line as it is; Ctrl+Z undoes it","bad",attrs)+(s.kind==="delete"?tb("acceptSuggestion",ic("check","sm")+"Delete","Remove the line from the draft; Ctrl+Z undoes it","go",attrs):"")}
+function suggestionLineActs(s){const attrs=`data-sg="${esc(s.id)}"`;return tb("rejectSuggestion","Keep","Keep the line as it is; Ctrl+Z undoes it","",attrs)+(s.kind==="delete"?tb("acceptSuggestion",ic("trash","sm")+"Delete","Remove the line from the draft; Ctrl+Z undoes it","danger",attrs):"")}
 function suggestionRows(s,depSlots){
  if(s.kind==="delete")return "";
  const admin=isAdmin()&&!liveReadOnly;const now=s.kind==="insert"?null:currentText(s);const draft=variantDrafts.get(s.id);const attrs=`data-sg="${esc(s.id)}"`;
