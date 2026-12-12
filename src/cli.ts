@@ -24,7 +24,7 @@ if (callerArgumentConversionExclusion !== undefined) {
   if (callerArgumentConversionExclusion) process.env.MSYS2_ARG_CONV_EXCL = callerArgumentConversionExclusion;
   else delete process.env.MSYS2_ARG_CONV_EXCL;
 }
-const syncSyntax = 'sync [--agents-only|--orca-hooks-only [--harness pi|claude]|--runtime-only [--account personal|work --harness pi|claude]] [--preview]';
+const syncSyntax = 'sync [--agents-only|--orca-hooks-only|--runtime-only [--account personal|work --harness pi|claude]] [--preview]';
 function userConfigPath(): string {
   const file = userConfigFile();
   if (!file) throw new Error('APPDATA is unset; cannot resolve mpx/config.json.');
@@ -169,8 +169,6 @@ async function main(): Promise<number> {
       }
       if (component === '--runtime-only') {
         if ((account === undefined) !== (harness === undefined)) throw new Error(usage);
-      } else if (component === '--orca-hooks-only') {
-        if (account !== undefined) throw new Error(usage);
       } else if (account !== undefined || harness !== undefined) throw new Error(usage);
 
       if (!component || component === '--runtime-only') {
@@ -197,8 +195,8 @@ async function main(): Promise<number> {
       }
       if (component === '--orca-hooks-only') {
         const config = await readUserConfig(userConfigPath());
-        const result = await mirrorOrcaHooks(config, { preview, harness });
-        console.log('Partial sync: Orca-owned hooks only. Runtime registration, Orca/UI behavior and cutover are NOT VERIFIED.');
+        const result = await mirrorOrcaHooks(config, { preview });
+        console.log('Partial sync: Orca-owned Pi extensions only. Runtime registration, Orca/UI behavior and cutover are NOT VERIFIED.');
         for (const entry of result.results) console.log(`${entry.status}: ${entry.source} -> ${entry.destination}${entry.error ? ` (${entry.error})` : ''}`);
         return result.ok ? 0 : 1;
       }

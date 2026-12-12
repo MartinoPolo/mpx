@@ -127,7 +127,7 @@ For a narrower sync preview:
 
 ```bash
 mpx sync --runtime-only --account personal --harness pi --preview
-mpx sync --orca-hooks-only --harness pi --preview
+mpx sync --orca-hooks-only --preview
 ```
 
 Launch warnings require Enter to continue; Ctrl+C or Escape cancels. A work account in a

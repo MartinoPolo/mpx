@@ -2,7 +2,8 @@
 // Claude Code `statusLine` renderer: one JSON object on stdin, three rows of
 // status text on stdout. It is re-run on every render tick and Claude Code
 // cancels a status line that blocks, so the render path is one git call plus
-// cache reads, with no network and no background processes.
+// cache reads, with no network and no background processes. After the rows are
+// written, a throttled localhost post hands the payload to Orca.
 //
 //   P · session name · #6fdaff6d · project/worktree
 //   Opus 5 (1M) · ◆◆◆◇◇ · 84k ████░░ · 󰘕 3
@@ -25,6 +26,7 @@ import {
     toNonNegativeInt,
     visibleWidth
 } from "./lib/statusline-ansi.mts";
+import { forwardToOrca } from "./lib/orca-statusline-forward.mts";
 import { loadPalette } from "./lib/terminal-theme.mts";
 import { autoCompactLimit, readCompactionHistory, type CompactionHistory } from "./lib/compaction.mts";
 import { countWaitingItems, questionsFilePath } from "./lib/questions-file.mts";
@@ -822,8 +824,8 @@ export function buildSessionStatus(input: SessionStatusInput): SessionStatus {
     };
 }
 
-function render(): string {
-    const fields = extractPayloadFields(readStdin());
+function render(payload: string): string {
+    const fields = extractPayloadFields(payload);
     const configDir = resolveConfigDir();
     const accountLabel = resolveAccountLabel(configDir);
     const accountMarker =
@@ -893,5 +895,7 @@ function resolveRealPath(target: string): string {
 }
 
 if (isEntryPoint()) {
-    process.stdout.write(render());
+    const payload = readStdin();
+    process.stdout.write(render(payload));
+    await forwardToOrca(payload);
 }
