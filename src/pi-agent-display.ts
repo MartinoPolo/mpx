@@ -36,7 +36,8 @@ export function finishedAgentFromRecord(value: unknown, sessionId: string): Foot
   const id = text(source?.id);
   const type = text(source?.type);
   const status = text(source?.status);
-  if (!source || !id || !type || !status || source.parentSessionId !== sessionId
+  // Saved records lack a parent session id; only a forked branch carries one naming another parent.
+  if (!source || !id || !type || !status || (source.parentSessionId !== undefined && source.parentSessionId !== sessionId)
     || source.parentAgentId !== undefined || source.workflowId !== undefined) return undefined;
   const invocation = object(source.invocation);
   const usage = object(source.lifetimeUsage);

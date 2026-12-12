@@ -461,6 +461,25 @@ test('footer commands and shortcut toggle compact presentation without sending m
   } finally { await harness.call('session_shutdown'); }
 });
 
+test('nested and workflow agents never appear as children of this session', async () => {
+  const harness = extensionHarness();
+  registerPiUi(harness.pi, { environment: {} });
+  try {
+    await harness.call('session_start');
+    const component = harness.footerFactory()({ requestRender() {} }, footerTheme, {
+      getGitBranch: () => 'main', onBranchChange: () => () => {},
+    });
+    component.setView('details');
+    for (const owner of [{ parentAgentId: 'parent' }, { workflowId: 'workflow' }]) {
+      harness.emitBus('subagents:created', { id: 'grandchild', type: 'Explore', ...owner });
+      harness.emitBus('subagents:started', { id: 'grandchild', type: 'Explore', ...owner });
+      assert.equal(harness.widgets.has(LIVE_AGENT_WIDGET), false);
+      harness.emitBus('subagents:completed', { id: 'grandchild', type: 'Explore', status: 'completed', ...owner });
+      assert.doesNotMatch(stripVTControlCharacters(component.render(120).join('\n')), /Explore/);
+    }
+  } finally { await harness.call('session_shutdown'); }
+});
+
 test('live display disappears on completion and resume never duplicates finished history', async () => {
   const records = new Map<string, RegistryFixtureRecord>([['one', { status: 'queued', resultConsumed: true }]]);
   const restore = installNativeRegistryFixture(records);
@@ -999,7 +1018,7 @@ test('native registry fixture handles pre-consumption and synchronous consume RP
   }
 });
 
-test('quiet result receipts release only the current consumed native record', async () => {
+test('joining a result releases only a consumed native record', async () => {
   const records = new Map<string, RegistryFixtureRecord>([
     ['quiet', { status: 'completed', resultConsumed: false }],
   ]);
@@ -1009,11 +1028,11 @@ test('quiet result receipts release only the current consumed native record', as
   try {
     await harness.call('session_start');
     harness.emitBus('subagents:completed', { id: 'quiet', status: 'completed' });
-    harness.emitBus('subagents:result-delivered', { id: 'quiet', runRevision: 1 });
+    await harness.call('tool_result', { toolName: 'get_subagent_result', details: {} });
     await pause();
     assert.equal(activityEvents(harness).at(-1)?.pendingFollowUps, 1);
     records.set('quiet', { status: 'completed', resultConsumed: true });
-    harness.emitBus('subagents:result-delivered', { id: 'quiet', runRevision: 2 });
+    await harness.call('tool_result', { toolName: 'get_subagent_result', details: {} });
     await pause();
     assert.equal(activityEvents(harness).at(-1)?.pendingFollowUps, 0);
   } finally {

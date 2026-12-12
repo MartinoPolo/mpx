@@ -31,11 +31,10 @@ test('saved history deduplicates snapshots and excludes other parents and nested
     entry({ ...saved, status: 'running' }), entry(saved), entry({ ...saved, parentSessionId: 'another' }),
     entry({ ...saved, id: 'nested', parentAgentId: 'one' }), entry({ ...saved, id: 'workflow', workflowId: 'flow' }),
     entry({ ...saved, id: 'interrupted', status: 'queued', completedAt: undefined }), entry(null),
+    entry({ ...saved, id: 'upstream', parentSessionId: undefined }),
     { type: 'custom', customType: 'unrelated', data: saved },
   ], 'parent');
-  assert.equal(history.length, 2);
-  assert.equal(history[0]?.status, 'completed');
-  assert.equal(history[1]?.status, 'stopped');
+  assert.deepEqual(history.map(agent => [agent.id, agent.status]), [['one', 'completed'], ['interrupted', 'stopped'], ['upstream', 'completed']]);
 });
 
 test('live widget is empty when idle, collapses queued work and bounds running rows', () => {

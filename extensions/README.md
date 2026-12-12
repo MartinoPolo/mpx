@@ -124,26 +124,23 @@ pnpm exec tsx --test test/native-cancellation.test.ts test/pi-ui.test.ts
 
 ## Quiet subagents
 
-MPX pins `@tintinweb/pi-subagents` and maintains its compatibility changes in
-`patches/@tintinweb__pi-subagents@0.19.0.patch`:
+MPX pins `@tintinweb/pi-subagents` and keeps only what upstream lacks in its `patches/` entry:
 
 - Child loading excludes parent-only Orca status, titlebar, and prefill extensions before their
-  factories execute, while preserving authorized tools, safeguards, and selected skills.
-- Explicit model/thinking choices override named-profile defaults. Turn limits, native model scope,
-  explicit denials, and inherited tool ceilings remain effective, including after child resumption.
-- Global `maxSubagentDepth` permits bounded grandchildren without editing each profile. Independent
-  per-depth concurrency pools prevent waiting parents from starving their children.
-- Results stay outside the prompt while the parent works. `get_subagent_result` can join one agent
-  with `agent_id` and `wait: true`, or ready siblings with `agent_ids` and `wait_for: "any"`.
-- Idle recovery sends bounded useful results without completion cards or preview acknowledgements.
-  Native persisted result receipts prevent automatic redelivery; intentional rereads remain available.
-- Cancellation disarms automatic recovery. Saved native parent entries and child sessions support
-  result inspection and provenance-checked explicit continuation after reload; interrupted children
-  are not automatically restarted.
+  factories execute.
+- Explicit model/thinking choices override agent-file defaults, so `pi-model-routing.ts` resolving a
+  profile into the call's model wins.
+- Results stay outside the prompt while the parent works. `get_subagent_result` joins one agent with
+  `agent_id` and `wait: true`, or ready siblings with `agent_ids` and `wait_for: "any"`, showing each
+  awaited agent's elapsed and quiet time.
+- Once the parent is idle, held results arrive in small hidden batches. Cancellation holds them until
+  the next user input or `Agent` call.
+- Saved records keep model, effort, and usage, so the footer survives a reload.
 
-The patch still propagates the parent's selected MPX skill roots to child discovery and named-skill
-preloading. Native project, account, package, and unrelated skills remain discoverable; isolated or
-skills-disabled children remain isolated. No separate MPX session database or notification writer is
+MPX itself grants nesting: the compiler writes each Pi agent's `allowed_subagents` as the agents whose
+capabilities it already has, and `maxSubagentDepth` bounds the depth. The runtime adapter offers the
+launcher's selected pack roots at `resources_discover`, so children see the parent's MPX skills;
+isolated children stay isolated. No separate MPX session database or notification writer is
 introduced.
 
 The active native profile's `subagents.json` can slim unused tools while retaining saved sessions:
