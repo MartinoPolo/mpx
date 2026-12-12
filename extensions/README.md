@@ -76,15 +76,15 @@ a command deadline. No core/subagent patch or service manager is added.
 
 ## Inline skill completion
 
-MPX pins `@tifan/pi-inline-skills` with a compatibility patch in `patches/`. Prompt-start completion
+MPX pins `@tifan/pi-inline-skills` and tests its behaviour before each version bump. Prompt-start completion
 stays native: each skill appears once as `/skill:name`, Enter completes and submits, and Tab only
 completes. Within prose, inline `/name` completion inserts the skill without submitting the prompt.
 The package retains upstream inline skill loading and loaded-skill tracking.
 
-Select the patched local package in the native account's `settings.json` `packages` list using the
+Select the pinned local package in the native account's `settings.json` `packages` list using the
 absolute path to this checkout's `node_modules/@tifan/pi-inline-skills`. Replace the existing
 `npm:@tifan/pi-inline-skills` entry rather than loading both. Other accounts remain unchanged.
-`pnpm install --frozen-lockfile` reproduces the patch; restart Pi after switching package sources.
+`pnpm install --frozen-lockfile` installs the pinned version; restart Pi after switching package sources.
 
 ```bash
 pnpm exec tsx --test test/pi-inline-skills.test.ts
@@ -100,7 +100,7 @@ create a read call.
 
 Select this checkout's `node_modules/pi-compact-transcript` by absolute path in each native account's
 `settings.json` `packages` list, replacing the npm entry rather than loading both copies.
-`pnpm install --frozen-lockfile` reproduces the patch; restart Pi after switching package sources.
+`pnpm install --frozen-lockfile` installs the pinned version; restart Pi after switching package sources.
 
 ```bash
 pnpm exec tsx --test test/pi-compact-transcript.test.ts

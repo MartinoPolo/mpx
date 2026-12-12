@@ -102,7 +102,7 @@ test('inline skill completion preserves text after cursor; Enter inserts, never 
   const { provider } = await setup([skill('review')]);
   const text = 'Please /rev later';
   const choice = await suggestions(provider, text, 'Please /rev'.length);
-  assert.equal(choice?.prefix, 'rev');
+  assert.equal(choice?.prefix, '/rev');
   const item = choice?.items.find((entry) => entry.value === '/review');
   assert.ok(item);
   assert.deepEqual(provider.applyCompletion([text], 0, 'Please /rev'.length, item, choice.prefix), {
