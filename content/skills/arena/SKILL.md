@@ -108,7 +108,9 @@ curator asks you to go through the notes:
 
 ## Narration
 
-- Optional: `node "<skill-dir>/scripts/narrate.cjs" <round folder> <export>/docs <doc id> [voice]`
-  records one clip per line with the local VoiceStudio into the round's `narration/`. Publish that
-  folder with the page through `files`. A clip plays only while its line text is unchanged. Never use
-  cloud text-to-speech.
+- Optional: `node "<skill-dir>/scripts/narrate.cjs" <round folder> <export>/docs <doc id> [voice] [model]`
+  records one clip per line with ElevenLabs into the round's `narration/`, re-recording only lines
+  whose text, voice or model changed. It needs `ELEVENLABS_API_KEY` and ffmpeg. The voice is a name or
+  id (default Archer); the model defaults to `eleven_v4` (alternatives: `eleven_v4_turbo`,
+  `eleven_flash_v2_5`). Publish that folder with the page through `files`. A clip plays only while
+  its line text is unchanged.
