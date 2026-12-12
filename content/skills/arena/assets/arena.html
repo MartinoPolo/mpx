@@ -1,11 +1,12 @@
 <title>Arena</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DynaPuff:wght@500;600;700&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap">
 <style>
 /* split editor: the draft on the left, the live skill on the right; "Anime Sky" sticker look */
 :root{
   --sky:#1e9be9; --ink:#16385c; --honey:#ffc93c; --honey-deep:#efa00b;
-  --ok:#14a56f; --bad:#e4574c; --edit:#1e9be9; --gen:#efa00b; --mid:#c99200; --low:#e4661c;
+  --ok:#14a56f; --bad:#e4574c; --edit:#2554d8; --gen:#efa00b; --mid:#c99200; --low:#e4661c;
   --bg:color-mix(in oklab,#1e9be9 9%,white); --panel:#ffffff;
   --soft:color-mix(in oklab,var(--ink) 62%,transparent);
   --faint:color-mix(in oklab,var(--ink) 38%,transparent);
@@ -23,8 +24,9 @@
   --link-far-tint:color-mix(in oklab,var(--link) 7%,var(--panel));
   --me-tint:color-mix(in oklab,var(--honey) 24%,var(--panel));
   --ok-tint:color-mix(in oklab,var(--ok) 11%,var(--panel));
+  --ok-wash:color-mix(in oklab,var(--ok) 5%,var(--panel));
   --bad-tint:color-mix(in oklab,var(--bad) 10%,var(--panel));
-  --edit-tint:color-mix(in oklab,var(--edit) 11%,var(--panel));
+  --edit-tint:color-mix(in oklab,var(--edit) 16%,var(--panel));
   --gen-tint:color-mix(in oklab,var(--honey) 16%,var(--panel));
   --ok-ink:color-mix(in oklab,var(--ok) 60%,var(--ink));
   --bad-ink:color-mix(in oklab,var(--bad) 65%,var(--ink));
@@ -42,7 +44,7 @@
 /* dark: muted borders and softer accents; full-strength ink borders glare on a dark ground */
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   --sky:#5cb3e8; --ink:#d5dce5; --honey:#e3b450; --honey-deep:#c99633; --gen:#c99633;
-  --ok:#3cbf8a; --bad:#e2776c; --edit:#64aee0; --link:#a88ef0; --mid:#d0a43a; --low:#e07a3c;
+  --ok:#3cbf8a; --bad:#e2776c; --edit:#8c9dff; --link:#a88ef0; --mid:#d0a43a; --low:#e07a3c;
   --gitlab:#bf8ef0; --gerrit:#3fc7b6;
   --bg:#10161d; --panel:#18212b;
   --soft:color-mix(in oklab,var(--ink) 68%,transparent);
@@ -52,7 +54,7 @@
   --shadow:color-mix(in oklab,#000 55%,transparent); --on-honey:#1a1405; --on-solid:#0f151c; color-scheme:dark}}
 :root[data-theme="dark"]{
   --sky:#5cb3e8; --ink:#d5dce5; --honey:#e3b450; --honey-deep:#c99633; --gen:#c99633;
-  --ok:#3cbf8a; --bad:#e2776c; --edit:#64aee0; --link:#a88ef0; --mid:#d0a43a; --low:#e07a3c;
+  --ok:#3cbf8a; --bad:#e2776c; --edit:#8c9dff; --link:#a88ef0; --mid:#d0a43a; --low:#e07a3c;
   --gitlab:#bf8ef0; --gerrit:#3fc7b6;
   --bg:#10161d; --panel:#18212b;
   --soft:color-mix(in oklab,var(--ink) 68%,transparent);
@@ -215,17 +217,19 @@ button,input,textarea,select{font:inherit;color:inherit}
 @container (max-width:420px){
   .row{flex-wrap:wrap;padding-left:4px}
   .ln{display:none}
-  .txt{flex-basis:100%}
+  .txt{flex-basis:100%;order:-1}
+  .depslot{order:-2}
   .depslot+.txt{flex-basis:calc(100% - 28px)}
-  .row .side{flex:1}
+  .row .side{flex:1;flex-wrap:wrap}
   .row .reorder{position:static;display:grid}
 }
 @container (max-width:680px){
   .voting .row{flex-wrap:wrap;padding-left:4px}
   .voting .ln{display:none}
-  .voting .txt{flex-basis:100%}
+  .voting .txt{flex-basis:100%;order:-1}
+  .voting .depslot{order:-2}
   .voting .depslot+.txt{flex-basis:calc(100% - 28px)}
-  .voting .row .side{flex:1}
+  .voting .row .side{flex:1;flex-wrap:wrap}
 }
 .host-tag{display:inline-block;margin:0 0 2px 7px;padding:0 6px;border-radius:99px;font-size:.66rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;vertical-align:1px}
 .host-tag.gitlab{background:var(--gitlab-tint);color:var(--gitlab-ink);box-shadow:inset 0 0 0 1.5px var(--gitlab)}
@@ -267,7 +271,6 @@ button,input,textarea,select{font:inherit;color:inherit}
 .row.sechead.first{border-top:0;margin-top:0}
 .row.sechead .ln{font-weight:600;color:var(--soft)}
 .row.sechead textarea.lt{font-family:var(--head);font-weight:600;font-size:.95rem}
-.row.in-dropped{opacity:.5}
 .row{display:flex;align-items:flex-start;gap:6px;padding:3px 10px 3px 0;border-left:5px solid transparent;position:relative}
 .row:hover,.row:focus-within{background:var(--hover)}
 .row:focus{outline:none;background:var(--hover);box-shadow:inset 0 0 0 2px var(--sky)}
@@ -275,6 +278,17 @@ button,input,textarea,select{font:inherit;color:inherit}
 .row.st-rejected{border-left-color:var(--bad);background:var(--bad-tint)}
 .row.st-edited{border-left-color:var(--edit);background:var(--edit-tint)}
 .row.st-open{border-left-color:var(--honey-deep)}
+/* a line the reviewer deleted or dropped is tinted red; one only proposed for deletion keeps a plain row */
+.row.mine-drop,.row.mine-drop:hover{background:var(--bad-tint)}
+.row.in-dropped{opacity:.5;background:var(--bad-tint)}
+/* a file with nothing left to address turns green as a whole, its header bar included */
+.sticker.file-done{border-color:var(--ok);background:var(--ok-wash)}
+.file-done>.dochead{background:var(--ok-tint);border-bottom-color:var(--ok);border-radius:calc(var(--r) - 3px) calc(var(--r) - 3px) 0 0}
+.docprogress .chip.ok .i{stroke-width:3}
+/* the + under a line adds lines after it; hidden until the row is hovered or focused, quietly always there without hover */
+.row>.add-after{position:absolute;left:3px;bottom:-9px;z-index:4;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line-strong);background:var(--panel);color:var(--ink);display:grid;place-items:center;padding:0;cursor:pointer;opacity:0;visibility:hidden;transition:opacity .12s ease-out,visibility .12s ease-out}
+.row>.add-after .i{width:11px;height:11px;stroke-width:3}
+.row:hover>.add-after,.row:focus-within>.add-after,.row>.add-after:focus-visible{opacity:1;visibility:visible}
 .votecount{display:inline-flex;align-items:center;gap:3px;font-family:var(--mono);font-size:.72rem;color:var(--soft);min-width:3.2em}
 .sectally{white-space:nowrap;margin:0 3px}
 .attnslot{position:relative;flex:none;width:24px;height:24px;margin-top:2px}
@@ -341,8 +355,6 @@ textarea.note-in,textarea.attn-in{display:block;width:100%;min-width:0;border:1.
 .file-notes.agent-notes{margin-bottom:0}
 .addline{display:flex;gap:6px;padding:4px 12px 8px 91px;align-items:flex-start;flex-wrap:wrap}
 .addline textarea{flex:1;min-width:200px;border:2px dashed var(--line-strong);border-radius:8px;padding:5px 8px;background:var(--panel);color:inherit;font:inherit;resize:vertical;field-sizing:content;min-height:34px;max-height:40vh}
-.addline select{border:2px solid var(--line);border-radius:8px;padding:5px 6px;background:var(--panel);color:inherit;font:inherit}
-.addline.doc{margin-top:6px;border-top:1px dashed var(--line);padding-top:10px}
 .addline .addhint{flex-basis:100%;font-size:.74rem;color:var(--soft)}
 .row .reorder{position:absolute;left:4px;top:5px;display:none;place-items:center;width:22px;height:22px;border-radius:6px;color:var(--soft);cursor:grab;z-index:1}
 .row .reorder:hover{background:var(--panel);color:var(--ink)}
@@ -524,7 +536,8 @@ details.round1-gone>summary{color:var(--soft)}
 .sg-head .sg-by{margin-left:auto;font-family:var(--mono);font-size:.72rem}
 .sg-why{padding:0 12px 6px var(--sg-indent);font-size:.84rem;color:var(--soft);max-width:calc(80ch + var(--sg-indent))}
 .sg-why ul{margin:2px 0 0;padding-left:18px}
-.row.sg-before,.row.sg-before:hover,.row.sg-before:focus-within{background:var(--bad-tint)}
+.row.sg-before{background:transparent;border-left-color:transparent}
+.row.sg-before:hover,.row.sg-before:focus-within{background:var(--hover)}
 .row.sg-alt,.row.sg-alt:hover{background:var(--ok-tint)}
 .row.sg-mine,.row.sg-mine:hover{background:var(--edit-tint)}
 .row.sg-alt .sg-mark{color:var(--ok-ink);font-size:.7rem}
@@ -574,6 +587,7 @@ details.attn-more[open]>summary{border-bottom:1.5px solid var(--honey-deep)}
 .alts .opt-label{flex-basis:100%}
 .was-diff b{color:var(--ink);font-weight:600}
 .r1gone .gone-why{display:block;font-size:.78rem;color:var(--soft)}
+details.draft-removed .r1gone{background:var(--bad-tint);border-left:5px solid var(--bad)}
 .r1gone del{color:var(--soft)}
 details.decided-list>summary,details.draft-removed>summary{color:var(--soft)}
 /* decisions */
@@ -657,12 +671,15 @@ details.dec-more>summary{padding:4px 0;color:var(--ink)}
   details.attn-more{margin-left:8px}
   .dec{margin-inline:6px}
 }
+/* phones: the text takes the first line of a row and every control sits on the line below it */
 @media (max-width:760px){
   .row{flex-wrap:wrap;padding-left:4px}
   .ln,.src{display:none}
   .row .ib.say{display:none!important}
-  .txt{flex-basis:100%}
-  .row .side{flex:1}
+  .txt{flex-basis:100%;order:-1}
+  .depslot{order:-2}
+  .row .side{flex:1;flex-wrap:wrap}
+  .row .crowd{flex-wrap:wrap}
   .panel,.conflict{margin-left:8px}
   .addline,details.removed>summary,.r1gone{padding-left:10px}
   .r1cmp{margin-left:8px}
@@ -670,7 +687,26 @@ details.dec-more>summary{padding:4px 0;color:var(--ink)}
   .attn{left:0;right:auto}
   .depslot+.txt{flex-basis:calc(100% - 28px)}
   .crew{margin-left:0}
+  .top{position:static}
+  /* a voting row carries too many controls for one line: the vote and its tally first, the admin's tools on a line of their own */
+  .row:has(>.tally)::after{content:"";order:4;flex-basis:100%}
+  .row:has(>.tally)>.mine{order:1}
+  .row:has(>.tally)>.tally{order:2}
+  .row:has(>.tally)>.acts{order:3;margin-left:auto}
+  .row:has(>.tally)>.add-after{order:5}
+  .row:has(>.tally)>.side{order:6;flex:0 1 auto;justify-content:flex-start}
 }
+/* touch: targets of about 40px, no drag handle that touch cannot drag, the + in the row's controls, and text boxes at 16px
+   so phones do not zoom into them */
+@media (pointer:coarse){
+  :is(.ib,.row .ib,.ib.sm,.host-label .ib,.sg-head .ib,.tile .mv .ib){width:40px;height:40px}
+  .tb,.row>.tally{min-height:40px}
+  .row .reorder{display:none!important}
+  .row>.add-after{position:static;order:1;opacity:1;visibility:visible;width:40px;height:40px;border:0;background:transparent;color:var(--soft)}
+  .row>.add-after .i{width:16px;height:16px;stroke-width:2.2}
+  textarea,input[type="text"],select{font-size:16px}
+}
+@media (pointer:coarse) and (max-width:760px){.row>.add-after{order:0}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 
@@ -1391,6 +1427,8 @@ function hostsPanel(){
  const t=hostTotals();
  return `<div class="hint people-panel hosts"><h4>Lines by host</h4><div class="lead">Each build gets the shared lines and its own host's lines. Lines of a shared part count once, in the part.</div><table class="hosts-table"><thead><tr><th>File</th><th>Shared</th><th>GitLab</th><th>Gerrit</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td>All files</td><td>${t.shared}</td><td>${t.gitlab}</td><td>${t.gerrit}</td></tr></tfoot></table></div>`;
 }
+/* one keymap for every mode, so a reviewer never relearns it */
+const KEYS_TEXT="Keys on a focused line: ↑ and ↓ move, Enter or F2 edits, Delete deletes the line in prep and drops it while voting (again restores a dropped line), A writes a note, for the agent when you are the admin. The admin also marks a line for a closer look with W and moves it with Alt+↑ and Alt+↓. In the box, ↑ and ↓ at its edge continue in the neighbouring line and Esc drops your typing; the admin splits a line with Shift+Enter and nests it with Tab. Ctrl+Z and Ctrl+Y undo and redo any change.";
 function renderHintHtml(){
  const me=mySeat(),admin=adminId(),adminName=admin&&store.get("people")[admin]?store.get("people")[admin].name:"";
  let h="";
@@ -1402,8 +1440,8 @@ function renderHintHtml(){
  if(slow&&!store.ready)h+=`<div class="hint">${ic("info")}<span>The shared data can't be reached yet, so what you see may be out of date.</span></div>`;
  if(liveReadOnly)h+=`<div class="hint">${ic("eye")}<span>View-only access: you can read along, but nothing you do is saved.</span></div>`;
  if(!voting()){
-  if(isAdmin()&&SOLO)h+=`<div class="hint prep-admin">${ic("penline")}<span><b>Review.</b> Lines without a suggestion start approved, so only the changes ask for you. On a focused line, ↑ and ↓ move, A approves (on a changed line it takes the suggested wording), O keeps the original wording, D deletes (press it twice), R writes a note for the agent, and Enter or F2 edits. While editing, Enter saves and approves the line and moves to the next one, ↑ and ↓ at the edge of the box continue in the neighbouring line, Esc drops your typing, Shift+Enter splits the line and Tab nests it. Suggestions stay folded until you show them. Undo and redo (Ctrl+Z, Ctrl+Shift+Z) or the History bring back any change.</span></div>`;
-  else if(isAdmin())h+=`<div class="hint prep-admin">${ic("penline")}<span><b>Prep.</b> Approve lines (green), edit them in place, add, reorder and delete; deleting exists only in prep. On a focused line, ↑ and ↓ move, Enter or F2 edits, A approves (on a line with a suggestion it takes the suggested wording), O keeps the original wording, D deletes (press it twice) and R writes a note for the agent. While editing, Enter saves and approves the line and moves to the next one, ↑ and ↓ at the edge of the box continue in the neighbouring line, Esc drops your typing, Shift+Enter splits the line and Tab nests it under the line above. Undo and redo (Ctrl+Z, Ctrl+Shift+Z) or the History bring back any change, a deleted line too. Colleagues see a read-only draft under a work-in-progress banner. When the draft is ready, open it to the team: your approvals then count as your keep votes.${openSuggestionCount()?` Suggestions sit on the line they change (${openSuggestionCount()} still open): the red row shows what goes, each green row what comes. Click a green row to edit it before accepting, or Keep the line; Ctrl+Z undoes either.`:""} The warning sign marks a line to look closer at; “Why look closer” under it gives the reason and the alternatives.</span></div>`;
+  if(isAdmin()&&SOLO)h+=`<div class="hint prep-admin">${ic("penline")}<span><b>Review.</b> Lines without a suggestion start approved, so only the changes ask for you. Click a line to edit it; Enter in the box approves what it shows, changed or not, and moves on. On a suggestion, Enter opens the suggested wording and Enter there accepts it, or Keep leaves the line; on a proposed deletion Enter keeps the line and Delete confirms it. Suggestions stay folded until you show them. The + under a line adds lines after it. ${KEYS_TEXT}</span></div>`;
+  else if(isAdmin())h+=`<div class="hint prep-admin">${ic("penline")}<span><b>Prep.</b> Approve lines and headings (green), edit them in place, add, reorder and delete; deleting exists only in prep. Click a line to edit it; Enter in the box approves what it shows, changed or not, and moves on. The + under a line adds lines after it. Colleagues see a read-only draft under a work-in-progress banner. When the draft is ready, open it to the team: your approvals then count as your keep votes.${openSuggestionCount()?` Suggestions sit on the line they change (${openSuggestionCount()} still open): the line shows what goes, each green row what comes. Click a green row, or press Enter on the line, to edit it before accepting, or Keep the line; on a proposed deletion Enter keeps the line and Delete confirms it.`:""} The warning sign marks a line to look closer at; “Why look closer” under it gives the reason and the alternatives. ${KEYS_TEXT}</span></div>`;
   else if(SOLO)h+=`<div class="hint">${ic("eye")}<span>A one-person review: you can read along.</span></div>`;
   else h+=`<div class="wip" role="status">${ic("construction")}<span><b>Work in progress: ${admin?esc(adminName||"the admin")+" is":"the admin is"} still editing</b>${admin?"This is a read-only view of the draft. Voting opens when the admin opens it to the team.":"The owner has not opened the arena yet; they prepare the draft or hand that to someone who requests admin."}</span></div>`;
   if(myUserId&&!me&&!liveReadOnly&&!SOLO)h+=`<div class="hint">${ic("login")}<span>Join now so you are counted on every line once voting opens.</span></div>`;
@@ -1411,7 +1449,7 @@ function renderHintHtml(){
  }
  if(!myUserId)h+=`<div class="hint">${ic("eye")}<span>Sign in to claude.ai to vote; you can read along.</span></div>`;
  else if(!me&&!liveReadOnly)h+=`<div class="hint">${ic("login")}<span>Join at the top to vote.</span></div>`;
- h+=`<div class="hint">${ic("info")}<span>Vote where you disagree: drop a line, or type in it to reword it. A line nobody challenges stays accepted. A challenged line settles when one option has more than 66% of the votes; “Don't care” and notes are optional. Keys on a focused line: ↑ and ↓ move, A keeps, D drops, N is “Don't care”, Enter or F2 edits; while editing, Enter accepts your wording and moves on, Esc drops it. Others' votes stay hidden until you finish a section or reveal them with ${ic("users","sm")}.${isAdmin()?" <b>Admin:</b> the pen edits a line and resets its votes, the warning sign asks for closer attention, the gavel decides an open line.":""}</span></div>`;
+ h+=`<div class="hint">${ic("info")}<span>Vote where you disagree: drop a line, or type in it to reword it. A line nobody challenges stays accepted. A challenged line settles when one option has more than 66% of the votes; “Don't care” and notes are optional. Enter in a line's box keeps what it shows and moves on. Others' votes stay hidden until you finish a section or reveal them with ${ic("users","sm")}.${isAdmin()?" <b>Admin:</b> the pen edits a line and resets its votes, the warning sign asks for closer attention, the gavel decides an open line.":""} ${KEYS_TEXT}</span></div>`;
  return h;
 }
 function requestsHtml(){
@@ -1459,26 +1497,24 @@ function resolvedBanner(doc,resolution,admin){
 }
 function progressHtml(doc,p){
  const left=linesLeft(p);const conflicts=fileConflicts(doc);const verb=voting()?"decided":"approved";
- return `<div class="docprogress"><span class="bar" aria-hidden="true">${barSpans(p)}</span><span><b>${left}</b> ${voting()?"open":"to approve"} · ${p.total-left} of ${p.total} ${verb}</span>${conflicts?`<span class="chip bad">${ic("alert","sm")}${conflicts} ${conflicts===1?"conflict":"conflicts"}</span>`:""}</div>`;
+ const done=fileDone(doc)?`<span class="chip ok">${ic("check","sm")}${voting()?"Resolved":"Every line and heading approved"}</span>`:"";
+ return `<div class="docprogress"><span class="bar" aria-hidden="true">${barSpans(p)}</span><span><b>${left}</b> ${voting()?"open":"to approve"} · ${p.total-left} of ${p.total} ${verb}</span>${done}${conflicts?`<span class="chip bad">${ic("alert","sm")}${conflicts} ${conflicts===1?"conflict":"conflicts"}</span>`:""}</div>`;
 }
 function renderDoc(doc){
- const p=docProgress(doc);const admin=isAdmin()&&!liveReadOnly;const open=voting();
+ const p=docProgress(doc);const admin=isAdmin()&&!liveReadOnly;const open=voting();const done=fileDone(doc);
  const resolution=open?resolutionOf(doc.id):null;const pageRevealed=revealMemory().files.has(doc.id);
  let tools="";
  if(open){
   tools+=ib(hideDecided?"eye":"eyeoff","toggleDecided",hideDecided?"Show settled lines":"Hide settled lines",{pressed:hideDecided});
   tools+=ib("users","revealFile",pageRevealed?"Hide page: hide others' votes and notes on this page again, except in sections you have fully voted on":"Reveal page: show everyone's votes and notes on this page",{pressed:pageRevealed,attrs:`data-v="${esc(doc.id)}"`});
   if(admin&&!resolution){const blockers=resolveBlockers(doc);tools+=tb("resolveFile","Mark resolved","Mark this file resolved; "+(blockers.length?"not yet met: "+blockers.join("; "):"every condition is met"),"",`data-v="${esc(doc.id)}"`)}
- }else if(admin){
-  const approvedCount=docRows(doc).filter(l=>approvedInPrep(l.id)).length;const all=fileApproved(doc);const state=all?true:approvedCount?"mixed":false;
-  tools+=ib(state==="mixed"?"minus":"check","approveFile",all?"Every line approved; click to withdraw all (Ctrl+Z undoes it)":(approvedCount?approvedCount+(approvedCount===1?" line":" lines")+" approved; click to approve all":"Approve every line in this file")+" (Ctrl+Z undoes it)",{cls:"keep",pressed:state,attrs:`data-v="${esc(doc.id)}"`});
  }
- let h=`<section class="sticker ${hideDecided&&open?"hide-decided":""}" aria-label="${esc(doc.title)}">
+ let h=`<section class="sticker ${hideDecided&&open?"hide-decided":""} ${done?"file-done":""}" aria-label="${esc(doc.title)}">
  <div class="dochead">${ic(doc.icon)}<h2>${esc(doc.title)}</h2><span class="path">${esc(doc.path)}</span>${depMarker(doc.dep,doc.id,null)}
   <div class="tools">
   ${tools}
   ${Object.keys(ROUND1).length?ib("compare","toggleCompare",compareRound1?"Stop comparing with "+PREVIOUS_ROUND:"Compare every line with "+PREVIOUS_ROUND,{pressed:compareRound1}):""}
-  ${admin?ib("heading","addSection","Add a section",{attrs:`data-box="${esc(doc.id)}|*"`})+agentNoteButton(fileNoteKey(doc.id),""):""}
+  ${admin?ib("heading","addSection","Add a section at the end of the file",{attrs:`data-v="${esc(doc.id)}"`})+agentNoteButton(fileNoteKey(doc.id),""):""}
   ${docHasNarration(doc.id)?ib(speaking&&speaking.doc===doc.id?"stop":"headphones","sayDoc",speaking&&speaking.doc===doc.id?"Stop listening (Esc)":"Listen to this file from the top",{pressed:!!speaking&&speaking.doc===doc.id,attrs:`data-d="${esc(doc.id)}"`}):""}
   ${ib("link","copyLink","Copy the link to this document",{attrs:`data-v="${esc(doc.id)}"`})}</div>
   ${progressHtml(doc,p)}<p class="blurb">${esc(doc.blurb)}</p>${usedByHtml(doc)}${tokensHtml(doc)}${hostsHtml(doc)}</div>${resolution?resolvedBanner(doc,resolution,admin):""}${agentBoxShown(fileNoteKey(doc.id))?agentNotesHtml(fileNoteKey(doc.id),"file-notes"):""}${notesHtml(fileNoteKey(doc.id),notesOn(fileNoteKey(doc.id)),{title:"Notes on this file",cls:"file-notes"})}${suggestionBar(doc)}`;
@@ -1491,12 +1527,14 @@ function renderDoc(doc){
   const shown=open?lines.filter(l=>lineStatus(l.id)!=="rejected"):lines;
   const removed=open?lines.filter(l=>lineStatus(l.id)==="rejected"):[];
   h+=cardsAt("head:"+s.id);
-  if(!s.lead)h+=renderRow(head,0,s,owner,{first:i===0,empty:!lines.length,group,revealed,depSlots});
+  const insertBox=rowId=>admin&&addingLine.has(insertKey(owner.id,s.id,rowId))?addBox(owner,s,{after:rowId}):"";
+  if(!s.lead)h+=renderRow(head,0,s,owner,{first:i===0,empty:!lines.length,group,revealed,depSlots})+insertBox(head.id);
   h+=cardsAt("start:"+s.id);
   const lineHtml=(l,inColumn)=>{n++;const sg=onLine.get(l.id);const folded=!!sg&&suggestionFolded(sg.id);const row=renderRow(l,n,s,owner,{dropped,revealed,depSlots,sg:folded?null:sg,inColumn});
-   return cardsAt("before:"+l.id)+(sg?suggestionGroup(sg,depSlots,row+(folded?"":suggestionRows(sg,depSlots))):row)+cardsAt("after:"+l.id)};
+   return cardsAt("before:"+l.id)+(sg?suggestionGroup(sg,depSlots,row+(folded?"":suggestionRows(sg,depSlots))):row)+(inColumn?"":insertBox(l.id))+cardsAt("after:"+l.id)};
   hostRuns(shown).forEach(run=>{h+=run.line?lineHtml(run.line,false):hostSplitHtml(run.block,owner,s,admin&&!open,l=>lineHtml(l,true))});
-  if(admin&&addingLine.has(owner.id+"|"+s.id))h+=addBox(owner,s);
+  /* a host line has no + of its own, but "Add a section" can open the box after one that ends the file */
+  shown.filter(l=>l.host).forEach(l=>{h+=insertBox(l.id)});
   if(removed.length)h+=`<details class="removed" data-sec="${esc(s.id)}" ${openRemoved.has(s.id)?"open":""}><summary>Removed by the team (${removed.length})</summary>${removed.map(l=>renderRow(l,"–",s,owner,{removed:true,revealed,depSlots})).join("")}</details>`;
  };
  /* an include section shows the shared part's own lines, editable in place, inside a marked block */
@@ -1510,7 +1548,7 @@ function renderDoc(doc){
  h+=[...cards.values()].flat().join("");
  h+=decidedSuggestionsHtml(doc.id)+removedDraftHtml(doc);
  if(compareRound1)h+=round1GoneHtml(doc,admin);
- return h+(admin?addBox(doc,null):"")+`</section>`;
+ return h+`</section>`;
 }
 
 /* a split block: GitLab lines left, Gerrit lines right, each in its order; adding in a column gives the line that column's host */
@@ -1527,11 +1565,11 @@ function hostsHtml(doc){
  return `<p class="hosts" title="${esc(hostCountText(c)+" in this file's own lines")}">${ic("split","sm")}<span>${c.shared} shared</span><i class="gitlab">${c.gitlab} GitLab only</i><i class="gerrit">${c.gerrit} Gerrit only</i></p>`;
 }
 function includeHeadRow(group,doc,part){
- const {section:s,head}=group;const admin=isAdmin()&&!liveReadOnly;const key="delete"+head.id;
+ const {section:s,head}=group;const admin=isAdmin()&&!liveReadOnly;
  const users=part?(fileLinks().includedBy.get(part.id)||[]).filter(id=>id!==doc.id).map(docById).filter(Boolean):[];
  const names=users.map(u=>`<button type="button" class="linkish" data-act="view" data-v="${esc(u.id)}">${esc(fileLabel(u))}</button>`).join(", ");
  const note=!part?`Missing shared part: ${esc(s.include)}`:users.length?`(also in ${names})`:"(only in this file)";
- const side=admin&&!voting()?ib("trash","deleteSection",armed===key?"Click again to remove the shared part from this file":"Remove the shared part from this file; the part itself stays",{cls:"ghost sm"+(armed===key?" armed":""),attrs:`data-q="${esc(head.id)}"`}):"";
+ const side=admin&&!voting()?ib("trash","deleteSection","Remove the shared part from this file (Delete); the part itself stays and Ctrl+Z brings it back",{cls:"ghost sm",attrs:`data-q="${esc(head.id)}"`}):"";
  return `<div class="row sechead incl ${admin?"movable":""}" data-row="${esc(head.id)}" data-d="${esc(doc.id)}" data-s="${esc(s.id)}" data-head="1" tabindex="0">
   <span class="ln">@</span><span class="src" title="Inlined from a shared part when the skill is built">shared</span>
   ${admin?`<span class="reorder" draggable="true" data-drag="section" title="Drag to move the shared part (Alt+↑/↓)">${ic("grip","sm")}</span>`:""}
@@ -1552,12 +1590,19 @@ function round1GoneHtml(doc,admin){
  const key="round1:"+doc.id;
  return `<details class="removed round1-gone" data-sec="${esc(key)}" ${openRemoved.has(key)?"open":""}><summary>Lines from ${PREVIOUS_ROUND} not in this draft (${gone.length})</summary>${gone.map(id=>{const old=ROUND1[id];return `<div class="r1gone"><span class="t">${esc(round1Final(old))}</span><span class="outcome">${esc(ROUND1_OUTCOME[old.v||"none"])}</span>${admin?ib("plus","bringBack","Bring it back into this draft",{cls:"ghost sm",attrs:`data-q="${esc(id)}"`}):""}</div>`}).join("")}</details>`;
 }
-function addBox(doc,section,column){
- if(column){const key=[doc.id,section.id,column.host,column.block].join("|");const label=HOST_LABELS[column.host];
-  return `<div class="addline"><textarea class="newline" data-box="${esc(key)}" rows="1" placeholder="Type or paste ${label} lines" aria-label="New ${label} lines">${esc(lineDrafts.get(key)||"")}</textarea>${ib("plus","addLine","Add the "+label+" lines (Enter)",{cls:"solid",attrs:`data-box="${esc(key)}"`})}${ib("x","addLineCancel","Cancel",{cls:"ghost",attrs:`data-box="${esc(key)}"`})}<span class="addhint">Each line becomes its own ${label}-only row, approved by you. Shift+Enter starts a new line.</span></div>`}
- const key=doc.id+"|"+(section?section.id:"*");
- const options=section?"":docSections(doc).map(x=>`<option value="${esc(x.section.id)}">${esc(x.section.lead?"Top, no heading":x.head.t)}</option>`).join("");
- return `<div class="addline ${section?"":"doc"}">${section?"":`<select class="newsec" data-box="${esc(key)}" aria-label="Section for the new lines">${options}</select>`}<textarea class="newline" data-box="${esc(key)}" rows="1" placeholder="${section?"Type or paste lines for "+esc(section.title):"Add lines: type or paste a block"}" aria-label="New lines">${esc(lineDrafts.get(key)||"")}</textarea>${ib("plus","addLine","Add the lines (Enter)",{cls:"solid",attrs:`data-box="${esc(key)}"`})}${ib("heading","addSection","Start a new section: ## Title",{cls:"ghost",attrs:`data-box="${esc(key)}"`})}${section?ib("x","addLineCancel","Cancel",{cls:"ghost",attrs:`data-box="${esc(key)}"`}):""}<span class="addhint">Each line becomes its own row, approved by you; list markers are stripped and an indented marker nests the line. A Markdown heading such as <code>## Title</code> starts a new section. Shift+Enter starts a new line.</span></div>`;
+/* place: {after} opens the box below that row, {host, block} at the end of a split block's column */
+const insertKey=(docId,sectionId,rowId)=>[docId,sectionId,"",rowId].join("|");
+function addBox(doc,section,place){
+ const host=place.host||"";const key=host?[doc.id,section.id,host,place.block].join("|"):insertKey(doc.id,section.id,place.after);
+ const attrs=`data-box="${esc(key)}"`;const label=host?HOST_LABELS[host]+" ":"";
+ const hint=host?`Each line becomes its own ${label}-only row, approved by you.`:"Each line becomes its own row, approved by you; list markers are stripped and an indented marker nests the line. A Markdown heading such as <code>## Title</code> starts a new section here.";
+ return `<div class="addline"><textarea class="newline" ${attrs} rows="1" placeholder="Type or paste ${label}lines" aria-label="New ${label}lines">${esc(lineDrafts.get(key)||"")}</textarea>${ib("plus","addLine","Add the lines (Enter)",{cls:"solid",attrs})}${host?"":ib("heading","addSection","Start a new section: ## Title",{cls:"ghost",attrs})}${ib("x","addLineCancel","Cancel (Esc)",{cls:"ghost",attrs})}<span class="addhint">${hint} Shift+Enter starts a new line.</span></div>`;
+}
+/* the box after the file's last row, where "Add a section" starts a new section */
+function lastRowInsertKey(docId){
+ const doc=docById(docId);const groups=doc?docSections(doc).filter(x=>!x.section.include&&!x.section.yaml&&groupRows(x).length):[];
+ const last=groups[groups.length-1];if(!last)return null;const rows=groupRows(last);
+ return insertKey(docId,last.section.id,rows[rows.length-1].id);
 }
 function attentionBadge(l){
  if(!l.attention)return "";
@@ -1639,12 +1684,12 @@ function renderRow(l,n,s,doc,ctx){
  const sgBefore=ctx.sg&&admin;
  const text=(ctx.inColumn?"":hostTag(l.host))+(sgBefore?`<div class="sg-t">${suggestionBeforeHtml(ctx.sg)}</div>`:`<textarea class="lt" rows="1" data-line="${esc(id)}" data-mode="${adminText?"admin":"vote"}" ${adminText&&!head&&!l.yaml?'title="Shift+Enter: split into lines when you leave the box. Tab: nest under the line above; Shift+Tab: un-nest"':""} aria-label="${head?"Section title":"Line "+n}" ${editable?"":"readonly"} spellcheck="true">${esc(val)}</textarea>${settledText?`<span class="was">${esc(l.t)}</span>`:""}${namedPathsHtml(val||"")}`);
  let mineBtns="";
- if(!open&&admin)mineBtns=ib("check","approve",approvedInPrep(id)?"Approved; click to withdraw (K)":"Approve (K)",{cls:"keep",pressed:approvedInPrep(id),attrs:`data-q="${esc(id)}"`});
+ if(!open&&admin)mineBtns=ib("check","approve",approvedInPrep(id)?"Approved; click to withdraw":"Approve; Enter in the box does the same",{cls:"keep",pressed:approvedInPrep(id),attrs:`data-q="${esc(id)}"`});
  if(open&&me)mineBtns=
-  ib("check","vote",head?"Keep this section (K)":"Keep as written (K)",{cls:"keep",pressed:pick==="keep",attrs:`data-q="${esc(id)}" data-o="keep"`})+
-  ib("x","vote",head?"Drop the whole section with its lines (D)":"Drop it (D)",{cls:"drop",pressed:pick==="drop",attrs:`data-q="${esc(id)}" data-o="drop"`})+
-  ib("pencil","editLine",pick==="edit"?"Undo my rewording":"Reword: just type in the "+(head?"title":"line")+" (E)",{cls:"ed",pressed:pick==="edit",attrs:`data-q="${esc(id)}"`})+
-  ib("pass","vote","I don't care which: counts as voted, not in the tally (N)",{cls:"pass",pressed:pick===PASS,attrs:`data-q="${esc(id)}" data-o="pass"`});
+  ib("check","vote",head?"Keep this section; Enter in the box does the same":"Keep as written; Enter in the box does the same",{cls:"keep",pressed:pick==="keep",attrs:`data-q="${esc(id)}" data-o="keep"`})+
+  ib("x","vote",pick==="drop"?"Dropped; click to take the drop back (Delete)":head?"Drop the whole section with its lines (Delete)":"Drop it (Delete)",{cls:"drop",pressed:pick==="drop",attrs:`data-q="${esc(id)}" data-o="drop"`})+
+  ib("pencil","editLine",pick==="edit"?"Undo my rewording":"Reword: just type in the "+(head?"title":"line"),{cls:"ed",pressed:pick==="edit",attrs:`data-q="${esc(id)}"`})+
+  ib("pass","vote","I don't care which: counts as voted, not in the tally",{cls:"pass",pressed:pick===PASS,attrs:`data-q="${esc(id)}" data-o="pass"`});
  const all=rev?positions(id):[];
  /* side holds what varies per row, ordered so the steadiest controls sit nearest the vote buttons */
  let side=sgBefore?suggestionLineActs(ctx.sg):admin&&!head&&!ctx.removed?decidedSuggestionButton(id):"",tally="";
@@ -1659,22 +1704,23 @@ function renderRow(l,n,s,doc,ctx){
    :d&&d.sinceResolved?`<span class="count" title="Edited or added by the admin after the file resolved">${ic("penline","sm")}</span>`
    :d&&d.atResolve?`<span class="count" title="Settled when the file resolved">${ic("resolved","sm")}</span>`
    :d&&!d.byDefault?`<span class="count" title="Settled: more than 66% of the counted votes agree">${ic("users","sm")}</span>`
-   :!d?`<span class="chip warn" title="Open: someone dropped or reworded it. It settles when one option holds more than 66% of the counted votes">open</span>`:"");
+   :!d?`<span class="chip warn" title="Open: someone dropped or reworded it. It settles when one option holds more than 66% of the counted votes">open</span>`:"")
+   +(st==="edited"?`<span class="count" title="Settled as reworded">${ic("pencil","sm")}</span>`:"");
  }
- if(head&&admin)side+=ib("plus","addLineStart","Add lines to this section",{cls:"ghost sm",attrs:`data-box="${esc(doc.id+"|"+s.id)}"`});
- if(!open&&admin&&(!head||ctx.empty)){const key="delete"+id;side+=ib("trash",head?"deleteSection":"deleteLine",armed===key?"Click again to delete for good":head?"Delete this empty section":"Delete this line for good",{cls:"ghost sm"+(armed===key?" armed":""),attrs:`data-q="${esc(id)}"`})}
+ if(!open&&admin&&(!head||ctx.empty))side+=ib("trash",head?"deleteSection":"deleteLine",(head?"Delete this empty section":"Delete this line")+" (Delete); Ctrl+Z brings it back",{cls:"ghost sm",attrs:`data-q="${esc(id)}"`});
  if(open&&admin&&!ctx.removed)side+=ib("penline","editText",textEditing.has(id)?"Stop editing the line itself":"Edit the line itself; resets the others' votes on it",{cls:"adm sm",pressed:textEditing.has(id),attrs:`data-q="${esc(id)}"`});
- if(admin&&!ctx.removed)side+=ib("alert","toggleAttention",l.attention?"Remove the pay-attention mark":"Mark for closer attention",{cls:"adm sm",pressed:!!l.attention,attrs:`data-q="${esc(id)}"`})+agentNoteButton(id,"sm");
- const acts=ib(openRows.has(id)?"chevup":"msg","toggleRow",openRows.has(id)?"Close":"Why, source and notes",{cls:"ghost sm",badge:notes.length||"",attrs:`data-q="${esc(id)}"`});
+ if(admin&&!ctx.removed)side+=ib("alert","toggleAttention",l.attention?"Remove the pay-attention mark (W)":"Mark for closer attention (W)",{cls:"adm sm",pressed:!!l.attention,attrs:`data-q="${esc(id)}"`})+agentNoteButton(id,"sm");
+ const acts=ib(openRows.has(id)?"chevup":"msg","toggleRow",openRows.has(id)?"Close":"Why, source and notes"+(canAddNotes()&&!isAdmin()?" (A)":""),{cls:"ghost sm",badge:notes.length||"",attrs:`data-q="${esc(id)}"`});
  const sourceInfo=code=>SRC[code]||[code,code];
  const src=l.src?sourceInfo(l.src):SRC.new;
  const multiple=Array.isArray(l.srcs)&&l.srcs.length>1?l.srcs.map(sourceInfo):null;
  const srcLabel=multiple?multiple.map(x=>x[0]).join("+"):src[0],srcTitle=multiple?multiple.map(x=>x[1]).join("; "):src[1];
  const movable=admin&&!ctx.removed;
  const rowState=open||st==="accepted"?st:"draft";
- let h=`<div class="row st-${rowState} ${sgBefore?"sg-before":""} ${head?"sechead":""} ${ctx.first?"first":""} ${ctx.dropped?"in-dropped":""} ${pick==="edit"&&!d&&!adminText?"mine-edit":""} ${adminText&&open?"admin-edit":""} ${l.yaml?"yaml":""} ${l.indent?"sub":""} ${movable?"movable":""} ${speaking&&speaking.line===id?"speaking":""}" data-row="${esc(id)}" data-d="${esc(doc.id)}" data-s="${esc(s.id)}" ${head?'data-head="1"':""} tabindex="0">
+ const addAfter=admin&&!ctx.removed&&!ctx.inColumn?`<button type="button" class="add-after" data-act="addLineStart" data-box="${esc(insertKey(doc.id,s.id,id))}" title="Add lines below" aria-label="Add lines below">${ic("plus")}</button>`:"";
+ let h=`<div class="row st-${rowState} ${sgBefore?"sg-before":""} ${head?"sechead":""} ${ctx.first?"first":""} ${ctx.dropped?"in-dropped":""} ${pick==="edit"&&!d&&!adminText?"mine-edit":""} ${pick==="drop"?"mine-drop":""} ${adminText&&open?"admin-edit":""} ${l.yaml?"yaml":""} ${l.indent?"sub":""} ${movable?"movable":""} ${speaking&&speaking.line===id?"speaking":""}" data-row="${esc(id)}" data-d="${esc(doc.id)}" data-s="${esc(s.id)}" ${head?'data-head="1"':""} tabindex="0">
   <span class="ln">${head?"##":n}</span>${ctx.removed?"":sayButton(l,doc.id)}<span class="src" title="${esc(srcTitle)}">${esc(srcLabel)}</span>
-  ${movable?`<span class="reorder" draggable="true" data-drag="${head?"section":"line"}" title="${head?"Drag to move the section with its lines (Alt+↑/↓)":"Drag to move the line, also into another section (Alt+↑/↓)"}">${ic("grip","sm")}</span>`:""}
+  ${movable?`<span class="reorder" draggable="true" data-drag="${head?"section":"line"}" title="${head?"Drag to move the section with its lines (Alt+↑/↓)":"Drag to move the line, also into another section (Alt+↑/↓)"}">${ic("grip","sm")}</span>`:""}${addAfter}
   ${ctx.depSlots?`<span class="depslot">${head?"":depMarker(l.dep,doc.id,id)}</span>`:""}<div class="txt">${text}</div>${attentionBadge(l)}
   <div class="side">${side}</div><div class="mine">${mineBtns}</div>${open?`<div class="tally">${tally}</div>`:""}<div class="acts">${acts}</div></div>`;
  h+=attentionDetails(l);
@@ -1777,6 +1823,12 @@ const suggestionGroup=(s,depSlots,inner)=>`<div class="sg-group ${s.attention?"a
 function suggestionCard(s,depSlots){
  const gone=s.kind==="delete"?`<div class="row sg-before"><span class="ln"></span><span class="src"></span><div class="txt"><div class="sg-t"><del>${esc(s.base||"")}</del></div></div></div>`:"";
  return suggestionGroup(s,depSlots,gone+(suggestionFolded(s.id)?"":suggestionRows(s,depSlots)));
+}
+/* Enter in your own wording accepts it and moves on from its line */
+function acceptSuggestionBox(box){
+ const id=box.dataset.sg;const s=suggestionById(id);const draft=variantDrafts.get(id);const choice={mine:true,i:draft?draft.base:0};
+ box.blur();
+ acceptSuggestion(id,choice).then(()=>{const row=s&&s.line&&document.querySelector(`.row[data-row="${CSS.escape(s.line)}"]`);if(row&&!focusNeighbour(row,1))row.focus()});
 }
 function editSuggestion(id,base,mine){
  const s=suggestionById(id);if(!s||!isAdmin())return;
@@ -1937,7 +1989,7 @@ function notesHtml(q,notes,options){
 const agentNotesHtml=(q,cls)=>isAdmin()?notesHtml(q,agentNotesOn(q),{agent:true,title:"For the agent",cls}):"";
 /* a line shows the agent box in its open panel; a decision or a file only on request or while it holds agent notes or a draft */
 const agentBoxShown=q=>openAgentBoxes.has(q)||agentNotesOn(q).length>0||noteDrafts.has(noteDraftKey(q,true));
-function agentNoteButton(q,cls){const open=agentNotesOn(q).filter(x=>!x.done).length;return ib("bot","agentNote","Note for the agent",{cls:"agent "+cls,pressed:lineById(q)?open>0:agentBoxShown(q),badge:open||"",attrs:`data-q="${esc(q)}"`})}
+function agentNoteButton(q,cls){const open=agentNotesOn(q).filter(x=>!x.done).length;return ib("bot","agentNote","Note for the agent"+(lineById(q)?" (A)":""),{cls:"agent "+cls,pressed:lineById(q)?open>0:agentBoxShown(q),badge:open||"",attrs:`data-q="${esc(q)}"`})}
 const noteBox=(q,agent)=>document.querySelector(`textarea.note-in[data-q="${CSS.escape(q)}"]${agent?"[data-agent]":":not([data-agent])"}`);
 async function addNote(q,agent){
  const box=noteBox(q,agent);const draftKey=noteDraftKey(q,agent);
@@ -2443,14 +2495,6 @@ async function castVote(id,pick,edit){
  await recorded(label,{q:id,vote:true},()=>writeMyPicks({[id]:{pick,edit:edit||"",rev:l.rev}}));
 }
 async function clearVote(id){if(mySeat())await recorded((voting()?"withdrew the vote on ":"withdrew the approval of ")+lineSnip(id),{q:id,vote:true},()=>writeMyPicks({[id]:null}))}
-/* one history entry for the whole file, so a single Ctrl+Z undoes it */
-async function setFileApproval(doc,approve){
- if(!needSeat())return;
- const rows=docRows(doc).filter(l=>approvedInPrep(l.id)!==approve);if(!rows.length)return;
- const changes={};rows.forEach(l=>{changes[l.id]=approve?{pick:"keep",edit:"",rev:l.rev}:null});
- const count=rows.length+" "+(rows.length===1?"line":"lines");
- await recorded((approve?"approved ":"withdrew the approval of ")+count+" in "+doc.title,{vote:true},()=>writeMyPicks(changes));
-}
 async function commitVoteText(id,value){
  const l=lineById(id);if(!l||!mySeat())return;
  const text=value.trim();const cur=myVote(id);
@@ -2577,21 +2621,32 @@ function splitBlock(text,plain){
  });
  return groups.filter((g,i)=>i>0||g.lines.length);
 }
-/* column: {host, block} adds host lines at the end of the split block starting with the block line */
-async function addLines(docId,sectionId,text,column){
+/* place: {after} inserts the lines after that row, at the section's start after its heading; a heading among them starts a new
+   section that takes the rest of the section's lines, as in the file. {host, block} adds host lines at the end of the split
+   block starting with the block line */
+async function addLines(docId,sectionId,text,place){
+ const column=place.host?place:null;
  const groups=splitBlock(text,isPlainFile(docById(docId)));if(!groups.length){toast("Type or paste the lines first.");return false}
- if(column&&groups.some(g=>g.title!==null)){toast("A heading cannot go inside a host column.");return false}
+ const titled=groups.some(g=>g.title!==null);
+ if(column&&titled){toast("A heading cannot go inside a host column.");return false}
  const body=docBody(docId);const lay=layoutOf(docId);let target=sectionId,lineCount=0,insertAt=lay.order.indexOf(sectionId);
+ if(titled&&body.sections[sectionId]&&body.sections[sectionId].yaml){toast("A heading cannot go inside the frontmatter.");return false}
  const picks={};
  if(column){
   const ids=lay.lines.get(sectionId);let at=ids?ids.indexOf(column.block):-1;if(at<0){toast("The block has changed; add the line again.");return false}
   while(at+1<ids.length&&(lineById(ids[at+1])||{}).host)at++;
   groups[0].lines.forEach(({text:t,indent})=>{const id=uid("x.");body.lines[id]={section:sectionId,text:t,src:"admin",why:"",order:0,rev:1,host:column.host,...(indent?{indent}:{})};ids.splice(++at,0,id);picks[id]={pick:"keep",edit:"",rev:1};lineCount++});
  }
- else groups.forEach(g=>{
-  if(g.title!==null){target=uid("s");body.sections[target]={title:g.title,order:0,rev:1};lay.order.splice(++insertAt,0,target);lay.lines.set(target,[]);picks[headId(target)]={pick:"keep",edit:"",rev:1}}
-  g.lines.forEach(({text:t,indent})=>{const id=uid("x.");body.lines[id]={section:target,text:t,src:"admin",why:"",order:0,rev:1,...(indent?{indent}:{})};lay.lines.get(target).push(id);picks[id]={pick:"keep",edit:"",rev:1};lineCount++});
- });
+ else{
+  const ids=lay.lines.get(sectionId);const found=ids?ids.indexOf(place.after):-1;const at=ids&&place.after===headId(sectionId)?0:found<0?-1:found+1;
+  if(at<0){toast("The line has changed; add the lines again.");return false}
+  const rest=ids.splice(at);let into=ids;
+  groups.forEach(g=>{
+   if(g.title!==null){target=uid("s");body.sections[target]={title:g.title,order:0,rev:1};lay.order.splice(++insertAt,0,target);into=[];lay.lines.set(target,into);picks[headId(target)]={pick:"keep",edit:"",rev:1}}
+   g.lines.forEach(({text:t,indent})=>{const id=uid("x.");body.lines[id]={section:target,text:t,src:"admin",why:"",order:0,rev:1,...(indent?{indent}:{})};into.push(id);picks[id]={pick:"keep",edit:"",rev:1};lineCount++});
+  });
+  into.push(...rest);
+ }
  applyLayout(body,lay);
  const sectionCount=groups.filter(g=>g.title!==null).length;
  const summary=[sectionCount?sectionCount+(sectionCount===1?" section":" sections"):"",lineCount?lineCount+(lineCount===1?" line":" lines"):""].filter(Boolean).join(" and ");
@@ -2673,7 +2728,7 @@ document.addEventListener("focusout",e=>{
   const mine=myVote(id);
   /* a settled rewording is shown in the box, so leaving it untouched must not cast it as your vote */
   const accept=acceptOnLeave.delete(id);
-  if(t.dataset.mode==="admin"){adminSaveText(id,t.value,accept);textEditing.delete(id)}else if(accept)acceptVoteText(id,t.value);else if(t.value!==t.defaultValue||(mine&&mine.pick==="edit"))commitVoteText(id,t.value);
+  if(t.dataset.mode==="admin"){adminAcceptText(id,t.value,accept);textEditing.delete(id)}else if(accept)acceptVoteText(id,t.value);else if(t.value!==t.defaultValue||(mine&&mine.pick==="edit"))commitVoteText(id,t.value);
  }
  else if(t.matches&&t.matches("textarea.why-in")){const l=lineById(t.dataset.q);if(l&&t.value.trim()!==l.why)updateLineMeta(t.dataset.q,{why:t.value.trim()})}
  else if(t.matches&&t.matches("textarea.attn-in"))saveAttentionNote(t);
@@ -2690,12 +2745,33 @@ const acceptOnLeave=new Set();
 function neighbourRow(row,step){const rows=$$(".row").filter(r=>r.offsetParent);const i=rows.indexOf(row);return i<0?null:rows[i+step]||null}
 function focusNeighbour(row,step){const next=neighbourRow(row,step);if(next)next.focus();return next}
 async function keepOriginal(s,id){await rejectSuggestion(s.id);if(!approvedInPrep(id))await castVote(id,"keep")}
-/* the first press arms the line's delete as its button does; the second deletes and focus moves on */
-async function deleteByKey(row,id){
- const l=lineById(id);if(!l||l.head)return;
+/* a suggestion folded behind Show sits right above the box, so accepting the box answers it: the reviewer kept their own text */
+const foldedSuggestionOn=id=>{const s=openSuggestionOn(id);return s&&showProposals&&suggestionFolded(s.id)?s:null};
+async function adminAcceptText(id,value,accept){
+ const folded=accept?foldedSuggestionOn(id):null;
+ await adminSaveText(id,value,accept);
+ if(folded)await rejectSuggestion(folded.id);
+}
+/* Delete acts on the first press, as every step is undoable: in prep it deletes the line, or confirms a proposed deletion; while
+   voting it drops the line, and on a line already dropped it restores it */
+async function deleteByKey(row,id,suggestion){
+ const l=lineById(id);if(!l)return;
+ if(voting()){
+  if(isAdmin()&&row.closest("details.removed")){await restoreLine(id);return}
+  const mine=myVote(id);if(mine&&mine.pick==="drop"){await clearVote(id);return}
+  focusNeighbour(row,1);await castVote(id,"drop");return;
+ }
+ if(!isAdmin()||liveReadOnly)return;
  const next=neighbourRow(row,1)||neighbourRow(row,-1);const nextId=next&&next.dataset.row;
- await act("deleteLine",{dataset:{q:id}});
+ if(suggestion&&suggestion.kind==="delete")await acceptSuggestion(suggestion.id);
+ else await act(l.head?"deleteSection":"deleteLine",{dataset:{q:id}});
  if(!lineById(id)&&nextId){const target=document.querySelector(`.row[data-row="${CSS.escape(nextId)}"]`);if(target)target.focus()}
+}
+/* A opens the note the reader can write: the admin's note for the agent, a colleague's team note */
+function openNoteByKey(id){
+ if(canAddAgentNotes()){act("agentNote",{dataset:{q:id}});return}
+ if(!canAddNotes())return;
+ openRows.add(id);render();const box=noteBox(id,false);if(box)box.focus();
 }
 /* moving out of a box keeps editing in the neighbouring line at the same column, as in a text file */
 function editNeighbour(box,step,column){
@@ -2712,8 +2788,9 @@ document.addEventListener("keydown",e=>{
  if((e.ctrlKey||e.metaKey)&&!e.altKey&&(key==="z"||key==="y")&&!isTyping()){e.preventDefault();act(key==="y"||e.shiftKey?"redo":"undo",{dataset:{}});return}
  if(t.id==="join-name"&&e.key==="Enter"){e.preventDefault();act("join",t);return}
  if(t.matches&&t.matches("textarea.newline")&&e.key==="Enter"&&!e.shiftKey){e.preventDefault();act("addLine",t);return}
+ if(t.matches&&t.matches("textarea.newline")&&e.key==="Escape"){e.preventDefault();act("addLineCancel",t);return}
  if(t.matches&&t.matches("textarea.note-in")&&e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();act("addNote",t);return}
- if(t.matches&&t.matches("textarea.sg-text")){const id=t.dataset.sg;if(e.key==="Escape"){e.preventDefault();variantDrafts.delete(id);t.blur()}else if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();t.blur();acceptSuggestion(id,{mine:true})}return}
+ if(t.matches&&t.matches("textarea.sg-text")){const id=t.dataset.sg;if(e.key==="Escape"){e.preventDefault();variantDrafts.delete(id);t.blur()}else if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();acceptSuggestionBox(t)}return}
  if(t.matches&&t.matches("textarea.dec-answer-in")){if(e.key==="Escape"&&t.dataset.mode==="admin")t.value=t.defaultValue;if(e.key==="Escape"||(e.key==="Enter"&&!e.shiftKey)){e.preventDefault();t.blur()}return}
  if(t.matches&&t.matches("textarea.lt")){
   if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();acceptOnLeave.add(t.dataset.line);const row=t.closest(".row");if(row&&!focusNeighbour(row,1))row.focus();if(document.activeElement===t)t.blur()}
@@ -2727,16 +2804,16 @@ document.addEventListener("keydown",e=>{
   return;
  }
  if(t.classList&&t.classList.contains("row")){
-  const id=t.dataset.row;const k=e.key.toLowerCase();
-  const sg=isAdmin()&&!voting()&&!liveReadOnly?openSuggestionOn(id):null;
-  if((k==="a"||k==="k")&&sg){e.preventDefault();if(sg.kind==="delete"||sg.variants.length===1){acceptSuggestion(sg.id,{i:0});focusNeighbour(t,1)}else{unfoldedSuggestions.add(sg.id);render()}}
-  else if((k==="a"||k==="k")&&(voting()||isAdmin())){e.preventDefault();const withdraw=!voting()&&approvedInPrep(id);if(voting())castVote(id,"keep");else act("approve",{dataset:{q:id}});if(!withdraw)focusNeighbour(t,1)}
-  else if(k==="o"&&sg){e.preventDefault();keepOriginal(sg,id);focusNeighbour(t,1)}
-  else if(k==="d"&&voting()){e.preventDefault();castVote(id,"drop");focusNeighbour(t,1)}
-  else if(k==="d"&&isAdmin()&&!liveReadOnly){e.preventDefault();deleteByKey(t,id)}
-  else if(k==="r"&&canAddAgentNotes()&&lineById(id)){e.preventDefault();act("agentNote",{dataset:{q:id}})}
-  else if(k==="n"&&voting()){e.preventDefault();castVote(id,PASS);focusNeighbour(t,1)}
-  else if(k==="e"||k==="enter"||k==="f2"){e.preventDefault();const ta=t.querySelector("textarea.lt:not([readonly])");if(ta){ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length)}}
+  const id=t.dataset.row;const unmodified=!e.ctrlKey&&!e.metaKey&&!e.altKey;const letter=unmodified&&!e.shiftKey?e.key.toLowerCase():"";
+  const sg=isAdmin()&&!voting()&&!liveReadOnly?openSuggestionOn(id):null;const sgShown=!!sg&&!foldedSuggestionOn(id)&&showProposals;
+  if(unmodified&&(e.key==="Enter"||e.key==="F2")){e.preventDefault();
+   if(sgShown&&sg.kind==="delete"){keepOriginal(sg,id);focusNeighbour(t,1)}
+   else if(sgShown)editSuggestion(sg.id,0,false);
+   else{const ta=t.querySelector("textarea.lt:not([readonly])");if(ta){ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length)}}
+  }
+  else if(unmodified&&e.key==="Delete"){e.preventDefault();deleteByKey(t,id,sg)}
+  else if(letter==="w"&&isAdmin()&&!liveReadOnly&&lineById(id)){e.preventDefault();setAttention(id,lineById(id).attention?null:{note:""})}
+  else if(letter==="a"&&lineById(id)){e.preventDefault();openNoteByKey(id)}
   else if(e.altKey&&(e.key==="ArrowDown"||e.key==="ArrowUp")){e.preventDefault();if(isAdmin()&&t.classList.contains("movable"))moveLine(t.dataset.d,id,e.key==="ArrowDown"?1:-1)}
   else if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();focusNeighbour(t,e.key==="ArrowDown"?1:-1)}
  }
@@ -2818,7 +2895,6 @@ async function act(a,el){
   case "restore":await restoreLine(q);break;
   case "revealFile":toggleReveal("files",el.dataset.v);render();break;
   case "revealSection":toggleReveal("sections",el.dataset.v);render();break;
-  case "approveFile":{if(voting()||!isAdmin())break;const doc=docById(el.dataset.v);if(doc)await setFileApproval(doc,!fileApproved(doc));break}
   case "resolveFile":if(isAdmin())await markResolved(el.dataset.v,true);break;
   case "unresolveFile":if(isAdmin())await markResolved(el.dataset.v,false);break;
   case "toggleAttention":{if(!isAdmin())break;const l=lineById(q);if(!l)break;if(l.attention){await setAttention(q,null);break}await setAttention(q,{note:""});openRows.add(q);render();const input=document.querySelector(`textarea.attn-in[data-q="${CSS.escape(q)}"]`);if(input)input.focus();break}
@@ -2851,11 +2927,11 @@ async function act(a,el){
   case "deleteNote":if(confirmTwice("deleteNote"+el.dataset.n))await deleteNote(el.dataset.n);break;
   case "addLineStart":addingLine.add(el.dataset.box);render();setTimeout(()=>{const i=document.querySelector(`textarea.newline[data-box="${CSS.escape(el.dataset.box)}"]`);if(i)i.focus()},0);break;
   case "addLineCancel":addingLine.delete(el.dataset.box);lineDrafts.delete(el.dataset.box);render();break;
-  case "addLine":{const key=el.dataset.box;const box=document.querySelector(`textarea.newline[data-box="${CSS.escape(key)}"]`);const select=document.querySelector(`select.newsec[data-box="${CSS.escape(key)}"]`);const [docId,sectionId,host,block]=key.split("|");const section=sectionId==="*"?(select&&select.value):sectionId;if(!isAdmin()||!section)break;const value=box?box.value:"";if(box){box.value="";box.blur()}if(await addLines(docId,section,value,HOST_LABELS[host]?{host,block}:null)){lineDrafts.delete(key);addingLine.delete(key);render()}else if(box)box.value=value;break}
-  case "addSection":{const key=el.dataset.box;let box=document.querySelector(`textarea.newline[data-box="${CSS.escape(key)}"]`);if(!box)box=document.querySelector(`textarea.newline[data-box$="|*"]`);if(!box)break;const kept=box.value.replace(/\s+$/,"");box.value=(kept?kept+"\n\n":"")+"## ";lineDrafts.set(box.dataset.box,box.value);box.scrollIntoView({block:"center"});box.focus();box.setSelectionRange(box.value.length,box.value.length);break}
+  case "addLine":{const key=el.dataset.box;const box=document.querySelector(`textarea.newline[data-box="${CSS.escape(key)}"]`);const [docId,sectionId,host,anchor]=key.split("|");if(!isAdmin()||!sectionId)break;const value=box?box.value:"";if(box){box.value="";box.blur()}if(await addLines(docId,sectionId,value,HOST_LABELS[host]?{host,block:anchor}:{after:anchor})){lineDrafts.delete(key);addingLine.delete(key);render()}else if(box)box.value=value;break}
+  case "addSection":{let key=el.dataset.box;if(!key){key=lastRowInsertKey(el.dataset.v);if(!key){toast("Add a line first, then a section after it.");break}addingLine.add(key);render()}const box=document.querySelector(`textarea.newline[data-box="${CSS.escape(key)}"]`);if(!box)break;const kept=box.value.replace(/\s+$/,"");box.value=(kept?kept+"\n\n":"")+"## ";lineDrafts.set(key,box.value);box.scrollIntoView({block:"center"});box.focus();box.setSelectionRange(box.value.length,box.value.length);break}
   case "splitHost":{if(!isAdmin()||voting())break;const nid=await splitByHost(q);if(nid){openRows.delete(q);render();const row=document.querySelector(`[data-row="${CSS.escape(nid)}"]`);if(row)row.focus()}break}
-  case "deleteLine":{if(!confirmTwice("delete"+q))break;const l=lineById(q);if(!l)break;await recorded("deleted "+snip(l.t),{q},()=>{const body=docBody(l.doc);delete body.lines[q];return store.put("docs",l.doc,body)});toast("Line deleted; Ctrl+Z brings it back");break}
-  case "deleteSection":{if(!confirmTwice("delete"+q))break;const l=lineById(q);if(!l)break;const body=docBody(l.doc);if(Object.values(body.lines).some(x=>x.section===l.section)){toast("Move or delete its lines first.");break}await recorded("deleted the section "+snip(l.t),{q},()=>{delete body.sections[l.section];return store.put("docs",l.doc,body)});break}
+  case "deleteLine":{const l=lineById(q);if(!l)break;await recorded("deleted "+snip(l.t),{q},()=>{const body=docBody(l.doc);delete body.lines[q];return store.put("docs",l.doc,body)});toast("Line deleted; Ctrl+Z brings it back");break}
+  case "deleteSection":{const l=lineById(q);if(!l)break;const body=docBody(l.doc);if(Object.values(body.lines).some(x=>x.section===l.section)){toast("Move or delete its lines first.");break}await recorded("deleted the section "+snip(l.t),{q},()=>{delete body.sections[l.section];return store.put("docs",l.doc,body)});break}
   case "copyLink":{const token=el.dataset.v;if(!ARTIFACT_URL){toast("#"+token);break}const link=ARTIFACT_URL+"#"+token;try{await navigator.clipboard.writeText(link);toast("Link copied: #"+token)}catch(e){toast(link)}break}
   case "follow":followView=!followView;if(!followView)pickedFile=renderPreview.current&&renderPreview.current.key;render();break;
   case "file":followView=false;pickedFile=el.dataset.k;render();break;

@@ -1,5 +1,5 @@
-// Drives an arena page headlessly against an in-memory ArtifactData fake and checks the keymap and
-// accept rules of each mode (references/rules.md, Keyboard). Run it after changing the page:
+// Drives an arena page headlessly against an in-memory ArtifactData fake and checks the keymap, accept
+// rules and review states of each mode (references/rules.md). Run it after changing the page:
 //   node check-page.cjs <page.html> <seed directory>
 // The seed directory is seed.cjs output. Playwright is resolved from the current directory, so run it
 // from a project that has `playwright` or `@playwright/test` installed.
@@ -31,15 +31,15 @@ for (const collection of fs.readdirSync(seedDirectory)) {
 }
 
 const byOrder = entries => entries.sort((a, b) => (a[1].order || 0) - (b[1].order || 0))
-// four consecutive plain lines of the first file, the ones every check works on
+// four consecutive plain lines of the first file, the ones every check works on, and their section's heading row
 function firstLines() {
   const [documentId, document] = byOrder(Object.entries(seed.docs))[0]
   for (const [sectionId, section] of byOrder(Object.entries(document.sections))) {
-    if (section.yaml || section.include) continue
+    if (section.yaml || section.include || section.lead) continue
     const lines = byOrder(Object.entries(document.lines).filter(([, line]) => line.section === sectionId && !line.host))
-    if (lines.length >= 4) return { documentId, lines: lines.slice(0, 4).map(([id, line]) => ({ id, text: line.text })) }
+    if (lines.length >= 4) return { documentId, headingId: 'sec.' + sectionId, lines: lines.slice(0, 4).map(([id, line]) => ({ id, text: line.text })) }
   }
-  throw new Error('The first file needs a section with four plain lines')
+  throw new Error('The first file needs a titled section with four plain lines')
 }
 
 function proposal(documentId, line, order, variants) {
@@ -47,7 +47,7 @@ function proposal(documentId, line, order, variants) {
     variants: variants.map((text, index) => ({ label: 'Variant ' + (index + 1), text, author: 'claude' })) }
 }
 
-function installFake({ seedJson, mode, phase }) {
+function installFake({ seedJson, mode, phase, viewer }) {
   const data = JSON.parse(seedJson)
   data.state = data.state || {}
   if (phase) data.state.phase = { phase }
@@ -64,7 +64,7 @@ function installFake({ seedJson, mode, phase }) {
       }),
     }),
   }
-  const user = { async me() { return { id: 'u1', name: 'Curator', isOwner: true } }, async can() { return true } }
+  const user = { async me() { return viewer || { id: 'u1', name: 'Curator', isOwner: true } }, async can() { return true } }
   window.__arenaData = data
   window.__arenaMode = mode
   window.claude = { use: async name => (name === 'db' ? database : name === 'user' ? user : null) }
@@ -76,7 +76,7 @@ const check = (name, passed, detail) => results.push(`${passed ? 'PASS' : 'FAIL'
 async function openPage(browser, html, scenario) {
   const page = await browser.newPage()
   page.on('pageerror', error => results.push(`FAIL ${scenario.name}: page error ${error.message}`))
-  await page.addInitScript(installFake, { seedJson: JSON.stringify(scenario.seed), mode: scenario.mode, phase: scenario.phase })
+  await page.addInitScript(installFake, { seedJson: JSON.stringify(scenario.seed), mode: scenario.mode, phase: scenario.phase, viewer: scenario.viewer })
   await page.route('**/arena-under-check.html', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: html }))
   await page.goto('http://arena.test/arena-under-check.html', { timeout: 20000 })
   await page.waitForSelector('textarea.lt:not([readonly])', { timeout: 15000 })
@@ -84,6 +84,17 @@ async function openPage(browser, html, scenario) {
     pick: id => page.evaluate(id => { const vote = window.__arenaData.votes && window.__arenaData.votes.u1; return vote && vote.picks && vote.picks[id] ? vote.picks[id].pick : null }, id),
     text: id => page.evaluate(id => { for (const document of Object.values(window.__arenaData.docs)) if (document.lines && document.lines[id]) return document.lines[id].text; return null }, id),
     proposalStatus: id => page.evaluate(id => window.__arenaData.proposals[id].status, id),
+    attention: id => page.evaluate(id => { for (const document of Object.values(window.__arenaData.docs)) if (document.lines && document.lines[id]) return !!document.lines[id].attention; return null }, id),
+    noteBoxFocused: agent => page.evaluate(agent => { const element = document.activeElement; return !!element && element.matches('textarea.note-in') && element.hasAttribute('data-agent') === agent }, agent),
+    // a row's own background once nothing hovers or focuses it, as [red, green, blue, alpha]
+    background: selector => page.evaluate(selector => {
+      document.activeElement.blur()
+      const context = document.createElement('canvas').getContext('2d')
+      context.fillStyle = getComputedStyle(document.querySelector(selector)).backgroundColor
+      context.fillRect(0, 0, 1, 1)
+      return [...context.getImageData(0, 0, 1, 1).data]
+    }, selector),
+    leftCount: () => page.evaluate(() => Number(document.querySelector('.docprogress b').textContent)),
     active: () => page.evaluate(() => { const element = document.activeElement; const row = element.closest && element.closest('.row'); return { row: element.dataset.row || null, line: element.dataset.line || null, inRow: row ? row.dataset.row : null, tag: element.tagName } }),
     visibleRows: () => page.$$eval('.row[data-row]', rows => rows.filter(row => row.offsetParent).map(row => row.dataset.row)),
     settle: () => page.waitForTimeout(300),
@@ -91,9 +102,12 @@ async function openPage(browser, html, scenario) {
   return { page, ...helpers }
 }
 
-async function checkTeam(browser, html, phase, lines) {
+const reddish = ([red, green, blue, alpha]) => alpha > 0 && red > green && red > blue
+const sameColour = (first, second) => first.every((value, index) => Math.abs(value - second[index]) <= 2)
+
+async function checkTeam(browser, html, phase, documentId, headingId, lines) {
   const name = 'team ' + phase
-  const { page, pick, text, active, visibleRows, settle } = await openPage(browser, html, { name, seed, mode: 'team', phase: phase === 'open' ? 'open' : null })
+  const { page, pick, text, attention, noteBoxFocused, background, leftCount, active, visibleRows, settle } = await openPage(browser, html, { name, seed, mode: 'team', phase: phase === 'open' ? 'open' : null })
   const rows = await visibleRows()
   const nextOf = id => rows[rows.indexOf(id) + 1]
   const [a, b, c, d] = lines.map(line => line.id)
@@ -118,10 +132,18 @@ async function checkTeam(browser, html, phase, lines) {
   check(`${name}: F2 edits the focused row`, (await active()).line === c, await active())
   await page.keyboard.press('Escape')
   check(`${name}: Esc returns to the row`, (await active()).row === c, await active())
+  for (const retired of ['k', 'o', 'n', 'e', 'd']) await page.keyboard.press(retired)
+  await settle()
+  check(`${name}: retired letter keys do nothing`, (await pick(c)) === null && (await text(c)) === lines[2].text && (await active()).row === c, { pick: await pick(c), active: await active() })
+  await page.keyboard.press('w')
+  await settle()
+  const marked = await attention(c)
+  await page.keyboard.press('w')
+  await settle()
+  check(`${name}: W toggles the closer-look mark`, marked === true && (await attention(c)) === false, { marked, after: await attention(c) })
   await page.keyboard.press('a')
   await settle()
-  check(`${name}: A keeps the line`, (await pick(c)) === 'keep', await pick(c))
-  check(`${name}: A moves to the next row`, (await active()).row === nextOf(c), await active())
+  check(`${name}: A opens the note for the agent`, await noteBoxFocused(true), await active())
 
   await page.click(`textarea.lt[data-line="${d}"]`)
   await page.keyboard.press('Control+End')
@@ -134,63 +156,142 @@ async function checkTeam(browser, html, phase, lines) {
   await page.keyboard.press('ArrowUp')
   await page.waitForTimeout(100)
   check(`${name}: ArrowUp on the first line edits the previous line`, (await active()).inRow === d, await active())
+  await page.keyboard.press('Escape')
+
+  check(`${name}: no approve-all button`, (await page.$$('[data-act="approveFile"]')).length === 0)
+  check(`${name}: no add-lines box until a + opens one`, (await page.$$('.addline')).length === 0, (await page.$$('.addline')).length)
 
   if (phase === 'open') {
-    await page.keyboard.press('Escape')
-    await page.keyboard.press('k')
+    await page.focus(`.row[data-row="${c}"]`)
+    await page.keyboard.press('Delete')
     await settle()
-    check(`${name}: K stays an alias of A`, (await pick(d)) === 'keep', await pick(d))
-    const target = (await active()).row
-    await page.keyboard.press('d')
+    check(`${name}: Delete drops on the first press and moves on`, (await pick(c)) === 'drop' && (await active()).row === nextOf(c), { pick: await pick(c), active: await active() })
+    const dropped = await background(`.row[data-row="${c}"]`)
+    check(`${name}: a dropped line is tinted red`, reddish(dropped), dropped)
+    await page.focus(`.row[data-row="${c}"]`)
+    await page.keyboard.press('Delete')
     await settle()
-    check(`${name}: D drops and moves on`, (await pick(target)) === 'drop' && (await active()).row === nextOf(target), { pick: await pick(target), active: await active() })
+    check(`${name}: Delete on a dropped line restores it`, (await pick(c)) === null, await pick(c))
+  } else {
+    await page.focus(`.row[data-row="${c}"]`)
+    await page.keyboard.press('Delete')
+    await settle()
+    check(`${name}: Delete deletes on the first press and moves on`, (await text(c)) === null && (await active()).row === nextOf(c), { text: await text(c), active: await active() })
+    await page.keyboard.press('Control+z')
+    await settle()
+    check(`${name}: Ctrl+Z brings the deleted line back`, (await text(c)) === lines[2].text, await text(c))
+
+    const before = await leftCount()
+    const headingApprove = `.row[data-row="${headingId}"] .mine [data-act="approve"]`
+    check(`${name}: a heading has the approve control`, !!(await page.$(headingApprove)))
+    await page.click(headingApprove)
+    await settle()
+    check(`${name}: approving a heading counts in the progress`, (await pick(headingId)) === 'keep' && (await leftCount()) === before - 1, { pick: await pick(headingId), before, after: await leftCount() })
+
+    await page.hover(`.row[data-row="${b}"]`)
+    await page.click(`.row[data-row="${b}"] .add-after`)
+    await page.keyboard.type('Inserted by check-page.')
+    await page.keyboard.press('Enter')
+    await settle()
+    const order = await page.evaluate(([documentId, sectionId]) => Object.entries(window.__arenaData.docs[documentId].lines).filter(([, line]) => line.section === sectionId).sort((x, y) => x[1].order - y[1].order).map(([, line]) => line.text), [documentId, headingId.slice(4)])
+    check(`${name}: the + under a line adds lines right after it`, order[order.indexOf(lines[1].text) + 1] === 'Inserted by check-page.', order)
+
+    for (let guard = 0; guard < 40; guard++) {
+      const button = await page.$('section.sticker [data-act="approve"][aria-pressed="false"]')
+      if (!button) break
+      await button.click()
+      await settle()
+    }
+    check(`${name}: a fully approved file shows the done state`, !!(await page.$('section.sticker.file-done')) && !!(await page.$(`#nav .tab.done[data-v="${documentId}"]`)))
   }
   await page.close()
 }
 
-async function checkSolo(browser, html, documentId, lines) {
+// a colleague who is not the admin: A opens their team note, Delete drops
+async function checkColleague(browser, html, lines) {
+  const name = 'team open, colleague'
+  const colleagueSeed = JSON.parse(JSON.stringify(seed))
+  colleagueSeed.people = { u1: { name: 'Colleague', order: 1 }, u2: { name: 'Curator', order: 2 } }
+  colleagueSeed.grants = { admin: { uid: 'u2', at: 1 } }
+  const { page, pick, noteBoxFocused, active, settle } = await openPage(browser, html, { name, seed: colleagueSeed, mode: 'team', phase: 'open', viewer: { id: 'u1', name: 'Colleague', isOwner: false } })
+  const [a, b] = lines.map(line => line.id)
+  await page.focus(`.row[data-row="${a}"]`)
+  await page.keyboard.press('a')
+  await settle()
+  check(`${name}: A opens the team note`, await noteBoxFocused(false), await active())
+  await page.focus(`.row[data-row="${b}"]`)
+  await page.keyboard.press('w')
+  await page.keyboard.press('Delete')
+  await settle()
+  check(`${name}: Delete drops the line`, (await pick(b)) === 'drop', await pick(b))
+  await page.close()
+}
+
+async function checkSolo(browser, html, documentId, headingId, lines) {
   const name = 'solo'
   const [a, b, c, d] = lines
   const soloSeed = JSON.parse(JSON.stringify(seed))
   soloSeed.proposals = {
     'check-one': proposal(documentId, a, 0, [a.text + ' (suggested)']),
     'check-two': proposal(documentId, b, 1, [b.text + ' (suggested)']),
+    'check-three': Object.assign(proposal(documentId, c, 2, []), { kind: 'delete' }),
   }
   const soloHtml = html.replace(/mode:"team"/, 'mode:"solo"')
-  const { page, pick, text, proposalStatus, active, visibleRows, settle } = await openPage(browser, soloHtml, { name, seed: soloSeed, mode: 'solo' })
+  const { page, pick, text, attention, noteBoxFocused, background, proposalStatus, active, visibleRows, settle } = await openPage(browser, soloHtml, { name, seed: soloSeed, mode: 'solo' })
   await settle()
 
-  check(`${name}: lines without a suggestion start approved`, (await pick(c.id)) === 'keep' && (await pick(d.id)) === 'keep', [await pick(c.id), await pick(d.id)])
-  check(`${name}: changed lines wait for the reviewer`, (await pick(a.id)) === null && (await pick(b.id)) === null, [await pick(a.id), await pick(b.id)])
+  check(`${name}: lines without a suggestion start approved`, (await pick(d.id)) === 'keep', await pick(d.id))
+  check(`${name}: an unchanged heading starts approved`, (await pick(headingId)) === 'keep' && !!(await page.$(`.row[data-row="${headingId}"].st-accepted .mine [data-act="approve"][aria-pressed="true"]`)), await pick(headingId))
+  check(`${name}: changed lines wait for the reviewer`, (await pick(a.id)) === null && (await pick(b.id)) === null && (await pick(c.id)) === null, [await pick(a.id), await pick(b.id), await pick(c.id)])
   check(`${name}: suggestions start folded`, (await page.$$('.sg-alt')).length === 0, (await page.$$('.sg-alt')).length)
   check(`${name}: no team controls`, (await page.$$('[data-act="openTeam"],[data-act="joinStart"],[data-act="requestAdmin"],[data-act="toggleManage"]')).length === 0)
+  check(`${name}: no approve-all button`, (await page.$$('[data-act="approveFile"]')).length === 0)
   await page.click(`[data-act="toggleSuggestionFold"][data-sg="check-one"]`)
   check(`${name}: Show unfolds the suggestion`, (await page.$$('.sg-alt')).length === 1, (await page.$$('.sg-alt')).length)
 
   await page.focus(`.row[data-row="${a.id}"]`)
-  await page.keyboard.press('a')
+  await page.keyboard.press('Enter')
   await settle()
-  check(`${name}: A takes the suggested wording and approves`, (await text(a.id)) === a.text + ' (suggested)' && (await pick(a.id)) === 'keep' && (await proposalStatus('check-one')) === 'accepted', { text: await text(a.id), pick: await pick(a.id) })
+  check(`${name}: Enter on a suggestion opens its wording`, await page.evaluate(() => document.activeElement.matches('textarea.sg-text')), await active())
+  await page.keyboard.press('Enter')
+  await settle()
+  check(`${name}: Enter there takes the suggested wording and approves`, (await text(a.id)) === a.text + ' (suggested)' && (await pick(a.id)) === 'keep' && (await proposalStatus('check-one')) === 'accepted', { text: await text(a.id), pick: await pick(a.id) })
 
   await page.focus(`.row[data-row="${b.id}"]`)
-  await page.keyboard.press('o')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
   await settle()
-  check(`${name}: O keeps the original and approves`, (await text(b.id)) === b.text && (await pick(b.id)) === 'keep' && (await proposalStatus('check-two')) === 'rejected', { text: await text(b.id), pick: await pick(b.id) })
+  check(`${name}: Enter in a folded line's box keeps the original and approves`, (await text(b.id)) === b.text && (await pick(b.id)) === 'keep' && (await proposalStatus('check-two')) === 'rejected', { text: await text(b.id), pick: await pick(b.id), status: await proposalStatus('check-two') })
 
+  await page.click(`[data-act="toggleSuggestionFold"][data-sg="check-three"]`)
+  await page.mouse.move(0, 0)
+  const proposed = await background(`.row.sg-before[data-row="${c.id}"]`)
   const rows = await visibleRows()
   await page.focus(`.row[data-row="${c.id}"]`)
-  await page.keyboard.press('d')
+  await page.keyboard.press('Delete')
   await settle()
-  check(`${name}: one D only arms the delete`, (await text(c.id)) === c.text, await text(c.id))
-  await page.keyboard.press('d')
-  await settle()
-  check(`${name}: a second D deletes and moves on`, (await text(c.id)) === null && (await active()).row === rows[rows.indexOf(c.id) + 1], { text: await text(c.id), active: await active() })
+  check(`${name}: Delete confirms a proposed deletion on the first press`, (await text(c.id)) === null && (await proposalStatus('check-three')) === 'accepted' && (await active()).row === rows[rows.indexOf(c.id) + 1], { text: await text(c.id), active: await active() })
+  await page.click('details.draft-removed>summary')
+  const deleted = await background('details.draft-removed .r1gone')
+  check(`${name}: a deleted line is tinted red, a proposed deletion is not`, reddish(deleted) && !reddish(proposed) && !sameColour(deleted, proposed), { deleted, proposed })
 
   await page.focus(`.row[data-row="${d.id}"]`)
-  await page.keyboard.press('r')
+  await page.keyboard.press('Delete')
   await settle()
-  const noteBox = await page.evaluate(() => document.activeElement.tagName === 'TEXTAREA' && !document.activeElement.classList.contains('lt'))
-  check(`${name}: R opens a note for the agent`, noteBox, await active())
+  check(`${name}: Delete deletes a line on the first press`, (await text(d.id)) === null, await text(d.id))
+  await page.keyboard.press('Control+z')
+  await settle()
+  check(`${name}: Ctrl+Z brings it back`, (await text(d.id)) === d.text, await text(d.id))
+  check(`${name}: a file with nothing left to address shows the done state`, !!(await page.$('section.sticker.file-done')), await page.evaluate(() => document.querySelector('.docprogress').textContent))
+
+  await page.focus(`.row[data-row="${d.id}"]`)
+  await page.keyboard.press('w')
+  await settle()
+  check(`${name}: W marks the line`, (await attention(d.id)) === true, await attention(d.id))
+  await page.focus(`.row[data-row="${d.id}"]`)
+  await page.keyboard.press('a')
+  await settle()
+  check(`${name}: A opens a note for the agent`, await noteBoxFocused(true), await active())
   await page.close()
 }
 
@@ -219,16 +320,17 @@ async function checkPlain(browser, html, documentId) {
 ;(async () => {
   const chromium = loadChromium()
   const html = fs.readFileSync(pageFile, 'utf8')
-  const { documentId, lines } = firstLines()
+  const { documentId, headingId, lines } = firstLines()
   const browser = await chromium.launch()
   try {
-    await checkTeam(browser, html, 'prep', lines)
-    await checkTeam(browser, html, 'open', lines)
-    await checkSolo(browser, html, documentId, lines)
+    await checkTeam(browser, html, 'prep', documentId, headingId, lines)
+    await checkTeam(browser, html, 'open', documentId, headingId, lines)
+    await checkColleague(browser, html, lines)
+    await checkSolo(browser, html, documentId, headingId, lines)
     await checkPlain(browser, html, documentId)
   } finally {
     await browser.close()
+    console.log(results.join('\n'))
   }
-  console.log(results.join('\n'))
   if (results.some(result => result.startsWith('FAIL'))) process.exitCode = 1
 })().catch(error => { console.error(error); process.exit(1) })
