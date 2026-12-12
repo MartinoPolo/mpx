@@ -25,13 +25,19 @@ the compaction limit, compaction count with the latest summary, waiting count wi
 path, and quota with its observation time. Orca's chat footer reads it; the file is rewritten only
 when its content changes.
 
+Inside an Orca terminal, the renderer also forwards the raw payload to Orca's status line endpoint
+(`scripts/lib/orca-statusline-forward.mts`), at most every 15 seconds and only when it carries
+`rate_limits`. Orca installs its own forwarding status line only into an empty slot, so without this
+its usage view gets no live Claude limits.
+
 `scripts/subagent-status-line.mts` collapses the tasks panel into one row while sub-agents run
 (`● 2 running · 1×Opus 1×Sonnet · 210k tokens · 4m`) and hides the per-agent rows. It keeps no state.
 
 ## Constraints
 
-- Render ticks stay cheap and local: one git call and small temp-dir caches, no network, no
-  background processes, no credential reads.
+- Render ticks stay cheap and local: one git call and small temp-dir caches, no background
+  processes, no credential reads. The only network call is the throttled post to Orca on localhost,
+  made after the rows are written and bounded by a short timeout.
 - Quota comes from stdin `rate_limits`, falling back to the last-known per-account cache; a cache
   older than 15 minutes shows its age, older than 30 minutes turns the row to a warning, and missing
   data renders as `quota unknown`. A plan without a 5-hour window shows only the weekly one.
