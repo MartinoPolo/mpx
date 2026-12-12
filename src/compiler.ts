@@ -13,12 +13,11 @@ import type {
   SkillMetadata,
   Thinking,
 } from './contracts.js';
-import { LUNA_ALLOWED_THINKING } from './pi-model-routing.js';
+import { LUNA_ALLOWED_THINKING, piFamilyReference } from './pi-model-routing.js';
 
 const HARNESSES: readonly Harness[] = ['pi', 'claude'];
 const MODEL_CLASSES: readonly ModelClass[] = ['mechanical', 'exploration', 'standard', 'reviewer', 'advanced', 'frontier'];
 const THINKING_LEVELS: readonly Thinking[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-const PI_LUNA_MODEL = 'openai-codex/gpt-6-luna';
 const CAPABILITIES: readonly Capability[] = ['read', 'search', 'shell', 'write', 'browser', 'web'];
 const EXPOSURES: readonly Exposure[] = ['normal', 'name-only', 'explicit-only'];
 const OUTPUT_ROOTS = ['dist/packs', 'dist/pi', 'dist/claude'] as const;
@@ -605,7 +604,7 @@ function nativeAgent(data: Mapping, metadata: AgentMetadata, profiles: RuntimePr
   native.name = `${MPX_PREFIX}${String(data.name)}`;
   const model = profiles.models[harness][metadata.modelClass];
   const thinking = metadata.thinkingOverrides?.[harness] ?? metadata.thinking;
-  if (harness === 'pi' && model === PI_LUNA_MODEL && !LUNA_ALLOWED_THINKING.includes(thinking)) {
+  if (harness === 'pi' && piFamilyReference(model, {})?.family === 'luna' && !LUNA_ALLOWED_THINKING.includes(thinking)) {
     throw new Error(`${String(data.name)} Pi Luna thinking must be high, xhigh, or max`);
   }
   native.model = model;
