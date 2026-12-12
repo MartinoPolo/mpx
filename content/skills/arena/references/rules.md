@@ -9,8 +9,8 @@ agreement first.
 
 - **team:** a curator prepares the draft, then colleagues vote on each line (the sections below).
 - **solo:** one reviewer answers an agent's proposed changes. The phase stays prep and the page
-  shows no seats, admin requests, people panel or "Open to the team". Lines without an open
-  suggestion start approved once, so the review asks only about what changed. Suggestions start
+  shows no seats, admin requests, people panel or "Open to the team". Lines and headings without an
+  open suggestion start approved once, so the review asks only about what changed. Suggestions start
   folded behind Show, since the reviewer reads the line first; in team mode they start open because
   reviewing them is what colleagues are there for.
 - A decision-only board (photos, mockups, options) uses the Decisions tab: options, a drag board
@@ -23,10 +23,17 @@ agreement first.
   and text does not jump in size or position when a box starts editing.
 - Colour follows the consequence, in every arena: deleting or dropping is always red, and where
   deletion is the proposed action its button is the solid primary one; keeping is green or neutral.
-  A red keep or a green delete reads as the opposite action.
+  A red keep or a green delete reads as the opposite action. A deleted or dropped line that stays
+  visible has a red row; a line only proposed for deletion keeps a plain row with its text struck,
+  so a red row always means the line is gone.
+- Reworded is a saturated cool blue, apart from approved green in hue and lightness in both themes,
+  and also carries a pencil, so the two states never rest on colour alone.
 - Clicking a line's text edits it, with no intermediate step; undo and redo are header buttons as
   well as shortcuts.
-- Progress counts the items still to address, so headings and deleted lines never stall it.
+- Progress counts every line and heading still to address; deleted lines never stall it.
+- On touch screens every control is a target of about 40px reachable by tap, without hover or
+  sideways scrolling: at phone width a row's text takes the first line and its controls the lines
+  below.
 - The page says what to review in it, and an open question says why it is asked.
 - Lines show which source they come from and mark lines shared by several; conflicts between
   sources come in as options or suggestions rather than being settled silently. Fixes the curator
@@ -52,11 +59,13 @@ agreement first.
   exists only here. Shift+Enter while editing breaks a line, and leaving the box turns each piece
   into its own line below, so a long sentence becomes items voted on separately; a fenced block
   never splits. Tab nests a line as a sub-bullet of the one above, Shift+Tab un-nests it; nesting
-  keeps the votes. A file header button approves or withdraws every line at once. Colleagues see a
-  read-only draft under a red "work in progress" banner.
+  keeps the votes. Each line and heading is approved on its own. The + under a hovered or focused
+  line adds lines after it, and stays shown on touch screens. Colleagues see a read-only draft under
+  a red "work in progress" banner.
 - **Open to team:** the admin's approval counts as one keep vote and silence accepts a line, so
   nobody waits for others. Any drop or reword opens the line; it settles when one option has more
-  than 66% of the votes ("don't care" is optional and not counted). Reasons are optional.
+  than 66% of the votes ("don't care" is optional and not counted). Reasons are optional. A heading
+  is voted on like a line, and a heading the team drops takes its section with it.
 - The admin can return to prep, decide stalemated lines and mark lines or sections that need a
   closer look; the mark does not change the settle rule.
 
@@ -74,17 +83,18 @@ agreement first.
 
 - Lines work like a spreadsheet with a text editor in each cell: a focused row navigates, its box
   edits. Hidden rows are skipped.
-- One keymap for every mode, so a reviewer never relearns it. On a focused row ↑/↓ move, and
-  Enter, F2 or E edits. A approves or keeps (K is an alias from earlier rounds); on a line with an
-  open suggestion of one wording it takes that wording, with several it shows them. O keeps the
-  original wording of a changed line and approves it. D drops while voting and deletes in prep,
-  the first press arming it as the delete button does. N is "don't care". R opens a note for the
-  agent. A vote, approval or deletion moves on to the next row. Alt+↑/↓ moves the line for the
-  admin.
+- One keymap for every mode, so a reviewer never relearns it. On a focused row ↑/↓ move and Enter
+  or F2 edits; on a line with a shown suggestion it opens the suggested wording, or keeps the line
+  when the suggestion deletes it. Delete deletes in prep, confirming a proposed deletion, and drops
+  while voting, on the first press since Ctrl+Z undoes it; on a dropped line, or one in a Removed
+  list, it restores it. W marks the line for a closer look and Alt+↑/↓ moves it, for the admin. A
+  opens the note for the agent, or a colleague's team note. Ctrl+Z and Ctrl+Y undo and redo.
+  Approving and the other votes are Enter in the box or the row's buttons. A vote, approval or
+  deletion moves on to the next row.
 - In a box, Enter accepts what the box shows, changed or not, and focuses the next row: pressing
   Enter after editing means the wording is final, so it needs no separate click. ↑ on the first
   visual line and ↓ on the last continue editing the neighbouring line at the same column and accept
-  nothing. Esc drops the typing.
+  nothing. Esc drops the typing. Under a folded suggestion, Enter also keeps the line over it.
 - A suggestion's own wording is also accepted with Enter; notes keep Ctrl+Enter because they are
   prose of several lines.
 
@@ -104,7 +114,8 @@ agreement first.
 - A file tab's bottom edge is its progress meter and a pill counts the lines still to approve in
   prep or still open while voting; the file header repeats both as a wide bar with the count
   written out. A fully approved file in prep, or a resolved one while voting, turns its tab green
-  with a check. Orange marks the selected file in every state.
+  with a check, and its whole view green with a done chip in the header. Orange marks the selected
+  file in every state.
 - A skill's folder and tab title follow the `name:` line of its frontmatter, without the prefixes
   offered in the `d.prefix` decision, so editing that line renames the skill.
 - A file uses another when one of its lines names the other's full path. Links are read from the
@@ -186,7 +197,7 @@ agreement first.
   Only real conflicts are red because a red mark on every reworded decision buried them.
 - While voting is open, colleagues propose a change to a decision on its card, seeing first what
   follows from it; the admin accepts or dismisses each proposal.
-- Suggestions sit on the line they change: the line turns into a red row showing what goes, each
+- Suggestions sit on the line they change: the line keeps a plain row with what goes struck, each
   variant is a green row showing what comes, with its own Accept, and a solid badge names the
   confidence. A variant names its `author`; a Claude or OpenAI model gets its provider's mark, so
   the curator sees which model wrote which wording. Clicking a variant's text opens a blue row for the admin's own version, diffed against
