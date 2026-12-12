@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, normalize, resolve } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 
@@ -29,7 +29,7 @@ async function writeFakeApp(fixture: Fixture, nextWindow: unknown): Promise<void
   const app = join(fixture.projects, 'alfred-control-center');
   await writeJson(join(app, 'package.json'), { name: 'fake-app', private: true, scripts: { 'brief:next-window': 'node next-window.mjs', 'brief:validate': 'node validate.mjs' } });
   await writeFile(join(app, 'next-window.mjs'), `console.log(${JSON.stringify(JSON.stringify(nextWindow))});\n`);
-  await writeFile(join(app, 'validate.mjs'), `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(fixture.validatorCalls)}, JSON.stringify(process.argv.slice(2)) + '\\n');\nconsole.log('Valid: every chapter can be shown.');\n`);
+  await writeFile(join(app, 'validate.mjs'), `import { appendFileSync, readFileSync } from 'node:fs';\nJSON.parse(readFileSync(process.argv[4], 'utf8'));\nappendFileSync(${JSON.stringify(fixture.validatorCalls)}, JSON.stringify(process.argv.slice(2)) + '\\n');\nconsole.log('Valid: every chapter can be shown.');\n`);
 }
 
 async function withFixture<Result>(use: (fixture: Fixture) => Promise<Result>): Promise<Result> {
@@ -81,7 +81,11 @@ async function readJson(path: string): Promise<any> {
 }
 
 async function validatorCalls(fixture: Fixture): Promise<string[][]> {
-  return (await readFile(fixture.validatorCalls, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  return (await readFile(fixture.validatorCalls, 'utf8')).trim().split('\n').map((line) => {
+    const callArguments: string[] = JSON.parse(line);
+    // pnpm can repeat Windows path separators; the validator must still read the same document.
+    return callArguments.map((argument, index) => index === 2 ? normalize(argument) : argument);
+  });
 }
 
 test('the monthly start keeps the month and window the app names in the month folder', async () => {
