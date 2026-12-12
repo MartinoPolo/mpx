@@ -41,7 +41,7 @@ either. `<skill-dir>` is this skill's directory.
    a lead-in line with one nested line per item, so each can be voted on alone. Questions the curator
    cannot answer yet become decisions without a pick; conflicts between sources become options or
    proposals, never silent choices. In solo mode, the lines are the current text and each change is
-   a `proposals` entry.
+   a `proposals` entry. For instruction files, follow `references/instruction-lines.md`.
 3. Copy `assets/arena.html` to `index.html` in that folder and fill in the `ARENA` block at the top of
    its script, `mode` included; nothing else in the page is specific to a subject.
 4. Load the `artifact-design` and `artifact-capabilities` skills, then publish `index.html` as a new
