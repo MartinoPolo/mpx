@@ -171,6 +171,7 @@ test('projects deterministic native metadata while preserving bodies and support
 
   const piAgent = byPath.get('dist/pi/agents/mpx-explorer.md')!;
   assert.deepEqual(frontmatter(piAgent), {
+    allowed_subagents: 'mpx-explorer',
     description: 'Explore the repository 🔍.',
     metadata: { owner: 'mpx' },
     model: 'pi/exploration',
@@ -189,6 +190,31 @@ test('projects deterministic native metadata while preserving bodies and support
     name: 'mpx-explorer',
     tools: 'read-tool, search-tool',
   });
+});
+
+test('grants Pi agents nested delegation only to agents within their capabilities', async () => {
+  const root = await fixture();
+  const agent = (name: string, capabilities: string) => `---
+name: ${name}
+description: ${name} agent.
+metadata:
+  mpx:
+    schemaVersion: 1
+    modelClass: standard
+    thinking: high
+    capabilities: [${capabilities}]
+---
+Body.
+`;
+  await put(root, 'content/agents/executor.md', agent('executor', 'read, search, write'));
+  await put(root, 'content/agents/shipper.md', agent('shipper', 'search'));
+  const projected = new Map((await projectContent(root))
+    .filter(item => item.path.includes('/agents/mpx-'))
+    .map(item => [item.path, frontmatter(item.content)]));
+  assert.equal(projected.get('dist/pi/agents/mpx-executor.md')?.allowed_subagents, 'mpx-executor, mpx-explorer, mpx-shipper');
+  assert.equal(projected.get('dist/pi/agents/mpx-explorer.md')?.allowed_subagents, 'mpx-explorer, mpx-shipper');
+  assert.equal(projected.get('dist/pi/agents/mpx-shipper.md')?.allowed_subagents, 'mpx-shipper');
+  assert.equal(projected.get('dist/claude/agents/mpx-executor.md')?.allowed_subagents, undefined);
 });
 
 test('projects harness-specific thinking overrides before the shared default', async () => {

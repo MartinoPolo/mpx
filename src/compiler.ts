@@ -598,9 +598,18 @@ function nativeSkill(data: Mapping, metadata: SkillMetadata, harness: Harness): 
   return native;
 }
 
-function nativeAgent(data: Mapping, metadata: AgentMetadata, profiles: RuntimeProfiles, harness: Harness): Mapping {
+/**
+ * Pi agents may delegate only to agents whose capabilities they already hold, so nesting can never widen
+ * a child's tool authority.
+ */
+function nestedSubagentGrant(metadata: AgentMetadata, agents: ReadonlyMap<string, AgentMetadata>): string[] {
+  return [...agents].filter(([, candidate]) => candidate.capabilities.every(capability => metadata.capabilities.includes(capability)))
+    .map(([name]) => `${MPX_PREFIX}${name}`).sort();
+}
+
+function nativeAgent(data: Mapping, metadata: AgentMetadata, profiles: RuntimeProfiles, harness: Harness, allowedSubagents: readonly string[]): Mapping {
   const native = canonicalNativeMetadata(data);
-  for (const field of ['model', 'tools', 'thinking', 'effort']) delete native[field];
+  for (const field of ['model', 'tools', 'thinking', 'effort', 'allowed_subagents']) delete native[field];
   native.name = `${MPX_PREFIX}${String(data.name)}`;
   const model = profiles.models[harness][metadata.modelClass];
   const thinking = metadata.thinkingOverrides?.[harness] ?? metadata.thinking;
@@ -611,6 +620,7 @@ function nativeAgent(data: Mapping, metadata: AgentMetadata, profiles: RuntimePr
   native[harness === 'pi' ? 'thinking' : 'effort'] = thinking;
   const tools = metadata.capabilities.flatMap((capability) => profiles.tools[harness][capability]);
   native.tools = [...new Set(tools)].join(', ');
+  if (harness === 'pi') native.allowed_subagents = allowedSubagents.join(', ');
   if (harness === 'claude') {
     const servers = metadata.capabilities.flatMap((capability) => Object.entries(profiles.mcpServers?.[capability] ?? {}));
     if (servers.length > 0) native.mcpServers = servers.map(([name, server]) => ({ [name]: server }));
@@ -683,15 +693,19 @@ export async function projectContent(root: string): Promise<Projection[]> {
     }
   }
 
-  for (const source of sources.filter((file) => /^agents\/[^/]+\.md$/.test(file.relative))) {
+  const agents = sources.filter((file) => /^agents\/[^/]+\.md$/.test(file.relative)).map((source) => {
     const filename = path.posix.basename(source.relative, '.md');
     assertBareName(filename, `content/${source.relative} filename`);
     const parsed = parseMarkdown(`content/${source.relative}`, source.content);
-    const metadata = agentMetadata(parsed.data, filename, `content/${source.relative}`);
+    return { filename, parsed, metadata: agentMetadata(parsed.data, filename, `content/${source.relative}`) };
+  });
+  const agentMetadataByName = new Map(agents.map(({ filename, metadata }) => [filename, metadata]));
+  for (const { filename, parsed, metadata } of agents) {
+    const allowedSubagents = nestedSubagentGrant(metadata, agentMetadataByName);
     for (const harness of HARNESSES) {
       const destination = `dist/${harness}/agents/${MPX_PREFIX}${filename}.md`;
       const body = replacePlaceholders(parsed.body, harness, destination);
-      add(destination, renderMarkdown(nativeAgent(parsed.data, metadata, profiles, harness), body));
+      add(destination, renderMarkdown(nativeAgent(parsed.data, metadata, profiles, harness, allowedSubagents), body));
     }
   }
 
