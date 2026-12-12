@@ -115,6 +115,8 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
 
 ## Runtime and safeguards
 
+- **Keep Pi package patches local.** Patches in `patches/` are not offered upstream; rebase them only
+  when an update is needed, keeping just what upstream still lacks.
 - **Resume native sessions, not imported copies.** Native transcripts are authoritative; restore the
   exact harness, account, working directory, session, model, and recoverable effort. Unknown values
   require an explicit override.
