@@ -1,13 +1,14 @@
 ---
-name: arena
+name: instructions-arena
 description:
-  'Builds and maintains review arenas: artifact pages where a curator and a team vote on and reword
-  a document line by line (team mode), or one reviewer answers an agent''s proposed changes (solo
-  mode). Use to create, seed, change, check, answer notes in, freeze or sync an arena.'
+  'Builds and maintains instruction arenas: artifact pages where a curator and a team vote on and
+  reword instructions and other files line by line (team mode), or one reviewer answers an agent''s
+  proposed changes (solo mode), with a Decisions tab for choices without lines. Use to create, seed,
+  change, check, answer notes in, freeze or sync an instructions arena.'
 argument-hint: '[subject or arena URL]'
 triggers:
-  create arena; review arena; team review page; vote on skill lines; review an agent's rewrite line
-  by line; update or sync an arena
+  instructions arena; create arena; review arena; team review page; vote on skill lines; review an
+  agent's rewrite line by line; update or sync an arena
 metadata:
   author: MartinoPolo
   version: '1.0'
@@ -18,7 +19,7 @@ metadata:
     defaultExposure: explicit-only
 ---
 
-# Arena
+# Instructions arena
 
 An arena is one artifact page, `assets/arena.html`, plus its ArtifactData database. How the page
 behaves and why is `references/rules.md`; keep the two in step and read the rules before changing
