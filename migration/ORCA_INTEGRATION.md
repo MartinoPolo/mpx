@@ -56,8 +56,8 @@ implementations remain Orca-owned.
 
 The [maintained subagent patch](../extensions/README.md#quiet-subagents) excludes parent-only Orca
 extensions before their factories execute: removing handlers after loading cannot undo factory
-side effects. This boundary is not covered by automated tests, nor are installed Orca HTTP callbacks
-or Windows toasts.
+side effects. `migration/upstream-probe.mjs` proves this boundary in a disposable session; installed
+Orca HTTP callbacks and Windows toasts are not covered.
 
 The native Pi cancellation event disarms quiet-result recovery without adding model messages or
 notifications. Orca marks a user-cancelled Pi run itself; whole-session completion while subagents

@@ -50,7 +50,8 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   resolve collisions through provenance and explicit comparison, never blanket deletion or disabling.
   Reserve `mpx-` for MPX-owned skills and agents, and use project-owned names for new project skills.
 - **Propagate selected packs to subagents.** Parent and child sessions need the same effective
-  workflow vocabulary; discovery and named-skill preloading must preserve that selection.
+  workflow vocabulary, so MPX offers the selected pack roots to child discovery rather than patching
+  the subagent runner.
 - **Deliver each instruction once, scoped natively.** Claude imports shared `AGENTS.md` through the
   account `CLAUDE.md`, which also reaches subagents; the SessionStart hook adds only machine roots,
   a restart instruction after compaction, and a warning when the project's packs are not loaded.
@@ -114,6 +115,8 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
 
 ## Runtime and safeguards
 
+- **Keep Pi package patches local.** Patches in `patches/` are not offered upstream; rebase them only
+  when an update is needed, keeping just what upstream still lacks.
 - **Resume native sessions, not imported copies.** Native transcripts are authoritative; restore the
   exact harness, account, working directory, session, model, and recoverable effort. Unknown values
   require an explicit override.

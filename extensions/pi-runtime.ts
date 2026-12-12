@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { readUserConfig } from '../src/config.js';
 import { resolveFooterRepository } from '../src/pi-footer-data.js';
 import { isMpxRuntimeSelected } from '../src/runtime-selection.js';
+import { registerPackSkillPropagation } from '../src/pi-pack-skills.js';
 import { createPiUiExtension } from './pi-ui.js';
 import bashTimeout from './pi-bash.js';
 import context from './pi-context.js';
@@ -16,6 +17,7 @@ import modelRouting from './pi-model-routing.js';
 export default async function mpx(pi: ExtensionAPI): Promise<void> {
   if (!(await isMpxRuntimeSelected(fileURLToPath(new URL('../', import.meta.url))))) return;
   context(pi);
+  registerPackSkillPropagation(pi);
   safeguards(pi);
   bashTimeout(pi);
   formatting(pi);

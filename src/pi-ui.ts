@@ -748,7 +748,6 @@ export function registerPiUi(pi: ExtensionAPI, options: PiUiOptions = {}): void 
   const unsubscribeQuestion = pi.events.on('rpiv:ask-user:blocked', onQuestionBlocked);
   const unsubscribeActivityRequest = pi.events.on(PI_ACTIVITY_REQUEST_EVENT, onActivityRequest);
   const unsubscribeConsume = pi.events.on('subagents:rpc:consume', refreshConsumedResultsSoon);
-  const unsubscribeDelivery = pi.events.on('subagents:result-delivered', refreshConsumedResultsSoon);
 
   const liveAgentRows = (): LiveAgent[] => {
     const now = finiteNonNegative(liveAgentTiming.now());
@@ -804,8 +803,13 @@ export function registerPiUi(pi: ExtensionAPI, options: PiUiOptions = {}): void 
     refreshLiveWidget();
     requestRender();
   };
+  // Nested and workflow agents belong to their spawning agent's run, not to this session's children.
+  const ownsLifecycle = (payload: unknown): boolean => {
+    const source = record(payload);
+    return own() && source?.parentAgentId === undefined && source?.workflowId === undefined;
+  };
   const onChildCreated = (payload: unknown): void => {
-    if (!own()) return;
+    if (!ownsLifecycle(payload)) return;
     const id = nonempty(record(payload)?.id);
     if (!id) return;
     knownSubagents.add(id);
@@ -817,7 +821,7 @@ export function registerPiUi(pi: ExtensionAPI, options: PiUiOptions = {}): void 
     beginChildRun(id, payload, status === 'running' || liveAgents.get(id)?.status === 'running' ? 'running' : 'queued');
   };
   const onChildStarted = (payload: unknown): void => {
-    if (!own()) return;
+    if (!ownsLifecycle(payload)) return;
     const id = nonempty(record(payload)?.id);
     if (!id) return;
     knownSubagents.add(id);
@@ -828,7 +832,7 @@ export function registerPiUi(pi: ExtensionAPI, options: PiUiOptions = {}): void 
     beginChildRun(id, payload, 'running');
   };
   const onChildFinished = (payload: unknown): void => {
-    if (!own()) return;
+    if (!ownsLifecycle(payload)) return;
     const agent = finishedAgentFromLifecycle(payload);
     if (!agent) return;
     knownSubagents.add(agent.id);
@@ -1129,7 +1133,6 @@ export function registerPiUi(pi: ExtensionAPI, options: PiUiOptions = {}): void 
     unsubscribeQuestion();
     unsubscribeActivityRequest();
     unsubscribeConsume();
-    unsubscribeDelivery();
     unsubscribeCreated();
     unsubscribeStarted();
     unsubscribeCompleted();

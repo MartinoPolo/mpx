@@ -1,0 +1,703 @@
+diff --git a/src/agent-manager.ts b/src/agent-manager.ts
+index c89112f0a34ad9ab0f65584822460143dd8b313d..a0873fcde486102ea417ca66987b0283ee8c3748 100644
+--- a/src/agent-manager.ts
++++ b/src/agent-manager.ts
+@@ -914,12 +914,17 @@ export class AgentManager {
+       configCwd: options.configCwd ?? (customCwd !== undefined ? ctx.cwd : undefined),
+       signal: record.abortController!.signal,
+       onToolActivity: (activity) => {
++        record.lastActivityAt = Date.now();
+         if (activity.type === "end") record.toolUses++;
+         options.onToolActivity?.(activity);
+       },
+       onTurnEnd: options.onTurnEnd,
+-      onTextDelta: options.onTextDelta,
++      onTextDelta: (delta, fullText) => {
++        record.lastActivityAt = Date.now();
++        options.onTextDelta?.(delta, fullText);
++      },
+       onAssistantUsage: (usage) => {
++        record.lastActivityAt = Date.now();
+         addUsage(record.lifetimeUsage, usage);
+         addUsage(record.ownUsage, usage);
+         this.onUsage?.(record, usage);
+@@ -1395,10 +1400,12 @@ export class AgentManager {
+           maxTurns: options?.maxTurns ?? record.invocation?.maxTurns,
+           onTurnEnd: options?.onTurnEnd,
+           onToolActivity: (activity) => {
++            record.lastActivityAt = Date.now();
+             if (activity.type === "end") record.toolUses++;
+             options?.onToolActivity?.(activity);
+           },
+           onAssistantUsage: (usage) => {
++            record.lastActivityAt = Date.now();
+             addUsage(record.lifetimeUsage, usage);
+             addUsage(record.ownUsage, usage);
+             this.onUsage?.(record, usage);
+@@ -1524,10 +1531,12 @@ export class AgentManager {
+       maxTurns: options.maxTurns ?? record.invocation?.maxTurns,
+       onTurnEnd: options.onTurnEnd,
+       onToolActivity: (activity) => {
++        record.lastActivityAt = Date.now();
+         if (activity.type === "end") record.toolUses++;
+         options.onToolActivity?.(activity);
+       },
+       onAssistantUsage: (usage) => {
++        record.lastActivityAt = Date.now();
+         addUsage(record.lifetimeUsage, usage);
+         addUsage(record.ownUsage, usage);
+         this.onUsage?.(record, usage);
+diff --git a/src/agent-record-entry.ts b/src/agent-record-entry.ts
+index 38e4c7dab652b8a907b040918188c3bd7e31711b..46d4ddb10b1d7bfe3db3e99be0c851ed2c7352b6 100644
+--- a/src/agent-record-entry.ts
++++ b/src/agent-record-entry.ts
+@@ -42,6 +42,9 @@ export interface AgentRecordEntryData {
+   alias?: string;
+   /** Set when the agent's work lived in a worktree that is now gone — see {@link worktreeLost}. */
+   worktreeLost?: boolean;
++  /** MPX: the footer's model, effort and cost history survives a reload. */
++  invocation?: AgentRecord["invocation"];
++  lifetimeUsage?: AgentRecord["lifetimeUsage"];
+ }
+ 
+ /**
+@@ -72,6 +75,8 @@ export function agentRecordEntryData(record: AgentRecord): AgentRecordEntryData
+     handle: record.handle,
+     alias: record.alias,
+     worktreeLost: worktreeLost(record) || undefined,
++    invocation: record.invocation,
++    lifetimeUsage: record.lifetimeUsage,
+   };
+ }
+ 
+diff --git a/src/agent-runner.ts b/src/agent-runner.ts
+index 446f1c591da3ac13cc6a0e6245e633aa182d93ff..82f8b4c904c3437c8b695b41425b5bd5d1adb0f7 100644
+--- a/src/agent-runner.ts
++++ b/src/agent-runner.ts
+@@ -142,6 +142,33 @@ export function extensionCanonicalNames(extPath: string): string[] {
+   return pkg && pkg !== canonical ? [canonical, pkg] : [canonical];
+ }
+ 
++// MPX: Orca's status, titlebar and prefill extensions describe the parent's terminal tab; a child loading
++// them would overwrite the parent's state. Settings patterns keep them from loading at all.
++const PARENT_ONLY_EXTENSION_NAMES = new Set(["orca-agent-status", "orca-titlebar-spinner", "orca-prefill"]);
++
++const PARENT_ONLY_EXTENSION_PATTERNS = [...PARENT_ONLY_EXTENSION_NAMES].flatMap(name =>
++  [`${name}.ts`, `${name}.js`, `${name}/index.ts`, `${name}/index.js`].flatMap(file => [`!**/${file}`, `-extensions/${file}`]),
++);
++
++/** A read-only copy of the settings that never loads parent-only extensions and never writes native settings. */
++export function createChildSettingsManager(settingsManager: SettingsManager): SettingsManager {
++  const scopedSettings = {
++    global: settingsManager.getGlobalSettings(),
++    project: settingsManager.getProjectSettings(),
++  };
++  for (const scope of ["global", "project"] as const) {
++    scopedSettings[scope].extensions = [...(scopedSettings[scope].extensions ?? []), ...PARENT_ONLY_EXTENSION_PATTERNS];
++  }
++  return SettingsManager.fromStorage(
++    { withLock: (scope, operation) => { operation(JSON.stringify(scopedSettings[scope])); } },
++    { projectTrusted: settingsManager.isProjectTrusted() },
++  );
++}
++
++function isParentOnlyExtensionPath(extensionPath: string): boolean {
++  return extensionCanonicalNames(extensionPath).some(name => PARENT_ONLY_EXTENSION_NAMES.has(name));
++}
++
+ /**
+  * Classify `extensions: string[]` frontmatter entries for the loader-level filter.
+  *
+@@ -1028,7 +1055,8 @@ export async function runAgent(
+   // It's only needed when we're neither loading everything without excludes
+   // (`extensions: true` or a `"*"` wildcard) nor nothing (`noExtensions`).
+   const loadAll = extensions === true || extensionsSpec?.wildcard === true;
+-  const additionalExtensionPaths = extensionsSpec?.paths.length ? extensionsSpec.paths : undefined;
++  const childExtensionPaths = extensionsSpec?.paths.filter(extensionPath => !isParentOnlyExtensionPath(extensionPath));
++  const additionalExtensionPaths = childExtensionPaths?.length ? childExtensionPaths : undefined;
+   // Pre-filter discovered set, captured by the override — the exclude-typo warning
+   // must compare against this, not the surviving set (absence from survivors is
+   // an exclude *succeeding*).
+@@ -1054,7 +1082,7 @@ export async function runAgent(
+   // to trust would load its `.pi` extensions and settings, and pi's built-in MCP
+   // would start the stdio servers in its `.pi/mcp.json`.
+   const projectTrusted = ctx.isProjectTrusted();
+-  const settingsManager = SettingsManager.create(configCwd, agentDir, { projectTrusted });
++  const settingsManager = createChildSettingsManager(SettingsManager.create(configCwd, agentDir, { projectTrusted }));
+   // That trust covers the parent's project (`configCwd`), not a directory a spawn
+   // was sent into. The session answers `ctx.isProjectTrusted()` for its own cwd,
+   // which pi's MCP uses to read `<cwd>/.pi/mcp.json` — so a cross-directory session
+@@ -1063,7 +1091,7 @@ export async function runAgent(
+   const sessionSettingsManager =
+     resolve(effectiveCwd) === resolve(configCwd)
+       ? settingsManager
+-      : Object.assign(SettingsManager.create(configCwd, agentDir, { projectTrusted }), {
++      : Object.assign(createChildSettingsManager(SettingsManager.create(configCwd, agentDir, { projectTrusted })), {
+           isProjectTrusted: () => false,
+         });
+   const nestedCallGate: NestedCallGate = {};
+diff --git a/src/completion-outbox.ts b/src/completion-outbox.ts
+index 368077fb95baec3875180ddeee6b6da6ddd4ff63..1763ecdd0766c54b3d880958189ed3e79bc8fb2e 100644
+--- a/src/completion-outbox.ts
++++ b/src/completion-outbox.ts
+@@ -8,14 +8,14 @@
+  * default `one-at-a-time` mode, so the outbox holds them and sends ONE message
+  * at the boundary instead.
+  *
+- * - Parent busy: held until `turn_end`, which pi emits after the tool batch and
+- *   before it reads the steering queue.
++ * MPX patch: results stay outside a working parent's prompt.
++ *
++ * - Parent busy: held until its run ends; the model joins what it needs with
++ *   `get_subagent_result`, which cancels the pending notice.
+  * - Parent idle: sent after a short hold, so near-simultaneous completions
+- *   share a turn and `get_subagent_result` still gets a moment to consume one.
+- * - Parent turn aborted (Esc) or failed: held through it — pi clears its own
+- *   queues on Esc — and sent once the run has ended, starting a turn. Claude
+- *   Code keeps an agent's completion queued through Esc the same way and runs
+- *   it as soon as the interrupted turn stops.
++ *   share a turn, at most three per turn.
++ * - Parent cancelled (`session_abort`): held, unsent, until the user or the
++ *   model acts again.
+  * - Headless parent (print/JSON mode): nothing comes after the run settles, so
+  *   the parent's `agent_before_settle` waits for background work, `take`s what
+  *   is pending and returns it as an entry that continues the run.
+@@ -26,6 +26,8 @@ import type { NotificationDetails } from "./types.js";
+ /** How long an idle parent's notification is held before it is sent. */
+ export const NOTIFICATION_HOLD_MS = 200;
+ 
++const MAX_ITEMS_PER_DELIVERY = 3;
++
+ export interface OutboxMessage {
+   content: string;
+   details: NotificationDetails;
+@@ -45,6 +47,7 @@ export class CompletionOutbox {
+   private items: OutboxItem[] = [];
+   private timer: ReturnType<typeof setTimeout> | undefined;
+   private disposed = false;
++  private paused = false;
+ 
+   constructor(
+     /** Delivers one message as a steer that triggers a turn when the parent is idle. */
+@@ -63,12 +66,16 @@ export class CompletionOutbox {
+     if (!this.parentRunning()) this.arm();
+   }
+ 
+-  /** The parent finished a turn: its tool batch is done, the next model call is not. */
+-  onTurnEnd(stopReason: string | undefined): void {
+-    // An aborted turn ends its run; a failed one may be retried. Either way
+-    // what is held waits for the next boundary or the run's end — sent now,
+-    // it would sit in a queue pi is about to clear.
+-    if (stopReason !== "aborted" && stopReason !== "error") this.flush();
++  /** MPX: the user cancelled, so nothing is sent until they or the model act again. */
++  pause(): void {
++    this.paused = true;
++    if (this.timer) clearTimeout(this.timer);
++    this.timer = undefined;
++  }
++
++  /** Called as a run starts, whose end sends what is held. */
++  resume(): void {
++    this.paused = false;
+   }
+ 
+   /** Whether a notification naming `id` is waiting to be sent. */
+@@ -99,6 +106,7 @@ export class CompletionOutbox {
+ 
+   /** Not reset by later items: the first completion is never pushed back. */
+   private arm(): void {
++    if (this.paused) return;
+     this.timer ??= setTimeout(() => {
+       this.timer = undefined;
+       this.flush();
+@@ -110,17 +118,18 @@ export class CompletionOutbox {
+    * sent — for a caller that delivers it itself, such as a headless parent's
+    * `agent_before_settle` boundary returning it as an entry.
+    */
+-  take(): OutboxMessage | undefined {
++  take(limit = Infinity): OutboxMessage | undefined {
+     if (this.timer) clearTimeout(this.timer);
+     this.timer = undefined;
+-    const items = this.items;
+-    this.items = [];
++    const items = this.items.slice(0, limit);
++    this.items = this.items.slice(limit);
+     const messages = items.map(item => item.build(item.ids));
+     return messages.length > 0 ? combine(messages) : undefined;
+   }
+ 
+   private flush(): void {
+-    const message = this.take();
++    // MPX: a bounded batch per turn; the rest follows when that turn ends.
++    const message = this.take(MAX_ITEMS_PER_DELIVERY);
+     if (!message) return;
+     // A send from a timer can outlive the session it was meant for (pi -p
+     // tearing down): pi throws on the stale context, and nothing is left to tell.
+diff --git a/src/index.ts b/src/index.ts
+index 50b7e3b31979e903853473d94aa018f9c2ce1679..233ad2a901fca7ddbd1691648f1a7869e9ed8d2e 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -14,7 +14,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
+ import { homedir } from "node:os";
+ import { isAbsolute, join } from "node:path";
+ import { type AgentSession, defineTool, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+-import { Container, isKeyRelease, matchesKey, type ScrollViewScrollbar, type SettingItem, Text } from "@earendil-works/pi-tui";
++import { Container, isKeyRelease, matchesKey, type ScrollViewScrollbar, type SettingItem, Text, visibleWidth } from "@earendil-works/pi-tui";
+ import { Type } from "typebox";
+ import { abortable } from "./abortable.js";
+ import { hasAgentBadge, renderAgentName } from "./agent-color.js";
+@@ -445,7 +445,8 @@ export default function (pi: ExtensionAPI) {
+     (message) => pi.sendMessage<NotificationDetails>({
+       customType: "subagent-notification",
+       content: message.content,
+-      display: true,
++      // MPX: the model reads results; the user sees the agents in the widget and footer.
++      display: false,
+       details: message.details,
+     }, { deliverAs: "steer", triggerTurn: true }),
+     () => currentCtx?.signal !== undefined,
+@@ -463,7 +464,8 @@ export default function (pi: ExtensionAPI) {
+     try {
+       const footer = record.outputFile ? `\nFull transcript available at: ${record.outputFile}` : '';
+       const message = {
+-        content: formatTaskNotification(record, 500, showCost) + footer,
++        // MPX: the whole result within a bound, so the model need not fetch it again.
++        content: formatTaskNotification(record, 15000, showCost) + footer,
+         details: buildNotificationDetails(record, 500, agentActivity.get(record.id)),
+       };
+       outbox.add({ ids: [record.id], build: () => message });
+@@ -1480,14 +1482,15 @@ export default function (pi: ExtensionAPI) {
+     widget.onTurnStart();
+   });
+ 
+-  // The parent's tool batch is done and its next model call not yet made: the
+-  // boundary where completions are delivered, as in Claude Code.
+-  pi.on("turn_end", (event) => {
+-    registerTurnGroup();
+-    outbox.onTurnEnd(event.message.role === "assistant" ? event.message.stopReason : undefined);
+-  });
++  // MPX: completions wait while the parent works, which joins them with
++  // get_subagent_result; what is still unread is sent once the run ends.
++  pi.on("turn_end", () => registerTurnGroup());
+   pi.on("agent_end", () => outbox.onAgentEnd());
+   pi.on("agent_settled", () => outbox.onAgentEnd());
++  // MPX: after a cancellation nothing is sent until the user or the model acts again.
++  pi.on("session_abort" as any, () => outbox.pause());
++  pi.on("input", (event) => { if (event.source !== "extension") outbox.resume(); });
++  pi.on("tool_call", (event) => { if (event.toolName === SUBAGENT_TOOL_NAMES.AGENT) outbox.resume(); });
+ 
+   // ---- Headless drain (print / JSON mode) ----
+   // Nothing follows a headless parent's run: pi prints its last message and
+@@ -1518,9 +1521,8 @@ export default function (pi: ExtensionAPI) {
+   pi.on("agent_before_settle", async (event, ctx) => {
+     if (!isHeadless(ctx) || !hasBackgroundWork()) return;
+     // A failed or aborted final turn ends the run; forcing a continuation into
+-    // it would reopen a run pi is tearing down (mirrors CompletionOutbox.onTurnEnd,
+-    // which suppresses on "aborted"/"error"). pi already short-circuits the abort
+-    // case before this boundary; guarding it too is harmless and symmetric.
++    // it would reopen a run pi is tearing down. pi already short-circuits the
++    // abort case before this boundary; guarding it too is harmless.
+     if (event.outcome !== "completed") return;
+     process.stderr.write(
+       `[pi-subagents] Waiting for background work to finish (${describeBackgroundWork()}). Press Ctrl+C to exit now.\n`,
+@@ -1655,7 +1657,7 @@ Custom agents: .pi/agents/<name>.md (project) or ${getAgentDir()}/agents/<name>.
+ Notes:
+ - description: 3-5 words (shown in UI). Prompts must be self-contained — the agent has not seen this conversation.
+ - Parallel work: one message, multiple Agent calls — they run concurrently.
+-- Subagents run in the background by default; you'll be notified when one completes. Pass run_in_background: false only when your very next action depends on the result and nothing else could usefully happen while it runs. Never fabricate or predict a pending agent's results — if the user asks before the notification arrives, say it's still running.
++- Subagents run in the background by default. Continue independent work, then join with get_subagent_result wait: true (or agent_ids and wait_for: "any") before your final report; waiting is event-driven, so do not sleep or poll. Pass run_in_background: false only when your very next action depends on the result and nothing else could usefully happen while it runs. Never fabricate or predict a pending agent's results — if the user asks before you have joined it, say it's still running.
+ - The result is not shown to the user — summarize it for them. Verify an agent's claimed code changes before reporting work done.
+ - resume continues a previous agent by ID; steer_subagent messages a running one.${isolationCompactGuideline}`;
+ 
+@@ -1678,9 +1680,9 @@ If the target is already known, use a direct tool — \`read\` for a known path,
+ - When you launch multiple agents for independent work, send them in a single message with multiple tool uses so they run concurrently. If the user specifies that they want you to run agents "in parallel", you MUST send a single message with multiple Agent tool use content blocks.
+ - When the agent is done, it returns a single message back to you. The result is not visible to the user — to show the user, send a text message with a concise summary.
+ - Trust but verify: an agent's summary describes what it intended to do, not necessarily what it did. When an agent writes or edits code, check the actual changes before reporting the work as done.
+-- Agents run in the background by default. When an agent runs in the background, you will be automatically notified when it completes — do NOT sleep, poll, or proactively check on its progress. Continue with other work or respond to the user instead.
++- Agents run in the background by default. Continue independent work, then join with get_subagent_result wait: true (or agent_ids and wait_for: "any") before your final report; waiting is event-driven, so do not sleep or poll.
+ - **Foreground vs background**: Pass \`run_in_background: false\` only when your very next action depends on the agent's result and nothing else could usefully happen while it runs — e.g., a research agent whose finding gates the edit you're about to make. Otherwise let it run in the background (the default) — this includes fire-and-forget work, independent investigations, and anything where the user might hand you something else in the meantime. Wanting the result "next" is not enough on its own.
+-- **Don't race**: after launching a background agent, you know nothing about its results. Never fabricate or predict them in any format — not as prose, summary, or structured output. The completion notification arrives in a later turn; it is never something you write yourself. If the user asks before it lands, say the agent is still running — give status, not a guess.
++- **Don't race**: after launching a background agent, you know nothing about its results. Never fabricate or predict them in any format — not as prose, summary, or structured output. Its result reaches you only through get_subagent_result or a later delivery, never something you write yourself. If the user asks before then, say the agent is still running — give status, not a guess.
+ - Use resume with an agent ID to continue a previous agent's work. A new (non-resume) Agent call starts a fresh agent with no memory of prior runs, so the prompt must be self-contained.
+ - Use steer_subagent to send mid-run messages to a running background agent.
+ - Clearly tell the agent whether you expect it to write code or just to do research (search, file reads, etc.), since it is not aware of the user's intent.
+@@ -1763,7 +1765,7 @@ Terse command-style prompts produce shallow, generic work.
+       // Names Explore only when it can be spawned, as Claude Code does (#330).
+       // Read at registration, like the type list in the description.
+       `For broad codebase exploration or research, spawn Agent with an appropriate subagent_type${getAvailableTypes().includes("Explore") ? " (e.g. Explore)" : ""}. Otherwise use direct tools (read, grep, find) when the target is already known.`,
+-      "When an agent runs in the background, you will be notified on completion — do not poll or sleep waiting for it. Continue with other work instead.",
++      "Continue independent work while Agent runs; when none remains, join with get_subagent_result wait: true before your final report. Do not sleep or poll.",
+       "Trust but verify: an agent's summary describes intent, not outcome. When an agent writes or edits code, check the actual changes before reporting work as done.",
+     ],
+     parameters: Type.Object({
+@@ -1801,7 +1803,7 @@ Terse command-style prompts produce shallow, generic work.
+       ),
+       run_in_background: Type.Optional(
+         Type.Boolean({
+-          description: "Defaults to true — the agent runs detached, returning its ID immediately, and you are notified on completion. Set false only when your very next action depends on the result; the call then blocks and returns the agent's full output inline.",
++          description: "Defaults to true — the agent runs detached, returning its ID immediately; continue independent work, then join it with get_subagent_result wait: true. Set false only when your very next action depends on the result; the call then blocks and returns the agent's full output inline.",
+         }),
+       ),
+       resume: Type.Optional(
+@@ -2085,26 +2087,11 @@ Terse command-style prompts produce shallow, generic work.
+       // This is the pre-session snapshot — agent-manager overwrites it with the
+       // effective values the moment a session reports them.
+       const { modelName, modelId } = model ? describeModel(model) : { modelName: undefined, modelId: undefined };
+-      // What the caller SPELLED, kept only if it names a different model than the
+-      // one that won. Model input is fuzzy — `"haiku"` and
+-      // `"anthropic/claude-haiku-4-5"` are the same model — so comparing the two
+-      // strings would disclose an override that never happened. A spelling that
+-      // resolves to nothing is still worth disclosing: it cannot have taken effect.
+-      const askedModel = ((asked: string | undefined) => {
+-        if (!asked) return undefined;
+-        const resolvedAsked = resolveModel(asked, ctx.modelRegistry);
+-        if (typeof resolvedAsked === "string") return asked;
+-        return resolvedAsked.provider === model?.provider && resolvedAsked.id === model?.id ? undefined : asked;
+-      })(resolvedConfig.overridden?.model);
+       const effectiveMaxTurns = normalizeMaxTurns(resolvedConfig.maxTurns ?? getDefaultMaxTurns());
+       const agentInvocation: AgentInvocation = {
+         modelName,
+         modelId,
+         thinking,
+-        // Only set where the agent file outranked the caller, so the surfaces can
+-        // disclose a parameter that was accepted but could not take effect (#182).
+-        requestedThinking: resolvedConfig.overridden?.thinking,
+-        requestedModel: askedModel,
+         // Explicit value only — the default fallback would just add noise.
+         // Normalize so `0` (unlimited) doesn't surface as a misleading "max turns: 0".
+         maxTurns: normalizeMaxTurns(resolvedConfig.maxTurns),
+@@ -2245,7 +2232,7 @@ Terse command-style prompts produce shallow, generic work.
+             `Type: ${existing.type}\n` +
+             (record.outputFile ? `Output file: ${record.outputFile}\n` : "") +
+             (isQueued ? `Position: queued (max ${manager.getMaxConcurrent()} concurrent)\n` : "") +
+-            `\nYou will be notified when this agent completes.\n` +
++            `\nJoin with get_subagent_result wait: true when independent work ends.\n` +
+             `Use get_subagent_result to retrieve full results, or steer_subagent to send it messages.`,
+             { ...detailBaseFor(record), toolUses: record.toolUses, tokens: "", durationMs: 0, status: "background" as const, agentId: id },
+           );
+@@ -2303,7 +2290,7 @@ Terse command-style prompts produce shallow, generic work.
+           `Description: ${params.description}\n` +
+           (record?.outputFile ? `Output file: ${record.outputFile}\n` : "") +
+           (isQueued ? `Position: queued (max ${manager.getMaxConcurrent()} concurrent)\n` : "") +
+-          `\nYou will be notified when this agent completes.\n` +
++          `\nJoin with get_subagent_result wait: true when independent work ends.\n` +
+           `Use get_subagent_result to retrieve full results, or steer_subagent to send it messages.\n` +
+           `Do not duplicate this agent's work.`,
+           { ...detailBaseFor(record), toolUses: 0, tokens: "", durationMs: 0, status: "background" as const, agentId: id },
+@@ -3120,16 +3107,116 @@ Terse command-style prompts produce shallow, generic work.
+ 
+   // ---- get_subagent_result tool ----
+ 
++  // MPX: results the model reads whole within a bound; longer ones point at the saved child session.
++  const RESULT_CHARACTER_BUDGET = 48000;
++
++  const isPending = (record: AgentRecord) => record.status === "running" || record.status === "queued";
++
++  /** Queued agents have no promise yet, so poll until they leave the queue, then await like a running one. */
++  async function waitForRecord(record: AgentRecord, signal: AbortSignal | undefined): Promise<void> {
++    while (record.status === "queued") {
++      await abortable(new Promise<void>((resolve) => setTimeout(resolve, QUEUE_WAIT_POLL_MS)), signal);
++    }
++    if (record.promise) await abortable(record.promise, signal);
++  }
++
++  /** Reports each awaited agent's elapsed and quiet time every second, so a long wait shows which child is stuck. */
++  async function waitWithProgress(
++    records: AgentRecord[],
++    onUpdate: ((update: { content: { type: "text"; text: string }[]; details: any }) => void) | undefined,
++    wait: () => Promise<void>,
++  ): Promise<void> {
++    if (!onUpdate) return wait();
++    const update = () => {
++      const now = Date.now();
++      onUpdate({
++        content: [{ type: "text", text: "" }],
++        details: {
++          waitingAgents: records.map(record => ({
++            name: record.alias ?? record.handle ?? record.type,
++            status: record.status,
++            elapsedMs: (record.completedAt ?? now) - record.startedAt,
++            quietMs: record.status === "running" && record.lastActivityAt !== undefined ? now - record.lastActivityAt : undefined,
++          })),
++        },
++      });
++    };
++    update();
++    const interval = setInterval(update, 1000);
++    interval.unref();
++    try { await wait(); } finally { clearInterval(interval); }
++  }
++
++  function formatAgentResult(record: AgentRecord, verbose: boolean | undefined): string {
++    const displayName = getDisplayName(record.type);
++    const duration = formatDuration(record.startedAt, record.completedAt);
++    const tokens = formatLifetimeTokens(record);
++    const contextPercent = getSessionContextPercent(record.session);
++    const statsParts = [`Tool uses: ${record.toolUses}`];
++    if (tokens) statsParts.push(tokens);
++    if (showCost) {
++      const costText = formatCost(getLifetimeCost(record.lifetimeUsage));
++      if (costText) statsParts.push(`Cost: ${costText}`);
++    }
++    if (contextPercent !== null) statsParts.push(`Context: ${Math.round(contextPercent)}%`);
++    if (record.compactionCount) statsParts.push(`Compactions: ${record.compactionCount}`);
++    statsParts.push(`Duration: ${duration}`);
++
++    let output =
++      `Agent: ${record.id}\n` +
++      `Type: ${displayName} | Status: ${record.status}${getStatusNote(record.status)} | ${statsParts.join(" | ")}\n` +
++      `Description: ${record.description}\n\n`;
++
++    if (record.status === "running") {
++      output += "Agent is still running. Use wait: true or check back later.";
++    } else if (record.status === "error") {
++      output += `Error: ${record.error}${partialOutputSuffix(record)}`;
++    } else {
++      output += record.result?.trim() || "No output.";
++    }
++
++    // Mark result as consumed — suppresses the completion notification
++    if (!isPending(record)) {
++      record.resultConsumed = true;
++      outbox.cancel(record.id);
++    }
++
++    if (verbose && record.session) {
++      const conversation = getAgentConversation(record.session);
++      if (conversation) output += `\n\n--- Agent Conversation ---\n${conversation}`;
++    }
++    return output;
++  }
++
++  const truncateResult = (output: string, budget: number, record: { sessionFile?: string }) =>
++    output.length > budget
++      ? `${output.slice(0, budget)}\n[Truncated; saved child session: ${record.sessionFile ?? "unavailable"}]`
++      : output;
++
++  const formatWaitDuration = (milliseconds: number) => {
++    const seconds = Math.floor(milliseconds / 1000);
++    const hours = Math.floor(seconds / 3600);
++    const minutes = Math.floor(seconds % 3600 / 60);
++    return [hours ? `${hours}h` : "", minutes ? `${minutes}m` : "", `${seconds % 60}s`].filter(Boolean).join(" ");
++  };
++
+   registerToolReportingUsage(defineTool({
+     name: SUBAGENT_TOOL_NAMES.GET_RESULT,
+     label: "Get Agent Result",
+     description:
+-      "Check status and retrieve a background agent's full result — its completion notification carries only a preview. Use the agent ID returned by Agent.",
+-    promptSnippet: "Check status and retrieve results from a background agent",
++      "Check status and retrieve a background agent's full result, or join agents: one agent_id with wait: true, or agent_ids with wait_for: \"any\". Use the agent ID returned by Agent.",
++    promptSnippet: "Join background agents and retrieve their results",
+     parameters: Type.Object({
+-      agent_id: Type.String({
+-        description: "The agent ID to check. The agent's handle also works — its `name` if you gave it one, otherwise its type (`explore`, `explore-2`).",
+-      }),
++      agent_id: Type.Optional(Type.String({
++        description: "The agent ID to check. The agent's handle also works — its `name` if you gave it one, otherwise its type (`explore`, `explore-2`). Mutually exclusive with agent_ids.",
++      })),
++      agent_ids: Type.Optional(Type.Array(Type.String(), {
++        description: "Agent IDs or handles to join with wait_for: \"any\". Mutually exclusive with agent_id.",
++        minItems: 1,
++      })),
++      wait_for: Type.Optional(Type.Literal("any", {
++        description: "With agent_ids, wait until any selected agent finishes and return every selected result that is ready.",
++      })),
+       wait: Type.Optional(
+         Type.Boolean({
+           description: "If true, wait for the agent to complete before returning. Default: false.",
+@@ -3141,82 +3228,84 @@ Terse command-style prompts produce shallow, generic work.
+         }),
+       ),
+     }),
+-    execute: async (_toolCallId, params, signal, _onUpdate, ctx) => {
+-      const record = resolveAgentRef(params.agent_id);
++    renderResult(result, { expanded, isPartial }, theme, renderContext) {
++      const text = result.content[0]?.type === "text" ? result.content[0].text : "";
++      const waiting = (result.details as { waitingAgents?: { name: string; status: string; elapsedMs: number; quietMs?: number }[] } | undefined)?.waitingAgents;
++      if (renderContext.isError || !isPartial || !waiting) {
++        if (renderContext.isError || expanded || text.length <= 240 && text.split("\n").length <= 4) return new Text(text, 0, 0);
++        const preview = text.split("\n").slice(0, 4).join("\n").slice(0, 240).trimEnd();
++        return new Text(`${preview}\n… (expand for full result)`, 0, 0);
++      }
++      const minute = 60_000;
++      const longestName = Math.max(...waiting.map(agent => visibleWidth(agent.name)), 0);
++      const lines = waiting.map(agent => {
++        const elapsedColor = agent.elapsedMs >= 60 * minute ? "error" : agent.elapsedMs >= 30 * minute ? "warning" : "muted";
++        const quietColor = agent.quietMs === undefined ? "muted" : agent.quietMs >= 30 * minute ? "error" : agent.quietMs >= 10 * minute ? "warning" : "muted";
++        return "  " + theme.fg("accent", agent.name) + " ".repeat(longestName - visibleWidth(agent.name)) + theme.fg("dim", " · ")
++          + (agent.status === "running" ? "" : theme.fg("muted", agent.status) + theme.fg("dim", " · "))
++          + theme.fg(elapsedColor, `elapsed ${formatWaitDuration(agent.elapsedMs)}`)
++          + (agent.status === "running" ? theme.fg("dim", " · ") + theme.fg(quietColor, `quiet ${agent.quietMs === undefined ? "unknown" : formatWaitDuration(agent.quietMs)}`) : "");
++      });
++      return new Text(lines.join("\n"), 0, 0);
++    },
++    execute: async (_toolCallId, params, signal, onUpdate, ctx) => {
++      if ((params.agent_id === undefined) === (params.agent_ids === undefined)) {
++        return textResult("Provide exactly one of agent_id or agent_ids.");
++      }
++
++      if (params.agent_ids !== undefined) {
++        if (params.wait_for !== "any") return textResult("agent_ids requires wait_for: \"any\".");
++        const records = params.agent_ids.map(resolveAgentRef);
++        const missing = params.agent_ids.filter((_reference, index) => {
++          const record = records[index];
++          return !record || !isTopLevelAgent(record);
++        });
++        if (missing.length > 0) {
++          return textResult(`Agents not found: ${missing.map(reference => `"${reference}"`).join(", ")}. Retrieve saved results one agent_id at a time.`);
++        }
++        const selected = records as AgentRecord[];
++        if (selected.every(isPending)) {
++          // Stops the losing waits, whose queued polls would otherwise run on.
++          const raceController = new AbortController();
++          const raceSignal = signal ? AbortSignal.any([signal, raceController.signal]) : raceController.signal;
++          try {
++            await waitWithProgress(selected, onUpdate, () => Promise.race(selected.map(record => waitForRecord(record, raceSignal))));
++          } finally {
++            raceController.abort();
++          }
++        }
++        const ready = selected.filter(record => !isPending(record));
++        const budget = Math.floor(RESULT_CHARACTER_BUDGET / Math.max(1, ready.length));
++        return textResult(ready.map(record => truncateResult(formatAgentResult(record, params.verbose), budget, record)).join("\n\n---\n\n"));
++      }
++
++      const agentId = params.agent_id!;
++      const record = resolveAgentRef(agentId);
+       if (!record) {
+         // Evicted, or lost to a reload: answer from the record the session saved.
+         // An evicted handle still resolves to its id through its tombstone. After
+         // a reload there is no tombstone, so the saved entry's handle and alias
+         // have to match on their own.
+-        const tombstone = manager.resolveMention(params.agent_id);
+-        const savedId = tombstone?.kind === "tombstone" ? tombstone.entry.id : params.agent_id;
++        const tombstone = manager.resolveMention(agentId);
++        const savedId = tombstone?.kind === "tombstone" ? tombstone.entry.id : agentId;
+         const saved = findAgentRecordEntry(ctx, savedId, tombstone === undefined);
+         if (saved) {
+           outbox.cancel(saved.id);
+-          return textResult(formatSavedAgentRecord(saved));
++          return textResult(truncateResult(formatSavedAgentRecord(saved), RESULT_CHARACTER_BUDGET, saved));
+         }
+       }
+       if (!record || !isTopLevelAgent(record)) {
+-        return textResult(`Agent not found: "${params.agent_id}". It may have been cleaned up.`);
++        return textResult(`Agent not found: "${agentId}". It may have been cleaned up.`);
+       }
+ 
+       // Wait for completion if requested. Cancellation stops only this tool
+       // call; the background agent keeps running and remains unconsumed so its
+       // completion notification can still be delivered.
+-      // Queued agents have no promise yet (it's created when the queue starts
+-      // them), so poll until they leave the queue, then await like a running one.
+-      if (params.wait && (record.status === "running" || record.status === "queued")) {
+-        while (record.status === "queued") {
+-          await abortable(
+-            new Promise<void>((resolve) => setTimeout(resolve, QUEUE_WAIT_POLL_MS)),
+-            signal,
+-          );
+-        }
+-        if (record.promise) await abortable(record.promise, signal);
+-      }
+-
+-      const displayName = getDisplayName(record.type);
+-      const duration = formatDuration(record.startedAt, record.completedAt);
+-      const tokens = formatLifetimeTokens(record);
+-      const contextPercent = getSessionContextPercent(record.session);
+-      const statsParts = [`Tool uses: ${record.toolUses}`];
+-      if (tokens) statsParts.push(tokens);
+-      if (showCost) {
+-        const costText = formatCost(getLifetimeCost(record.lifetimeUsage));
+-        if (costText) statsParts.push(`Cost: ${costText}`);
+-      }
+-      if (contextPercent !== null) statsParts.push(`Context: ${Math.round(contextPercent)}%`);
+-      if (record.compactionCount) statsParts.push(`Compactions: ${record.compactionCount}`);
+-      statsParts.push(`Duration: ${duration}`);
+-
+-      let output =
+-        `Agent: ${record.id}\n` +
+-        `Type: ${displayName} | Status: ${record.status}${getStatusNote(record.status)} | ${statsParts.join(" | ")}\n` +
+-        `Description: ${record.description}\n\n`;
+-
+-      if (record.status === "running") {
+-        output += "Agent is still running. Use wait: true or check back later.";
+-      } else if (record.status === "error") {
+-        output += `Error: ${record.error}${partialOutputSuffix(record)}`;
+-      } else {
+-        output += record.result?.trim() || "No output.";
+-      }
+-
+-      // Mark result as consumed — suppresses the completion notification
+-      if (record.status !== "running" && record.status !== "queued") {
+-        record.resultConsumed = true;
+-        outbox.cancel(record.id);
+-      }
+-
+-      // Verbose: include full conversation
+-      if (params.verbose && record.session) {
+-        const conversation = getAgentConversation(record.session);
+-        if (conversation) {
+-          output += `\n\n--- Agent Conversation ---\n${conversation}`;
+-        }
++      if (params.wait && isPending(record)) {
++        await waitWithProgress([record], onUpdate, () => waitForRecord(record, signal));
+       }
+ 
+-      return textResult(output);
++      return textResult(truncateResult(formatAgentResult(record, params.verbose), RESULT_CHARACTER_BUDGET, record));
+     },
+   }));
+ 
+diff --git a/src/invocation-config.ts b/src/invocation-config.ts
+index 7cf2b35f6a28127097273bd63eb45e04caffc958..62d75254f379494ba0f0ea9057b87f8765da2004 100644
+--- a/src/invocation-config.ts
++++ b/src/invocation-config.ts
+@@ -123,30 +123,16 @@ export function resolveAgentInvocationConfig(
+   const requested = agentConfig?.isolation ?? params.isolation;
+   const isolation = requested === "worktree" && opts?.worktreeAllowed !== false ? "worktree" : undefined;
+ 
+-  const overriddenThinking = agentConfig?.thinking != null && params.thinking != null
+-    && agentConfig.thinking !== params.thinking
+-    ? params.thinking as ThinkingLevel
+-    : undefined;
+-  const overriddenModel = agentConfig?.model != null && params.model != null
+-    && agentConfig.model !== params.model
+-    ? params.model
+-    : undefined;
+-
++  // MPX: an explicit model or thinking choice overrides the agent file's default, as the parameters promise.
+   return {
+-    modelInput: agentConfig?.model ?? params.model,
+-    modelFromParams: agentConfig?.model == null && params.model != null,
+-    thinking: (agentConfig?.thinking ?? params.thinking) as ThinkingLevel | undefined,
++    modelInput: params.model ?? agentConfig?.model,
++    modelFromParams: params.model != null,
++    thinking: (params.thinking ?? agentConfig?.thinking) as ThinkingLevel | undefined,
+     maxTurns: agentConfig?.maxTurns ?? params.max_turns,
+     inheritContext: agentConfig?.inheritContext ?? params.inherit_context ?? false,
+     runInBackground: agentConfig?.runInBackground ?? params.run_in_background ?? opts?.defaultRunInBackground ?? false,
+     isolated: agentConfig?.isolated ?? params.isolated ?? false,
+     isolation,
+-    // Undefined rather than an empty object when nothing was overridden: callers
+-    // spread this into the invocation snapshot, and an always-present key would
+-    // put `requestedThinking: undefined` on every record.
+-    overridden: overriddenThinking || overriddenModel
+-      ? { thinking: overriddenThinking, model: overriddenModel }
+-      : undefined,
+   };
+ }
+ 
+diff --git a/src/types.ts b/src/types.ts
+index 912c070e83108beaa7db5f57a02f2706565373b6..754f6bd3e1d21f2fc239db5f75b509be476cfdb6 100644
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -244,6 +244,8 @@ export interface AgentRecord {
+   joinMode?: JoinMode;
+   /** Set when result was already consumed via get_subagent_result — suppresses completion notification. */
+   resultConsumed?: boolean;
++  /** MPX: when the agent last streamed text, used a tool or finished a model call; shows how long a running agent has been quiet. */
++  lastActivityAt?: number;
+   /** Steering messages queued before the session was ready. */
+   pendingSteers?: string[];
+   /** Worktree info if the agent is running in an isolated worktree. */
