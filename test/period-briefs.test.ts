@@ -176,6 +176,8 @@ async function startWeek(fixture: Fixture): Promise<string> {
   return JSON.parse(stdout).periodDirectory;
 }
 
+const shiftDay = (day: string, count: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + count * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
 function calendarSource(calendars: unknown[], events: unknown[]) {
   return { status: 'ok', data: { account: 'me@example.com', calendars, events } };
 }
@@ -193,6 +195,17 @@ test('the weekly start names next week: the seven days after the window', async 
   });
 });
 
+test('the weekly look-back window is two weeks until an earlier weekly brief exists, then the window', async () => {
+  await withFixture(async (fixture) => {
+    const firstRun = await readJson(join(await startWeek(fixture), 'start.json'));
+    assert.deepEqual(firstRun.lookBackWindow, { start: shiftDay(firstRun.window.end, -13), end: firstRun.window.end });
+
+    await writeJson(join(fixture.retained, 'weekly-brief', '2026-W47', 'weekly-brief.json'), { kind: 'weekly' });
+    const laterRun = await readJson(join(await startWeek(fixture), 'start.json'));
+    assert.deepEqual(laterRun.lookBackWindow, laterRun.window);
+  });
+});
+
 test('the weekly document writes next week\'s calendar, the judged changes the core counts and the retro findings', async () => {
   await withFixture(async (fixture) => {
     const weekDirectory = await startWeek(fixture);
@@ -206,6 +219,7 @@ test('the weekly document writes next week\'s calendar, the judged changes the c
     ));
     await writeJson(join(weekDirectory, 'sources', 'work.json'), { status: 'unavailable', reason: 'work gatherer: timed out after 8 minutes' });
     await writeJson(join(weekDirectory, 'sources', 'retro-signals.json'), { sessions: [] });
+    await writeJson(join(weekDirectory, 'sources', 'agreed-points', 'index.json'), { projects: [] });
     await mkdir(join(fixture.vault, '_Projekty', 'mpx'), { recursive: true });
     await writeFile(join(fixture.vault, '_Projekty', 'mpx', 'mpx.md'), '# mpx\n\n## Tasks\n- [ ] an existing task\n');
     const guardSignature = 'bash-guard-blocked:arithmetic';
@@ -229,6 +243,16 @@ test('the weekly document writes next week\'s calendar, the judged changes the c
         },
         { signature: guardSignature, title: 'The same failure again' },
       ],
+      forgotten: [
+        {
+          project: 'shop', point: 'undo in the cart', title: 'shop: undo in the cart', because: 'No undo handler on the default branch',
+          logTail: ['Cart polish, 2026-11-24', 'add undo to the cart too'],
+          fix: { prompt: 'Build undo in the cart, agreed in the session "Cart polish".' },
+          task: { title: 'Undo in the cart', destination: { notePath: '_Projekty/mpx/mpx.md', heading: 'Tasks' } },
+        },
+        { project: 'shop', title: 'shop: a point without its name' },
+        { project: 'shop', point: 'undo in the cart', title: 'The same point again' },
+      ],
       narration: { agents: [{ text: 'A blocked shell pattern cost the most time.', targets: ['unknown-target'] }] },
     });
     const changeRows = [
@@ -243,7 +267,7 @@ test('the weekly document writes next week\'s calendar, the judged changes the c
     assert.equal(document.kind, 'weekly');
     assert.equal(document.period, '2026-W48');
     assert.deepEqual(document.sources.map((source: { name: string; status: string }) => [source.name, source.status]), [
-      ['Personal calendar', 'read'], ['Work calendar', 'not-read'], ['Agent changes', 'read'], ['Agent transcripts', 'read'],
+      ['Personal calendar', 'read'], ['Work calendar', 'not-read'], ['Agent changes', 'read'], ['Agent transcripts', 'read'], ['Agreed points', 'read'],
     ]);
 
     const calendar = document.chapters.calendar;
@@ -257,8 +281,8 @@ test('the weekly document writes next week\'s calendar, the judged changes the c
     assert.match(stdout, /summarises changes the core does not count this week: skill:gone; left out/);
     assert.match(stdout, /Changes without a summary[^\n]*\n {2}default-context {2}Default context, changed, \+2 -0/);
 
-    const [guard, playwright] = agents.retro;
-    assert.equal(agents.retro.length, 2);
+    const [guard, playwright, forgotten] = agents.retro;
+    assert.equal(agents.retro.length, 3, 'the forgotten points follow the failures');
     assert.equal(guard.id, await idOf('retro', guardSignature), 'a finding is named by its signature, so a rebuild keeps its decisions');
     assert.deepEqual(guard.options, [
       { kind: 'action', label: 'Run the fix', icon: 'play', execution: { kind: 'session', projectName: 'mpx', prompt: 'Let the Bash guard allow shell arithmetic.' } },
@@ -271,6 +295,16 @@ test('the weekly document writes next week\'s calendar, the judged changes the c
     assert.equal(playwright.minutesLost, null);
     assert.match(stdout, /_Projekty\/mpx\/mpx\.md has no heading "Backlog"; the task is left out/);
     assert.match(stdout, /"The same failure again" repeats the signature/);
+    assert.equal(forgotten.id, await idOf('retro', 'forgotten shop: undo in the cart'), 'a forgotten point is named by its project and point');
+    assert.deepEqual(forgotten.options, [
+      { kind: 'action', label: 'Build it', icon: 'play', execution: { kind: 'session', projectName: 'shop', prompt: 'Build undo in the cart, agreed in the session "Cart polish".' } },
+      { kind: 'task', title: 'Undo in the cart', destination: { notePath: '_Projekty/mpx/mpx.md', heading: 'Tasks' }, priority: null },
+      { kind: 'seen' },
+    ]);
+    assert.equal(forgotten.minutesLost, null);
+    assert.deepEqual(forgotten.logTail, ['Cart polish, 2026-11-24', 'add undo to the cart too']);
+    assert.match(stdout, /A forgotten point has no title, project or point; left out/);
+    assert.match(stdout, /Forgotten point "The same point again" repeats the signature/);
     assert.match(stdout, /agents narration targets nothing on the page: unknown-target/);
     assert.match(stdout, /Summary: 1 change without a summary; the document is valid\.\n?$/);
     assert.deepEqual((await validatorCalls(fixture)).at(-1), ['--kind', 'weekly', documentPath]);
@@ -285,7 +319,7 @@ test('the weekly document without the core keeps the judged changes and says the
     assert.equal(exitCode, 0, stdout);
     const document = await readJson(join(weekDirectory, 'weekly-brief.json'));
     assert.deepEqual(document.chapters.agents.changes, [{ id: 'skill:commit', overview: 'stages by path', summary: [] }]);
-    assert.deepEqual(document.sources.map((source: { status: string }) => source.status), ['not-read', 'not-read', 'not-read', 'not-read']);
+    assert.deepEqual(document.sources.map((source: { status: string }) => source.status), ['not-read', 'not-read', 'not-read', 'not-read', 'not-read']);
     assert.match(stdout, /Changes without a summary[^\n]*\n {2}not read: [^\n]*did not answer/);
   });
 });

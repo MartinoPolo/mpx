@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Writes <week>/weekly-brief.json, the document the Alfred control center serves for the week: next week's calendar
 // from the calendar gatherers' sources/personal.json and work.json, and the Agents chapter's change summaries and retro
-// findings from weekly-brief.judgement.json, which also assigns the calendars and holds the narration. Once the document
+// findings, the repeated failures and the forgotten points, from weekly-brief.judgement.json, which also assigns the
+// calendars and holds the narration. Once the document
 // is written, reads the week's agent changes the core counts into sources/served.json, rewrites the document with them
 // and checks it with the app's validator. Prints the changes without a summary, the retro findings, the problems, the
 // validator's report and a summary line, and keeps the same report in weekly-brief.log. Exit code 2 when the document
@@ -22,8 +23,10 @@ const {
 const KIND = 'weekly';
 const SERVED_READS = { 'agent-changes': 'agent-changes' };
 const RETRO_SIGNALS_FILE = join('sources', 'retro-signals.json');
+const AGREED_POINTS_INDEX_FILE = join('sources', 'agreed-points', 'index.json');
 const SHORT_LENGTH = 60;
 const FIX_ACTION = { kind: 'action', label: 'Run the fix', icon: 'play' };
+const BUILD_ACTION = { kind: 'action', label: 'Build it', icon: 'play' };
 const SEEN = { kind: 'seen' };
 const NARRATED_CHAPTERS = ['calendar', 'agents'];
 
@@ -45,6 +48,7 @@ const judgement = (await readPeriodJson(join(weekDirectory, judgementFileOf(KIND
 const personal = gathererResult(await readPeriodJson(join(weekDirectory, 'sources', 'personal.json'), problems), 'Personal calendar');
 const work = gathererResult(await readPeriodJson(join(weekDirectory, 'sources', 'work.json'), problems), 'Work calendar');
 const retroSignals = await readPeriodJson(join(weekDirectory, RETRO_SIGNALS_FILE), problems);
+const agreedPoints = await readPeriodJson(join(weekDirectory, AGREED_POINTS_INDEX_FILE), problems);
 const vaultDirectory = process.env.MPX_OBSIDIAN_VAULT;
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
@@ -67,6 +71,33 @@ function retroSource() {
   if (!retroSignals) return { name, status: 'not-read', reason: 'brief:retro-signals wrote no sources/retro-signals.json.' };
   return { name, status: 'read', reason: null };
 }
+
+function agreedPointsSource() {
+  const name = 'Agreed points';
+  if (!agreedPoints) return { name, status: 'not-read', reason: 'brief:agreed-points wrote no sources/agreed-points/index.json.' };
+  return { name, status: 'read', reason: null };
+}
+
+// The retro tab's two kinds of finding. A failure's signature names it across rebuilds; a forgotten point is named by
+// its project and point, and its session builds the point in that project.
+const FINDING_KINDS = [
+  {
+    label: 'Retro finding',
+    naming: 'title or signature',
+    entries: () => judgement.retro,
+    signatureOf: (finding) => text(finding?.signature),
+    fixProjectOf: (finding) => text(finding.fix?.projectName),
+    action: FIX_ACTION,
+  },
+  {
+    label: 'Forgotten point',
+    naming: 'title, project or point',
+    entries: () => judgement.forgotten,
+    signatureOf: (finding) => (text(finding?.project) && text(finding?.point) ? `forgotten ${text(finding.project)}: ${text(finding.point)}` : ''),
+    fixProjectOf: (finding) => text(finding.fix?.projectName) || text(finding.project),
+    action: BUILD_ACTION,
+  },
+];
 
 // The judged summary of each change the core counts; without the core's changes, every judged one is kept.
 function changesOf(changeRows, chapterProblems) {
@@ -92,18 +123,18 @@ async function headingsOf(notePath) {
 }
 
 // A finding's task goes under an existing heading of a vault note, as the app appends it there.
-async function taskOption(task, title, chapterProblems) {
+async function taskOption(task, label, title, chapterProblems) {
   if (!task) return [];
   const destination = { notePath: text(task.destination?.notePath), heading: text(task.destination?.heading) };
   const priority = [1, 2, 3, 4, 5].includes(task.priority) ? task.priority : null;
   if (!destination.notePath.endsWith('.md') || !destination.heading) {
-    chapterProblems.push(`Retro finding "${title}" has a task without a note and heading; the task is left out.`);
+    chapterProblems.push(`${label} "${title}" has a task without a note and heading; the task is left out.`);
     return [];
   }
   if (vaultDirectory) {
     const headings = await headingsOf(destination.notePath);
     if (!headings?.includes(destination.heading)) {
-      chapterProblems.push(`Retro finding "${title}": ${destination.notePath} has no heading "${destination.heading}"; the task is left out.`);
+      chapterProblems.push(`${label} "${title}": ${destination.notePath} has no heading "${destination.heading}"; the task is left out.`);
       return [];
     }
   }
@@ -112,40 +143,45 @@ async function taskOption(task, title, chapterProblems) {
 
 async function retroOf(chapterProblems) {
   const findings = new Map();
-  for (const finding of Array.isArray(judgement.retro) ? judgement.retro : []) {
-    const title = text(finding?.title);
-    const signature = text(finding?.signature);
-    if (!title || !signature) {
-      chapterProblems.push(`A retro finding has no title or signature; left out: ${JSON.stringify(finding)?.slice(0, SHORT_LENGTH)}.`);
-      continue;
-    }
-    const id = briefItemId('retro', signature);
-    if (findings.has(id)) {
-      chapterProblems.push(`Retro finding "${title}" repeats the signature of "${findings.get(id).title}"; left out.`);
-      continue;
-    }
-    const fixProject = text(finding.fix?.projectName);
-    const fixPrompt = text(finding.fix?.prompt);
-    if (finding.fix && (!fixProject || !fixPrompt)) chapterProblems.push(`Retro finding "${title}" has a fix without a projectName and prompt; the fix is left out.`);
-    const options = [
-      ...(fixProject && fixPrompt ? [{ ...FIX_ACTION, execution: { kind: 'session', projectName: fixProject, prompt: fixPrompt } }] : []),
-      ...(await taskOption(finding.task, title, chapterProblems)),
-      SEEN,
-    ];
-    const because = text(finding.because) || null;
-    findings.set(id, {
-      id,
-      short: shorten(because ?? title),
-      link: null,
-      title,
-      because,
-      minutesLost: Number.isInteger(finding.minutesLost) && finding.minutesLost >= 1 ? finding.minutesLost : null,
-      file: text(finding.file) || null,
-      logTail: texts(finding.logTail),
-      options,
-    });
+  for (const findingKind of FINDING_KINDS) {
+    const entries = findingKind.entries();
+    for (const finding of Array.isArray(entries) ? entries : []) await addFinding(findings, findingKind, finding, chapterProblems);
   }
   return [...findings.values()];
+}
+
+async function addFinding(findings, { label, naming, signatureOf, fixProjectOf, action }, finding, chapterProblems) {
+  const title = text(finding?.title);
+  const signature = signatureOf(finding);
+  if (!title || !signature) {
+    chapterProblems.push(`A ${label.toLowerCase()} has no ${naming}; left out: ${JSON.stringify(finding)?.slice(0, SHORT_LENGTH)}.`);
+    return;
+  }
+  const id = briefItemId('retro', signature);
+  if (findings.has(id)) {
+    chapterProblems.push(`${label} "${title}" repeats the signature of "${findings.get(id).title}"; left out.`);
+    return;
+  }
+  const fixProject = fixProjectOf(finding);
+  const fixPrompt = text(finding.fix?.prompt);
+  if (finding.fix && (!fixProject || !fixPrompt)) chapterProblems.push(`${label} "${title}" has a fix without a projectName and prompt; the fix is left out.`);
+  const options = [
+    ...(fixProject && fixPrompt ? [{ ...action, execution: { kind: 'session', projectName: fixProject, prompt: fixPrompt } }] : []),
+    ...(await taskOption(finding.task, label, title, chapterProblems)),
+    SEEN,
+  ];
+  const because = text(finding.because) || null;
+  findings.set(id, {
+    id,
+    short: shorten(because ?? title),
+    link: null,
+    title,
+    because,
+    minutesLost: Number.isInteger(finding.minutesLost) && finding.minutesLost >= 1 ? finding.minutesLost : null,
+    file: text(finding.file) || null,
+    logTail: texts(finding.logTail),
+    options,
+  });
 }
 
 function checkNarrationTargets(chapters, chapterProblems) {
@@ -175,6 +211,7 @@ async function documentOf(served, chapterProblems) {
       ...[personal, work].map(({ name, status, reason }) => ({ name, status, reason })),
       servedSource('Agent changes', served),
       retroSource(),
+      agreedPointsSource(),
     ],
     chapters,
   };
@@ -199,6 +236,7 @@ const report = [
   `Wrote ${documentPath} for ${run.period} (${run.window.start} to ${run.window.end})`,
   `Calendar days: ${run.calendarDays.join(', ')}; ${document.sources.slice(0, 2).map((source) => `${source.name} ${source.status === 'read' ? 'read' : `not read (${source.reason})`}`).join('; ')}`,
   `Retro signals: ${retroSignals ? join(weekDirectory, RETRO_SIGNALS_FILE) : 'none; run brief:retro-signals'}`,
+  `Agreed points: ${agreedPoints ? join(weekDirectory, AGREED_POINTS_INDEX_FILE) : 'none; run brief:agreed-points'}`,
   `Changes without a summary (the core's rows are in ${join(weekDirectory, SERVED_FILE)}):\n${changeLines.join('\n') || '  none'}`,
   `Retro findings:\n${retroLines.join('\n') || '  none'}`,
   `Problems:\n${problems.map((problem) => `  ${problem}`).join('\n') || '  none'}`,
