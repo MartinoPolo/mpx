@@ -171,7 +171,8 @@ when another chat uses automatic review. For a single CLI launch, use
 `codex --sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer=auto_review`
 from the actual checkout. See [permission modes](https://learn.chatgpt.com/docs/permission-modes).
 
-Use `$mpx-hitl` to recover pending decisions with their original evidence. For an independent
+Use `$mpx-hitl` for pending decisions with original evidence or try the
+[voice inbox walkthrough](docs/plans/voice-inbox.md) across sessions. For an independent
 review across providers, use a scoped file brief and the supervised worker flow in
 [Orca](content/instructions/shared/ORCA.md). Keep live Claude arena updates in the publishing
 account. Codex can review a local export without copying account data or taking over a terminal.
