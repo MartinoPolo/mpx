@@ -2,8 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { handleClaudeHook, type ClaudeHookInput, type ClaudeHookResult } from './claude-hooks.js';
-import { machineRootContext } from './context.js';
+import type { ClaudeHookInput, ClaudeHookResult } from './claude-hooks.js';
+import { machineRootContext, STYLE_REINFORCEMENT } from './context.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -23,7 +23,10 @@ export function windowsShellContext(env: NodeJS.ProcessEnv, platform = process.p
 export function normalizeCodexHook(event: ClaudeHookInput): ClaudeHookInput {
   const input = { ...(event.tool_input ?? {}) };
   let name = event.tool_name;
-  if (['exec_command', 'shell_command'].includes(name ?? '')) name = 'Bash';
+  if (['exec_command', 'shell_command'].includes(name ?? '')) {
+    const shell = typeof input.shell === 'string' ? path.win32.basename(input.shell) : '';
+    name = /^(?:pwsh|powershell)(?:\.exe)?$/i.test(shell) ? 'PowerShell' : 'Bash';
+  }
   if (['apply_patch', 'ApplyPatch'].includes(name ?? '')) {
     input.patch ??= input.command ?? input.input;
   } else if (['Bash', 'bash', 'PowerShell', 'powershell'].includes(name ?? '')) {
@@ -34,7 +37,17 @@ export function normalizeCodexHook(event: ClaudeHookInput): ClaudeHookInput {
 }
 
 export async function handleCodexHook(event: ClaudeHookInput, contentRoot = root, env = process.env): Promise<ClaudeHookResult> {
-  if (event.hook_event_name !== 'SessionStart') return handleClaudeHook(normalizeCodexHook(event), contentRoot, env);
+  if (event.hook_event_name === 'UserPromptSubmit') {
+    const { claudeLedgerContext } = await import('./hitl-ledger.js');
+    const ledger = await claudeLedgerContext(event);
+    const additionalContext = [STYLE_REINFORCEMENT, ledger].filter(Boolean).join('\n\n');
+    const stdout = JSON.stringify({ hookSpecificOutput: { hookEventName: event.hook_event_name, additionalContext } });
+    return { code: 0, stdout, stderr: '' };
+  }
+  if (event.hook_event_name !== 'SessionStart') {
+    const { handleClaudeHook } = await import('./claude-hooks.js');
+    return handleClaudeHook(normalizeCodexHook(event), contentRoot, env);
+  }
   const result: ClaudeHookResult = { code: 0, stdout: '', stderr: '' };
   const context: string[] = [];
   const shell = windowsShellContext(env);

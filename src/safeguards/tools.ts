@@ -33,6 +33,12 @@ export async function evaluateTool(tool: ToolInput, options: FallowOptions & { s
   catch { return { decision: 'block', diagnostics: ['Dangerous-command inspection failed; this shell invocation is blocked.'] }; }
   if (danger.decision === 'block') return danger;
   const results = [danger, await evaluatePackageManager(inspectedCommand, tool.cwd)];
+  // The PowerShell wrapper is opaque to the package-manager check. Preserve its warning and
+  // still reject direct invocations that the original command makes inspectable.
+  if (inspectedCommand !== command) {
+    const direct = await evaluatePackageManager(command, tool.cwd);
+    if (direct.decision === 'block') results.push(direct);
+  }
   for (const commit of gitInvocations(command, tool.cwd).invocations.filter(call => call.operation === 'commit')) {
     if (mutatesIndex(command, tool.cwd) || options.siblingCommands?.some(sibling => mutatesIndex(sibling, tool.cwd)) || commit.args.some(arg => arg === '--all' || /^-[^-]*a/.test(arg) || ['--include', '--only', '-i', '-o'].includes(arg)) || commit.args.includes('--')) {
       results.push({ decision: 'block', diagnostics: ['Finish staging/index mutations in a separate completed tool call before git commit; commit the inspected index without -a/--include/--only.'] });

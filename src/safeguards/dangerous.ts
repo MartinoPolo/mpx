@@ -481,7 +481,7 @@ interface PowerShellAssignment {
 // command, so it is inspected; a lone variable or string is a value unless a method call follows.
 function powerShellAssignment(segment: Segment): PowerShellAssignment | undefined {
   const [first, second, ...others] = segment.words;
-  const compact = /^\$([A-Za-z_]\w*)(=.*)?$/su.exec(first?.value ?? '');
+  const compact = /^\$((?:env:)?[A-Za-z_]\w*)(=.*)?$/isu.exec(first?.value ?? '');
   if (!first?.dynamic || !compact) return undefined;
   const words: Word[] = [];
   const pushValue = (value: string): void => { if (value !== '') words.push({ value, dynamic: /[$`]/u.test(value) }); };
@@ -1078,7 +1078,14 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
 
   const directories = [...inspectStaticShell(outer, cwd).commands];
   const segments = dialect === 'powershell' ? splitPowerShellBlocks(commandSegments(parsed.tokens)) : commandSegments(parsed.tokens);
-  const assignments = dialect === 'powershell' ? segments.map(powerShellAssignment) : [];
+  // A leading call operator has no preceding segment. Keep its actual operand across block splitting.
+  const invoked = new Set(dialect === 'powershell' ? parsed.tokens.filter((_, index) => {
+    const previous = parsed.tokens[index - 1];
+    return previous && isOperator(previous) && previous.operator === '&';
+  }) : []);
+  const assignments = dialect === 'powershell'
+    ? segments.map(segment => invoked.has(segment.words[0]!) ? undefined : powerShellAssignment(segment))
+    : [];
   const resolvable = resolvablePowerShellVariables(outer, assignments.filter((assignment): assignment is PowerShellAssignment => assignment !== undefined));
   const powerShellLiterals = new Map<string, string>();
   const withoutHeredocs = (words: readonly Word[]): Word[] => words.filter(word => word.dynamic || !HEREDOC_PLACEHOLDER.test(word.value));
@@ -1109,8 +1116,7 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
     });
     const words = unwrap(rawWords);
     if (words.length === 0) continue;
-    const invoked = segments[index - 1]?.terminator === '&';
-    if (dialect === 'powershell' && words[0]?.dynamic && !invoked && powerShellAutomaticExpression(words[0].value, segment.terminator)) continue;
+    if (dialect === 'powershell' && words[0]?.dynamic && !invoked.has(segment.words[0]!) && powerShellAutomaticExpression(words[0].value, segment.terminator)) continue;
     if (words[0]?.dynamic || (dialect === 'powershell' && words[0]?.value === '.' && words[1]?.dynamic)) {
       blocks.push(block('the executable is dynamic and cannot be inspected; call it by its literal name or path'));
       continue;
