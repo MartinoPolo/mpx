@@ -3,8 +3,18 @@ import { test } from 'node:test';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { handleCodexHook, normalizeCodexHook } from '../src/codex-hooks.js';
+import { handleCodexHook, normalizeCodexHook, windowsShellContext } from '../src/codex-hooks.js';
 import { editedPaths } from '../src/safeguards/tools.js';
+
+test('Windows Codex sessions expose a sandbox shell without changing permission decisions', async () => {
+  const env = { SystemRoot: 'C:\\Windows', COREPACK_HOME: 'managed' };
+  const context = windowsShellContext(env, 'win32');
+  assert.ok(context && context.includes(JSON.stringify('C:\\Windows\\System32\\cmd.exe')));
+  assert.doesNotMatch(context, /COREPACK_HOME/);
+  assert.equal(windowsShellContext(env, 'linux'), undefined);
+  const result = await handleCodexHook({ hook_event_name: 'SessionStart' }, resolve('.'), env);
+  assert.equal(JSON.parse(result.stdout).hookSpecificOutput.additionalContext.includes('cmd.exe'), process.platform === 'win32');
+});
 
 test('Codex canonical patch input blocks Windows NUL and finds edited paths', async () => {
   const patch = '*** Begin Patch\n*** Add File: nested/NUL\n+hello\n*** End Patch';
