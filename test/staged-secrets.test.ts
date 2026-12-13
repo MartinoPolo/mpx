@@ -33,7 +33,7 @@ async function inRepository(
   try {
     await run(cwd);
   } finally {
-    await rm(cwd, { recursive: true, force: true });
+    await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 }
 
