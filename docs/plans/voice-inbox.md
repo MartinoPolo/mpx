@@ -1,22 +1,29 @@
 # A decision inbox for walks
 
-## Try it in a local Codex chat
+## Victoria
 
-Keep the desktop online with Alfred Control Center running. Pin a personal chat, open it in
-[Voice](https://learn.chatgpt.com/docs/features/voice) and say the following. Use a separate
-chat for work.
+Use the [Victoria instructions](victoria.md) in a pinned local MPX chat or a Dot with
+its own connection to the computer. Open [Voice](https://learn.chatgpt.com/docs/features/voice)
+in that chat. Keep Alfred's personal assistant and work accounts separate.
 
-> Review recent personal Video Lab and MPX sessions following the voice inbox plan in MPX.
-> What decision would unblock the most work? Tell me which film or task, what changed, what
-> waits on me, the options and your recommendation. Ask one question and wait. I can say
-> “more context”, “park”, “show me later” or “next”. Keep my answers as drafts here. Read
-> them back by destination before I say “send”. Then deliver only the answers I confirmed
-> and tell me what got through.
+Run from the permanent MPX checkout before walking and on resume. The first call
+returns a short index. The second loads questions for one session.
 
-This is a user-initiated walkthrough. It can start with ordinary chat and the local Alfred
-API. It needs no Codex fork, background polling, Dot, extra speech service or new login.
-If Voice cannot use local tools, run the briefing in that same desktop chat first. Keep native
-approval prompts and interactive forms in their original client.
+```bash
+node src/voice-inbox.ts mpx videoLab alfred-control-center
+node src/voice-inbox.ts --session "$session_id" mpx videoLab alfred-control-center
+```
+
+The command reads open questions for personal accounts in the named checkouts and
+their registered Git worktrees. It skips parked items, to-dos, replies and unmapped
+accounts. It makes no model calls or writes. Report partial coverage if Orca is offline
+or a detail read fails. Never interpret a failed refresh as an empty queue.
+
+Keep a short checkpoint in the same chat with the current session, question IDs and
+revisions, draft answers, parked and visual items, and delivery status. On resume,
+check for replies before repeating anything. Continue at the first unanswered question
+and add new blockers. Check the original chat before switching between Dot and Codex
+when the checkpoint is unavailable. Neither client can assume it has the other's drafts.
 
 ## Collect and reconcile
 
@@ -60,11 +67,3 @@ Keep team votes and live Claude arena links with their publishing account. For a
 review, compare a versioned export in Alfred. Review headings as well as body lines.
 Separate proposed text from approved text and check the file revision before applying
 each approved change. A standalone HTML export cannot carry Claude's live database.
-
-## Smallest follow-up if the trial works
-
-Add an opt-in inbox mode to HITL using the same read and send paths. Save drafts in
-Alfred and show an outstanding count when returning. Give the document review handoff
-a Codex destination and make heading changes individually reviewable. Keep scheduled
-Claude briefs and existing limit-recovery hooks until their separate behavior is covered.
-No shared instruction changes are required for the trial.
