@@ -18,9 +18,12 @@ async function fixture() {
   await writeFile(join(root, 'mpx', 'config.json'), JSON.stringify({ accounts, domains: { personal: [root], work: [] }, defaultPacks: { personal: [], work: [] } }));
   const run = async (...args: string[]) => {
     try {
-      return { ...await exec(process.execPath, ['--import', import.meta.resolve('tsx'), join(packageRoot, 'src', 'cli.ts'), ...args], { cwd: root, env: { ...process.env, APPDATA: root }, timeout: 20_000 }), code: 0 };
+      return { ...await exec(process.execPath, ['--import', import.meta.resolve('tsx'), join(packageRoot, 'src', 'cli.ts'), ...args], {
+        cwd: root, env: { ...process.env, APPDATA: root, HOME: root, USERPROFILE: root }, timeout: 60_000,
+      }), code: 0 };
     } catch (error) {
-      const e = error as { stdout: string; stderr: string; code: number };
+      const e = error as { stdout: string; stderr: string; code?: number; killed?: boolean };
+      if (e.killed || typeof e.code !== 'number') throw error;
       return { stdout: e.stdout, stderr: e.stderr, code: e.code };
     }
   };

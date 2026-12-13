@@ -40,6 +40,41 @@ test('Codex unified exec uses its actual working directory and the current share
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
+test('Codex honors explicit PowerShell shells without guessing the dialect of dynamic commands', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'mpx-codex-shell-'));
+  try {
+    await writeFile(join(cwd, 'package.json'), '{"packageManager":"pnpm@11"}');
+    const inspect = (cmd: string, shell?: string, tool_name = 'exec_command') =>
+      handleCodexHook({ hook_event_name: 'PreToolUse', tool_name, tool_input: { cmd, shell }, cwd });
+    const assignments = [
+      '$env:Path = "$env:MPX_APPS\\Git\\bin;$env:Path"\npnpm.cmd test',
+      "$target = Join-Path $env:MPX_APPS 'codex-cli'",
+      "$file = Join-Path $env:USERPROFILE '.codex/config.toml'\nGet-Content -LiteralPath $file",
+    ];
+    for (const command of assignments) {
+      for (const shell of ['pwsh', 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', 'PowerShell.EXE']) {
+        assert.doesNotMatch((await inspect(command, shell)).stdout, /"permissionDecision":"deny"/, command);
+      }
+      assert.doesNotMatch((await inspect(command, 'pwsh', 'shell_command')).stdout, /"permissionDecision":"deny"/, command);
+      for (const shell of [undefined, '/usr/bin/bash', 'cmd.exe', 'other-pwsh.exe']) {
+        assert.match((await inspect(command, shell)).stdout, /executable is dynamic/, command);
+      }
+      assert.match((await inspect(command, 'pwsh', 'Bash')).stdout, /executable is dynamic/, command);
+    }
+    for (const command of [
+      "$target = Join-Path $env:MPX_APPS 'codex-cli'; & $target",
+      '$target = & $env:TOOL',
+      '$target = $(Remove-Item -Recurse -Force src)',
+      '$env:Path = Remove-Item -Recurse -Force src',
+      '$env:Path = "$env:MPX_APPS\\Git\\bin;$env:Path"\ngit clean -fd',
+      'npm install',
+    ]) {
+      const result = await inspect(command, 'pwsh');
+      assert.equal(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision, 'deny', command);
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test('Codex context uses canonical compaction guidance and current response style', async () => {
   const result = await handleCodexHook({ hook_event_name: 'SessionStart' }, resolve('.'), { MPX_PROJECTS: 'C:/fixture' });
   const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;

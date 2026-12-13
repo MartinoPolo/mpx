@@ -82,7 +82,7 @@ export type ProjectOverride =
   | { path: string; config: RepositoryConfig; omitConfig?: never }
   | { path: string; omitConfig: true; config?: never };
 export interface UserConfig {
-  accounts: Record<Account, Record<Harness, string>>;
+  accounts: Record<Account, Record<Harness, string> & { codex?: string }>;
   domains: Record<Account, string[]> & { shared?: string[] };
   projectOverrides?: ProjectOverride[];
   /** Parse diagnostics retained by readUserConfig; not a user-authored field. */

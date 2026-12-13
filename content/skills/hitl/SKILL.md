@@ -27,8 +27,9 @@ with its evidence at hand.
 
 - Source: the current session up to the latest user message; with `since`, from that point; with a
   session ID or path, that session. Read only sessions the user names.
-- Read the raw native transcript, not the compacted summary; the compaction note names its path.
-  Also read files the session wrote for the user: review indexes, question logs, plans, reports.
+- Read original messages through native thread history or the specified transcript. Page back to
+  the requested boundary. A summary can locate evidence but cannot establish what was answered.
+  Also read relevant review indexes, question logs, plans and reports.
 - For large transcripts, `mpx-explorer` children locate candidates and return verbatim excerpts;
   the parent classifies.
 
@@ -55,23 +56,24 @@ worst case included, and state how many they stand for; never produce one captur
   it informs; one that informs none becomes a review to-do.
 - Confirm each file exists and shows the current state. When options compare visually and no single
   comparison exists, compose one, stacked and labelled with the option letters.
-- The user often reads on a phone through remote control, where a `file:///` link opens only after
-  the file was sent with the file-send tool (SendUserFile). Send each image or video the user should
-  see and also link it in its item. Artifacts and mockups are pages: link them, never send them. Keep each file phone-sized (at most 1080 px wide, big labels,
-  at most 3 stacked panels; compress first) and within the user's known format preferences.
+- Make evidence readable on a phone. Embed images or clips in the current chat where supported.
+  With Claude Remote Control, use SendUserFile for media before linking it. Link pages directly.
+  Use large labels, at most 1080 px width and at most three stacked panels. If media is only
+  available locally, say so. Never upload private evidence to make a link work.
 
 ## 4. Present
 
 Open with 2 to 10 bullets summarizing what the session has done so far, so the user can recall it
-before answering. Then follow the active output style's `# HITL` section; write every open item in
-full under Questions or To do, never under Still open. Each item keeps its session number; where
+before answering. End with `# HITL`. Write every open item in full under `## ❓ Questions` for
+decisions and permissions or `## 🛠️ To do` for manual steps and reviews. Omit empty sections.
+Each item keeps its session number. Where
 earlier rounds reused a number, the later item takes the next unused one. Each item:
 
 ```markdown
 1. 🛑 **Short title:** the question in at most two lines, readable without the thread.
    Context, only what the decision needs: where (time code, screen, file), what happens now,
    quoted original wording, a plain explanation of unfamiliar terms.
-   🖼️ [still.jpg](file:///…) · 🎬 [clip.mp4](file:///…) · 🔶 [artifact](https://claude.ai/…) · 🎨 [mockup.html](file:///…)
+   🖼️ [still.jpg](…) · 🎬 [clip.mp4](…) · 🔶 [artifact](…) · 🎨 [mockup.html](…)
 
    - **A.** every option in full with its visible consequence and cost.
    - **B.** …

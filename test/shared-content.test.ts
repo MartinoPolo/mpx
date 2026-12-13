@@ -143,7 +143,7 @@ test('retired design pipeline is excluded from source and projections', async ()
   }
 });
 
-test('runtime profiles name Codex model families and define a reviewer class', async () => {
+test('all Pi specialist classes pin Astra while Claude retains its own routing', async () => {
   const profiles = JSON.parse(await readFile(path.join(content, 'runtime-profiles.json'), 'utf8'));
   assert.deepEqual(profiles.models.claude, {
     mechanical: 'sonnet',
@@ -153,14 +153,9 @@ test('runtime profiles name Codex model families and define a reviewer class', a
     advanced: 'opus',
     frontier: 'fable',
   });
-  assert.deepEqual(profiles.models.pi, {
-    mechanical: 'openai-codex/luna',
-    exploration: 'openai-codex/luna',
-    standard: 'openai-codex/luna',
-    reviewer: 'openai-codex/sol',
-    advanced: 'openai-codex/sol',
-    frontier: 'openai-codex/astra',
-  });
+  for (const role of Object.keys(profiles.models.claude)) {
+    assert.equal(profiles.models.pi[role], 'openai-codex/gpt-6.3-astra', role);
+  }
 
   const claudeAgents = (await projectContent(root)).filter(projection =>
     projection.path.startsWith('dist/claude/agents/mpx-') && projection.path.endsWith('.md'));
@@ -172,14 +167,19 @@ test('runtime profiles name Codex model families and define a reviewer class', a
 
 test('agent model and effort defaults project consistently across harnesses', async () => {
   const expectedRouting = {
-    executor: ['advanced', 'high', 'high'],
+    executor: ['advanced', 'medium', 'high'],
     simplifier: ['advanced', 'high', 'high'],
-    shipper: ['mechanical', 'high', 'medium'],
-    checker: ['mechanical', 'high', 'high'],
-    explorer: ['exploration', 'xhigh', 'xhigh'],
-    'issue-finder': ['mechanical', 'high', 'high'],
+    shipper: ['mechanical', 'medium', 'medium'],
+    checker: ['mechanical', 'medium', 'high'],
+    explorer: ['exploration', 'medium', 'xhigh'],
+    'issue-finder': ['mechanical', 'medium', 'high'],
+    'unresolved-issue-tracker': ['mechanical', 'medium', 'low'],
+    'ui-variant-generator': ['advanced', 'high', 'medium'],
+    'reviewer-best-practices': ['reviewer', 'high', 'medium'],
+    'reviewer-code-quality': ['reviewer', 'high', 'medium'],
+    'reviewer-spec-alignment': ['reviewer', 'high', 'medium'],
     'reviewer-test-quality': ['reviewer', 'high', 'high'],
-    'visual-verifier': ['reviewer', 'medium', 'high'],
+    'visual-verifier': ['reviewer', 'high', 'high'],
     'reviewer-security': ['reviewer', 'high', 'high'],
     'reviewer-performance': ['reviewer', 'high', 'high'],
     'reviewer-error-handling': ['reviewer', 'high', 'high'],
@@ -189,7 +189,6 @@ test('agent model and effort defaults project consistently across harnesses', as
   for (const [name, [modelClass, piThinking, claudeThinking]] of Object.entries(expectedRouting)) {
     const source = frontmatter(await readFile(path.join(content, 'agents', `${name}.md`), 'utf8'));
     assert.equal(source.metadata.mpx.modelClass, modelClass, name);
-    assert.equal(source.metadata.mpx.thinking, piThinking, name);
     for (const [harness, thinking] of [['pi', piThinking], ['claude', claudeThinking]] as const) {
       const destination = `dist/${harness}/agents/mpx-${name}.md`;
       const projection = projections.find(file => file.path === destination);

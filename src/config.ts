@@ -219,10 +219,11 @@ export async function readUserConfig(
 
   for (const account of ['personal', 'work'] as const) {
     const accountSource = object(accountsSource[account], `accounts.${account}`);
-    allowedKeys(accountSource, ['pi', 'claude'], `accounts.${account}`);
+    allowedKeys(accountSource, ['pi', 'claude', 'codex'], `accounts.${account}`);
     accounts[account] = {
       pi: expandPath(accountSource.pi, `accounts.${account}.pi`, env),
       claude: expandPath(accountSource.claude, `accounts.${account}.claude`, env),
+      ...(accountSource.codex === undefined ? {} : { codex: expandPath(accountSource.codex, `accounts.${account}.codex`, env) }),
     };
     const domainSource = domainsSource[account];
     if (!Array.isArray(domainSource)) throw new Error(`domains.${account} must be an array`);
@@ -242,6 +243,10 @@ export async function readUserConfig(
     }
   }
 
+  if (accounts.personal.codex && accounts.work.codex &&
+      await comparablePath(accounts.personal.codex) === await comparablePath(accounts.work.codex)) {
+    throw new Error('personal and work codex account roots resolve to the same path');
+  }
   const personalDomains = await Promise.all(domains.personal.map(comparablePath));
   const workDomains = new Set(await Promise.all(domains.work.map(comparablePath)));
   if (personalDomains.some((domain) => workDomains.has(domain))) {

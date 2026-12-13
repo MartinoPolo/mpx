@@ -92,6 +92,9 @@ test('PowerShell assignments are values, and a variable resolves only from one l
       "$exe = 'C:\\tools\\tool.exe'; & $exe --version",
       '$head = $(git rev-parse HEAD); Write-Output $head',
       '$os = Get-CimInstance Win32_OperatingSystem',
+      '$env:Path = "$env:MPX_APPS\\Git\\bin;$env:Path"\nGet-Command git',
+      "$target = Join-Path $env:MPX_APPS 'codex-cli'",
+      "$file = Join-Path $env:USERPROFILE '.codex/config.toml'\nGet-Content -LiteralPath $file",
     ]) {
       assert.equal((await evaluate(command)).decision, 'allow', command);
     }
@@ -104,6 +107,12 @@ test('PowerShell assignments are values, and a variable resolves only from one l
       ["Remove-Item -Recurse -Force $f; $f = 'node_modules'", /forced recursive deletion/],
       ["if ($c) { $f = 'node_modules' }; Remove-Item -Recurse -Force $f", /forced recursive deletion/],
       ['$x = Remove-Item -Recurse -Force src', /forced recursive deletion/],
+      ['$env:Path = Remove-Item -Recurse -Force src', /forced recursive deletion/],
+      ['$env:Path=Remove-Item -Recurse -Force src', /forced recursive deletion/],
+      ['$env:TOOL = Get-Command git; & $env:TOOL', /executable is dynamic/],
+      ["& $env:TOOL = 'argument'", /executable is dynamic/],
+      ["Write-Output ok; & $tool = 'argument'", /executable is dynamic/],
+      ['& $_', /executable is dynamic/],
       ['$x = $(Remove-Item -Recurse -Force src)', /forced recursive deletion/],
       ['$d = $dir.Delete($true)', /executable is dynamic/],
       ['Write-Output "a`tb"', /backtick.*script file/],
