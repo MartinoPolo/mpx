@@ -1,6 +1,6 @@
 # MPX
 
-Shared skills, account-aware launchers, and project configuration for Pi and Claude Code.
+Shared skills and project configuration for native Codex, Pi and Claude Code.
 
 ## Updating Pi and packages
 
@@ -75,17 +75,16 @@ pnpm status
 ```
 
 - Edit skills, agents, and instructions in `content/`; runtime code in `src/`; Pi adapters in `extensions/`.
+- On Windows, run tests in Git Bash with Git's tools first on PATH. If launched from PowerShell,
+  use `(unset PSModulePath; PATH="/usr/bin:/bin:$PATH" pnpm test)` so Windows PowerShell can
+  load its own modules in the migration checks.
 - Run `pnpm build` after content changes and before launching a harness or running content tests.
   Generated `dist/` files are ignored: never edit or commit them.
 - Agent metadata selects a semantic model class; `content/runtime-profiles.json` maps classes to
   harness models and capabilities to tools. Its `mcpServers` map gives Claude agents with a capability their own
-  inline MCP servers, which start only while the agent runs (the `browser` capability carries Chrome DevTools). Pi classes name model families (`openai-codex/luna`, `openai-codex/sol`, `openai-codex/astra`),
-  resolved to the newest available version, so a Pi release with a new model needs no MPX change; a
-  concrete ID such as `openai-codex/gpt-6-luna` pins a version. Reviewer agents use the dedicated
-  `reviewer` class. A shared `thinking` value may be replaced per harness by `thinkingOverrides`; Pi
-  Luna requires `high` or above. Native Pi `enabledModels` take the same family names with a thinking suffix, such as
-  `openai-codex/astra:medium`, which Pi's fuzzy match resolves to the newest version (it compares IDs as
-  text, so `6.10` would sort below `6.9`); a glob such as `gpt-*-astra` would list every version.
+  inline MCP servers, which start only while the agent runs (the `browser` capability carries Chrome DevTools).
+  Pi and Codex specialists pin GPT-6.3 Astra. Direction, architecture and criticism use high effort,
+  routine execution uses medium. See `src/codex-content.ts` for the role mapping.
 - Keep retired content in its `archived/` directory and incomplete skills in `content/skills/drafts/`;
   these are excluded from the build.
 - Contributor guidance: [AGENTS.md](AGENTS.md). Design rationale: [DECISIONS.md](DECISIONS.md).
@@ -140,15 +139,42 @@ Launch arguments skip MSYS path conversion, so `ccw "/mpx-skill"` keeps its slas
 Use `mpx launch-preview pi personal` to inspect without launching, or `pi --verbose` for expanded
 startup details.
 
-## Codex hooks
+## Native Codex
 
-Codex can reuse the current safeguard engine through `src/codex-hooks.ts`. A local Node bootstrap
-loads it with this repository's `tsx` loader; register `PreToolUse`, `PostToolUse`, `SessionStart`,
-and `UserPromptSubmit` in `~/.codex/hooks.json`. Match shell calls as `Bash` and patches as
-`apply_patch`. The adapter normalizes Codex patch and unified-exec inputs before invoking the
-shared policies, and supplies canonical compaction guidance without replacing Codex instructions.
-Review and trust changed registrations in Codex before use. This is a hooks integration;
-`mpx sync` still targets Pi and Claude Code accounts.
+Run from the permanent MPX checkout. The installed links depend on this checkout.
+
+```bash
+pnpm build
+mpx sync --codex-only --preview
+mpx sync --codex-only
+mpx status
+```
+
+MPX links native skills into `~/.agents/skills` and specialists and guidance into `~/.codex`.
+Use `$mpx-grill`, `$mpx-hitl` or `$mpx-mockup` in Codex. Project skills stay in the project.
+Review new registrations in `/hooks` and start a fresh task. Ordinary `mpx sync` includes enrolled
+Codex installations. The adapter preserves unrelated hooks and refuses conflicting files.
+
+Use the system default in Orca to share local history with the desktop app. Map separate native
+homes with optional `accounts.personal.codex` and `accounts.work.codex` paths in the user config.
+Sign in through the relevant client. MPX never copies credentials or conversations between homes.
+
+Start the packaged CLI in the existing worktree. Use `/statusline` for context and quota fields.
+Finish the turn and quit the CLI before continuing in Desktop. To switch back, release the
+desktop session and run `codex resume <thread-id>` from the same directory and account.
+If another writer owns the task, wait for the release and retry before sending any text.
+Isolated Orca terminals can share saved history even when they cannot share live control.
+
+Check the permissions control in each desktop chat. For unattended work choose **Approve for me**
+to route eligible requests to automatic review. A new chat can start with manual approvals even
+when another chat uses automatic review. For a single CLI launch, use
+`codex --sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer=auto_review`
+from the actual checkout. See [permission modes](https://learn.chatgpt.com/docs/permission-modes).
+
+Use `$mpx-hitl` to recover pending decisions with their original evidence. For an independent
+review across providers, use a scoped file brief and the supervised worker flow in
+[Orca](content/instructions/shared/ORCA.md). Keep live Claude arena updates in the publishing
+account. Codex can review a local export without copying account data or taking over a terminal.
 
 ## Delivery skills
 

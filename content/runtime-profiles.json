@@ -21,12 +21,12 @@
       "frontier": "fable"
     },
     "pi": {
-      "mechanical": "openai-codex/luna",
-      "exploration": "openai-codex/luna",
-      "standard": "openai-codex/luna",
-      "reviewer": "openai-codex/sol",
-      "advanced": "openai-codex/sol",
-      "frontier": "openai-codex/astra"
+      "mechanical": "openai-codex/gpt-6.3-astra",
+      "exploration": "openai-codex/gpt-6.3-astra",
+      "standard": "openai-codex/gpt-6.3-astra",
+      "reviewer": "openai-codex/gpt-6.3-astra",
+      "advanced": "openai-codex/gpt-6.3-astra",
+      "frontier": "openai-codex/gpt-6.3-astra"
     }
   },
   "tools": {

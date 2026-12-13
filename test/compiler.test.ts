@@ -209,12 +209,32 @@ Body.
   await put(root, 'content/agents/executor.md', agent('executor', 'read, search, write'));
   await put(root, 'content/agents/shipper.md', agent('shipper', 'search'));
   const projected = new Map((await projectContent(root))
-    .filter(item => item.path.includes('/agents/mpx-'))
+    .filter(item => item.path.includes('/agents/mpx-') && item.path.endsWith('.md'))
     .map(item => [item.path, frontmatter(item.content)]));
   assert.equal(projected.get('dist/pi/agents/mpx-executor.md')?.allowed_subagents, 'mpx-executor, mpx-explorer, mpx-shipper');
   assert.equal(projected.get('dist/pi/agents/mpx-explorer.md')?.allowed_subagents, 'mpx-explorer, mpx-shipper');
   assert.equal(projected.get('dist/pi/agents/mpx-shipper.md')?.allowed_subagents, 'mpx-shipper');
   assert.equal(projected.get('dist/claude/agents/mpx-executor.md')?.allowed_subagents, undefined);
+});
+
+test('Codex projects a single portable bundle per skill, including explicit invocation policy', async () => {
+  const root = await fixture();
+  await put(root, 'content/skills/personal-note/agents/openai.yaml', 'interface:\n  display_name: Notes\n');
+  const projected = new Map((await projectContent(root)).map(({ path, content }) => [path, content]));
+  const review = 'dist/codex/skills/mpx-review';
+  const skill = projected.get(`${review}/SKILL.md`)!;
+  assert.equal(frontmatter(skill).name, 'mpx-review');
+  assert.match(markdownBody(skill).toString(), /Use \$mpx-review and mpx-explorer\./);
+  assert.deepEqual(projected.get(`${review}/assets/pixel.bin`), Buffer.from([0, 255, 1, 2, 3]));
+  assert.equal(projected.get(`${review}/references/instructions/shared/base.md`)?.toString(), '# Shared\n');
+  assert.ok(!projected.has(`${review}/agents/openai.yaml`));
+  const notes = 'dist/codex/skills/mpx-personal-note';
+  assert.ok(!('disable-model-invocation' in frontmatter(projected.get(`${notes}/SKILL.md`)!)));
+  assert.deepEqual(parse(projected.get(`${notes}/agents/openai.yaml`)!.toString()), {
+    interface: { display_name: 'Notes' },
+    policy: { allow_implicit_invocation: false },
+  });
+  assert.ok(!projected.has('dist/codex/instructions/pi/native.md'));
 });
 
 test('projects harness-specific thinking overrides before the shared default', async () => {
@@ -333,7 +353,7 @@ test('excludes archived and draft skill trees and removes their stale outputs', 
   }
 });
 
-test('archiving an agent removes both harness outputs without validating archived content', async () => {
+test('archiving an agent removes all harness outputs without validating archived content', async () => {
   const root = await fixture();
   const agentPath = path.join(root, 'content/agents/explorer.md');
   await writeFile(agentPath, `${await readFile(agentPath, 'utf8')}{{include:../instructions/shared/base.md}}`);
@@ -347,7 +367,7 @@ test('archiving an agent removes both harness outputs without validating archive
   assert.deepEqual(await readFile(archivedPath), authoredContent);
 
   const result = await build(root);
-  const generatedAgents = ['dist/claude/agents/mpx-explorer.md', 'dist/pi/agents/mpx-explorer.md'];
+  const generatedAgents = ['dist/claude/agents/mpx-explorer.md', 'dist/codex/agents/mpx-explorer.toml', 'dist/pi/agents/mpx-explorer.md'];
   assert.deepEqual(result.changed, generatedAgents);
   for (const generatedAgent of generatedAgents) {
     await assert.rejects(stat(path.join(root, generatedAgent)), { code: 'ENOENT' });

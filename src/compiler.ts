@@ -14,13 +14,16 @@ import type {
   Thinking,
 } from './contracts.js';
 import { LUNA_ALLOWED_THINKING, piFamilyReference } from './pi-model-routing.js';
+import { astraEffort, CODEX_MODEL, codexAgent, codexInstructions, codexSkillPolicy } from './codex-content.js';
 
 const HARNESSES: readonly Harness[] = ['pi', 'claude'];
+type ContentTarget = Harness | 'codex';
+const CONTENT_TARGETS: readonly ContentTarget[] = [...HARNESSES, 'codex'];
 const MODEL_CLASSES: readonly ModelClass[] = ['mechanical', 'exploration', 'standard', 'reviewer', 'advanced', 'frontier'];
 const THINKING_LEVELS: readonly Thinking[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const CAPABILITIES: readonly Capability[] = ['read', 'search', 'shell', 'write', 'browser', 'web'];
 const EXPOSURES: readonly Exposure[] = ['normal', 'name-only', 'explicit-only'];
-const OUTPUT_ROOTS = ['dist/packs', 'dist/pi', 'dist/claude'] as const;
+const OUTPUT_ROOTS = ['dist/packs', 'dist/pi', 'dist/claude', 'dist/codex'] as const;
 const MPX_PREFIX = 'mpx-';
 const PLACEHOLDERS = [
   '{{MPX_SKILL_COMMAND}}',
@@ -341,7 +344,7 @@ function expandIncludes(
   return expanded === text ? source.content : Buffer.from(expanded);
 }
 
-function replacePlaceholders(content: Buffer, harness: Harness, outputPath: string, canonical = false): Buffer {
+function replacePlaceholders(content: Buffer, harness: ContentTarget, outputPath: string, canonical = false): Buffer {
   const text = textOf(content);
   if (text === undefined) return content;
   const targetRoot = canonical ? '' : `dist/${harness}`;
@@ -352,7 +355,7 @@ function replacePlaceholders(content: Buffer, harness: Harness, outputPath: stri
     ? relativeReference(outputPath, 'agents/references')
     : relativeReference(outputPath, `${targetRoot}/agents/references`);
   const values: Record<(typeof PLACEHOLDERS)[number], string> = {
-    '{{MPX_SKILL_COMMAND}}': harness === 'pi' ? `/skill:${MPX_PREFIX}` : `/${MPX_PREFIX}`,
+    '{{MPX_SKILL_COMMAND}}': { pi: '/skill:', claude: '/', codex: '$' }[harness] + MPX_PREFIX,
     '{{MPX_SKILL_PREFIX}}': canonical ? '' : MPX_PREFIX,
     '{{MPX_AGENT_PREFIX}}': MPX_PREFIX,
     '{{MPX_SHARED_INSTRUCTIONS}}': shared,
@@ -586,15 +589,17 @@ function validateReferences(files: readonly { path: string; content: Buffer }[],
   }
 }
 
-function nativeSkill(data: Mapping, metadata: SkillMetadata, harness: Harness): Mapping {
+function skillExposure(metadata: SkillMetadata): Exposure {
+  return metadata.defaultExposure ?? (metadata.skillPacks.every((pack) => pack === 'personal') ? 'explicit-only' : 'normal');
+}
+
+function nativeSkill(data: Mapping, metadata: SkillMetadata, harness: ContentTarget): Mapping {
   const native = canonicalNativeMetadata(data);
   native.name = `${MPX_PREFIX}${String(data.name)}`;
-  const exposure = metadata.defaultExposure ?? (metadata.skillPacks.every((pack) => pack === 'personal') ? 'explicit-only' : 'normal');
+  const exposure = skillExposure(metadata);
   delete native['disable-model-invocation'];
   if (exposure === 'name-only') native.description = `Loads the ${native.name} skill when explicitly referenced.`;
-  if (exposure === 'explicit-only') native['disable-model-invocation'] = true;
-  // Both selected harnesses consume the Agent Skills disable-model-invocation field.
-  void harness;
+  if (exposure === 'explicit-only' && harness !== 'codex') native['disable-model-invocation'] = true;
   return native;
 }
 
@@ -612,7 +617,9 @@ function nativeAgent(data: Mapping, metadata: AgentMetadata, profiles: RuntimePr
   for (const field of ['model', 'tools', 'thinking', 'effort', 'allowed_subagents']) delete native[field];
   native.name = `${MPX_PREFIX}${String(data.name)}`;
   const model = profiles.models[harness][metadata.modelClass];
-  const thinking = metadata.thinkingOverrides?.[harness] ?? metadata.thinking;
+  const defaultThinking = harness === 'pi' && model === `openai-codex/${CODEX_MODEL}`
+    ? astraEffort(String(native.name), metadata) : metadata.thinking;
+  const thinking = metadata.thinkingOverrides?.[harness] ?? defaultThinking;
   if (harness === 'pi' && piFamilyReference(model, {})?.family === 'luna' && !LUNA_ALLOWED_THINKING.includes(thinking)) {
     throw new Error(`${String(data.name)} Pi Luna thinking must be high, xhigh, or max`);
   }
@@ -677,19 +684,36 @@ export async function projectContent(root: string): Promise<Projection[]> {
     const bundled = skillSupportFiles(skill, localSupport, sourceByPath);
     const parsed = parseMarkdown(`content/${skill.relative}`, bundled.skillContent);
     const metadata = skillMetadata(parsed.data, directoryName, `content/${skill.relative}`);
-    for (const pack of metadata.skillPacks) {
-      for (const harness of HARNESSES) {
-        const skillRoot = harness === 'pi'
-          ? `dist/packs/${pack}/pi/skills/${MPX_PREFIX}${directoryName}`
-          : `dist/packs/${pack}/claude/.claude/skills/${MPX_PREFIX}${directoryName}`;
-        const outputPath = `${skillRoot}/SKILL.md`;
-        const body = replacePlaceholders(parsed.body, harness, outputPath);
-        add(outputPath, renderMarkdown(nativeSkill(parsed.data, metadata, harness), body));
-        for (const file of bundled.support) {
-          const destination = `${skillRoot}/${file.relative}`;
-          add(destination, replacePlaceholders(file.content, harness, destination));
-        }
+    function addSkill(harness: ContentTarget, skillRoot: string): void {
+      const outputPath = `${skillRoot}/SKILL.md`;
+      let body = replacePlaceholders(parsed.body, harness, outputPath);
+      if (harness === 'codex' && directoryName === 'instructions-arena') {
+        body = Buffer.concat([Buffer.from(
+          'Codex can prepare local drafts and review exported proposals. Publishing, votes and live updates require ' +
+          'the owning Claude account and ArtifactData. Hand off a scoped file and the requested action only when ' +
+          'authorized. Keep proposals separate from approved edits.\n\n',
+        ), body]);
       }
+      add(outputPath, renderMarkdown(nativeSkill(parsed.data, metadata, harness), body));
+      const explicitOnly = harness === 'codex' && skillExposure(metadata) === 'explicit-only';
+      const policyPath = 'agents/openai.yaml';
+      for (const file of bundled.support) {
+        const destination = `${skillRoot}/${file.relative}`;
+        const content = replacePlaceholders(file.content, harness, destination);
+        add(destination, explicitOnly && file.relative === policyPath ? codexSkillPolicy(content) : content);
+      }
+      if (explicitOnly && !bundled.support.some(file => file.relative === policyPath)) {
+        add(`${skillRoot}/${policyPath}`, codexSkillPolicy());
+      }
+    }
+    const skillName = `${MPX_PREFIX}${directoryName}`;
+    for (const pack of metadata.skillPacks) {
+      addSkill('pi', `dist/packs/${pack}/pi/skills/${skillName}`);
+      addSkill('claude', `dist/packs/${pack}/claude/.claude/skills/${skillName}`);
+    }
+    // Scheduled briefs depend on Claude's account-bound connector launchers.
+    if (!['mpx-morning-brief', 'mpx-weekly-brief', 'mpx-monthly-brief'].includes(skillName)) {
+      addSkill('codex', `dist/codex/skills/${skillName}`);
     }
   }
 
@@ -707,14 +731,18 @@ export async function projectContent(root: string): Promise<Projection[]> {
       const body = replacePlaceholders(parsed.body, harness, destination);
       add(destination, renderMarkdown(nativeAgent(parsed.data, metadata, profiles, harness, allowedSubagents), body));
     }
+    const name = `${MPX_PREFIX}${filename}`;
+    const destination = `dist/codex/agents/${name}.toml`;
+    const body = replacePlaceholders(parsed.body, 'codex', destination);
+    add(destination, codexAgent(name, String(parsed.data.description), metadata, body.toString('utf8')));
   }
 
-  const mirrors: Array<{ prefix: string; harnesses: readonly Harness[]; destination: string }> = [
-    { prefix: 'agents/references/', harnesses: HARNESSES, destination: 'agents/references' },
-    { prefix: 'instructions/shared/', harnesses: HARNESSES, destination: 'instructions/shared' },
+  const mirrors: Array<{ prefix: string; harnesses: readonly ContentTarget[]; destination: string }> = [
+    { prefix: 'agents/references/', harnesses: CONTENT_TARGETS, destination: 'agents/references' },
+    { prefix: 'instructions/shared/', harnesses: CONTENT_TARGETS, destination: 'instructions/shared' },
     { prefix: 'instructions/pi/', harnesses: ['pi'], destination: 'instructions/pi' },
     { prefix: 'instructions/claude/', harnesses: ['claude'], destination: 'instructions/claude' },
-    { prefix: 'rules/', harnesses: HARNESSES, destination: 'rules' },
+    { prefix: 'rules/', harnesses: CONTENT_TARGETS, destination: 'rules' },
     { prefix: 'hooks/', harnesses: HARNESSES, destination: 'hooks' },
     { prefix: 'output-styles/', harnesses: HARNESSES, destination: 'output-styles' },
   ];
@@ -723,7 +751,8 @@ export async function projectContent(root: string): Promise<Projection[]> {
       const relative = source.relative.slice(mirror.prefix.length);
       for (const harness of mirror.harnesses) {
         const destination = `dist/${harness}/${mirror.destination}/${relative}`;
-        add(destination, replacePlaceholders(source.content, harness, destination));
+        const content = replacePlaceholders(source.content, harness, destination);
+        add(destination, destination === 'dist/codex/instructions/shared/AGENTS.md' ? codexInstructions(content) : content);
       }
     }
   }

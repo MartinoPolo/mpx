@@ -1,8 +1,6 @@
 ---
 name: mockup
-description:
-  'Generates self-contained HTML variant mockups from a design brief, one by default or N in
-  parallel,...'
+description: 'Create a working HTML mockup from a request or brief. Generate alternatives when requested.'
 metadata:
   author: MartinoPolo
   version: '0.3'
@@ -13,85 +11,37 @@ metadata:
     defaultExposure: explicit-only
 ---
 
-# Design Mockup Generation
+# Mockup
 
-Generate self-contained HTML mockup(s) from a design brief, in the project's own design language.
+Make one polished, interactive HTML mockup by default. A leading number requests that many
+alternatives. For example, `{{MPX_SKILL_COMMAND}}mockup 3 settings-panel` requests three.
 
-Use supplied machine roots for external resources; do not guess external paths.
+## Find the task
 
-## Arguments
+- Use the user's request and any `designs/<component>/DESIGN_BRIEF_<COMPONENT>.md`. For an inline
+  request without a brief, record the goal, constraints and states there for later refinement.
+- Without a target, use the next brief without variants. `all` selects every such brief.
+- Inspect the actual surrounding UI, reusable components, styles, tokens and available
+  `designs/DESIGN_SYSTEM.md`. Preserve existing chrome and working conventions. When starting fresh,
+  choose a coherent visual direction grounded in the audience and main task.
 
-- Leading number N (1–5) → N variants; the rest is the component name.
-- No leading number → 1 variant; the whole argument is the component name.
-- No arguments → 1 variant for the next brief that has none.
-- `all` / `N all` → every component with a brief and no variants.
+## Create
 
-```
-{{MPX_SKILL_COMMAND}}mockup                        → 1 variant, auto-detected component
-{{MPX_SKILL_COMMAND}}mockup 3                      → 3 variants, auto-detected component
-{{MPX_SKILL_COMMAND}}mockup settings-panel         → 1 variant for settings-panel
-{{MPX_SKILL_COMMAND}}mockup 3 settings-panel       → 3 variants for settings-panel
-```
+Write `designs/<component>/variants/variant-a.html` directly. Keep each variant self-contained,
+linking `../../tokens.css` if present. Avoid installing dependencies or changing production code.
+Include realistic content and working primary interactions. Make states visibly distinct, retain
+keyboard access and focus, and use `{{MPX_SKILL_PREFIX}}ui-motion` for motion.
 
-## Step 1: Read the design language
+For alternatives, vary how the user completes the task through layout, hierarchy or interaction.
+Keep the requirements and visual language consistent. Assign each `mpx-ui-variant-generator` a
+distinct direction and exact `variant-<letter>.html` path. Supply the requirements, surrounding
+context, shared style and HTML contract. Use independent native agents where available, or create
+the variants directly. Keep existing work unless the user requested revisions to it.
 
-Read available `designs/DESIGN_SYSTEM.md`, `designs/tokens.css`, and the global stylesheet for
-classes, patterns, and spacing. Infer missing guidance from this project's existing UI, not another
-project. Read tokens when needed to understand them; link rather than copy their values.
+## Verify and present
 
-## Step 2: Identify the target brief
-
-Named component → `designs/<component-name>/DESIGN_BRIEF_<COMPONENT_NAME>.md`. Auto-detect → the
-folder under `designs/` that has a brief and no `variants/variant-*.html`.
-
-## Step 3: Discover reusable components
-
-Locate component directories through framework/library configuration and aliases, then source
-searches. Distinguish vendored primitives from project compositions and read real props and variants
-from source, variants files, or stories. For a pattern nothing covers, research the project's
-component library (a matching clone under `MPX_CLONED` first, then its public documentation) — note
-it and defer installation to `{{MPX_SKILL_PREFIX}}design-refine`.
-
-## Step 4: Generate
-
-Output into `designs/<component-name>/variants/`.
-
-### HTML contract
-
-Use the project's fonts, available classes, and tokens; link `../../tokens.css` from each variant.
-If tokens are absent, inline only discovered custom properties. Limit custom CSS to the component
-and layout. Use realistic domain content without invented production claims. Preserve required
-states, responsive behavior, semantics, contrast, and keyboard focus. Any motion follows the
-`{{MPX_SKILL_PREFIX}}ui-motion` skill. Label the variant and its
-angle. Reproduce settled surrounding UI faithfully, mute unfinished neighbors as non-editable
-context, and preserve component/chrome ownership; a standalone component owns its complete chrome.
-Use approximately 1440×900 proportions for the desktop preview without losing responsive behavior.
-
-**N = 1** — write `variant-a.html` directly.
-
-**N > 1** — spawn N `mpx-ui-variant-generator` agents in parallel, one per variant. Give each agent:
-
-- **Style definition** — the project's design language: font families, palette tokens, spacing
-  scale, radius, and shadow, all from `designs/DESIGN_SYSTEM.md` or the discovered global
-  stylesheet, plus motion tokens and patterns from the `{{MPX_SKILL_PREFIX}}ui-motion` skill.
-  Identical across variants: the design system is fixed.
-- **Variant angle** — what makes this one distinct. Vary layout structure, information density,
-  hierarchy and emphasis, and progressive disclosure. Keep the angles far apart, e.g. `a` dense
-  table-first, `b` airy card grid, `c` split master-detail.
-- **Functional requirements** — the brief verbatim, including all states and the surrounding context
-  section.
-- **Framework** — `html`.
-- **Output file** — the absolute path to `variants/variant-<letter>.html`, single self-contained
-  file, no `VARIANT.md`.
-- **HTML rules** — pass the complete HTML contract above, including surrounding-context ownership
-  and the variant-angle label; do not rely on the child reading this skill.
-
-## Step 5: Open
-
-Open each variant by `file:///` URL through Chrome DevTools MCP when available. Leave the tabs open
-side by side for comparison.
-
-## Step 6: Report
-
-Each variant: letter, one-line angle, file path. Close with the next command —
-`{{MPX_SKILL_COMMAND}}design-refine <variant-letter> <requirements>` produces `refined.html` and `SUMMARY.md`.
+Open each mockup in an available browser. Inspect desktop and narrow layouts, exercise the main
+flow and keyboard navigation, and fix issues before presenting. Report any unverified behavior.
+Link each variant with its letter and distinguishing idea. For alternatives, recommend one and
+explain the trade-off. Refine the chosen design with
+`{{MPX_SKILL_COMMAND}}design-refine <variant-letter> <requirements>`.

@@ -11,6 +11,7 @@ import { createLaunchSpec, confirmLaunch, formatLaunchWarning, runLaunch } from 
 import { sortLaunchWarnings, type Account, type Harness } from './contracts.js';
 import { resumeCommand } from './resume-cli.js';
 import { syncRuntime, syncRuntimeScope } from './runtime-install.js';
+import { codexEnrolled, syncCodex } from './codex-install.js';
 import { setupProject, orcaProjectSnippet } from './project.js';
 import { evaluateDangerousCommand } from './safeguards/dangerous.js';
 import { inspectNativePackages } from './native-packages.js';
@@ -24,7 +25,16 @@ if (callerArgumentConversionExclusion !== undefined) {
   if (callerArgumentConversionExclusion) process.env.MSYS2_ARG_CONV_EXCL = callerArgumentConversionExclusion;
   else delete process.env.MSYS2_ARG_CONV_EXCL;
 }
-const syncSyntax = 'sync [--agents-only|--orca-hooks-only|--runtime-only [--account personal|work --harness pi|claude]] [--preview]';
+const syncSyntax = 'sync [--codex-only|--agents-only|--orca-hooks-only|--runtime-only [--account personal|work --harness pi|claude]] [--preview]';
+async function codexSync(preview: boolean, status = false) {
+  const config = await optionalUserConfig();
+  if (status && !await codexEnrolled(root, config)) return true;
+  const result = await syncCodex(root, config, preview);
+  const changes = result.entries.filter(entry => entry.status !== 'unchanged');
+  for (const entry of changes) console.log(`Codex ${entry.status}: ${entry.destination}${entry.diagnostic ? ' (' + entry.diagnostic + ')' : ''}`);
+  if (!changes.length) console.log('Codex content and registrations are current.');
+  return result.ok && (!status || !changes.length);
+}
 function userConfigPath(): string {
   const file = userConfigFile();
   if (!file) throw new Error('APPDATA is unset; cannot resolve mpx/config.json.');
@@ -86,6 +96,7 @@ async function main(): Promise<number> {
         }
         for (const conflict of packages.conflicts) console.log(`  Native package versions differ: ${conflict.packageName} ${conflict.versions.join(' / ')} (preserved; no upgrades)`);
       } else console.log('Agent links: NOT VERIFIED; no MPX user configuration.');
+      if (!drift.length && !await codexSync(true, true)) missingLinks = true;
       console.log('Hooks/extensions, interactive discovery and cutover: NOT VERIFIED.');
       return drift.length || missingLinks ? 1 : 0;
     }
@@ -138,7 +149,7 @@ async function main(): Promise<number> {
     }
     case 'sync': {
       const usage = `Usage: ${syncSyntax}. No live cutover is performed.`;
-      let component: '--agents-only' | '--orca-hooks-only' | '--runtime-only' | undefined;
+      let component: '--codex-only' | '--agents-only' | '--orca-hooks-only' | '--runtime-only' | undefined;
       let preview = false;
       let account: Account | undefined;
       let harness: Harness | undefined;
@@ -148,7 +159,7 @@ async function main(): Promise<number> {
         if (!argument || seen.has(argument)) throw new Error(usage);
         seen.add(argument);
         if (argument === '--preview') { preview = true; continue; }
-        if (argument === '--agents-only' || argument === '--orca-hooks-only' || argument === '--runtime-only') {
+        if (argument === '--codex-only' || argument === '--agents-only' || argument === '--orca-hooks-only' || argument === '--runtime-only') {
           if (component) throw new Error(usage);
           component = argument;
           continue;
@@ -171,6 +182,10 @@ async function main(): Promise<number> {
         if ((account === undefined) !== (harness === undefined)) throw new Error(usage);
       } else if (account !== undefined || harness !== undefined) throw new Error(usage);
 
+      if (component === '--codex-only') {
+        if (!preview) await build(root);
+        return await codexSync(preview) ? 0 : 1;
+      }
       if (!component || component === '--runtime-only') {
         const config = await readUserConfig(userConfigPath());
         const runtimeScope = account !== undefined && harness !== undefined ? { account, harness } : undefined;
@@ -183,6 +198,7 @@ async function main(): Promise<number> {
         for (const entry of runtime.entries) console.log(`${entry.account}/${entry.harness} ${entry.status}: ${entry.source} -> ${entry.destination}${entry.diagnostic ? ` (${entry.diagnostic})` : ''}`);
         let ok = runtime.ok;
         if (!component) {
+          if (await codexEnrolled(root, config) && !await codexSync(preview)) ok = false;
           const plan = await planAgentLinks(root, config);
           const agents = preview ? await inspectAgentLinks(plan) : await syncAgentLinks(plan);
           const orca = await mirrorOrcaHooks(config, { preview });
