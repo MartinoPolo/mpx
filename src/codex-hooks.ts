@@ -49,7 +49,9 @@ export async function handleCodexHook(event: ClaudeHookInput, contentRoot = root
     return handleClaudeHook(normalizeCodexHook(event), contentRoot, env);
   }
   const result: ClaudeHookResult = { code: 0, stdout: '', stderr: '' };
-  const context: string[] = [];
+  const context: string[] = [
+    'For project decisions still needing the user at the end of a turn, finish with `# HITL`, then `## Questions` and a line per decision like `1. **Title** Context, question and recommendation.` Keep numbers unique across the thread. Carry unanswered items under `## Still open` as `1. **Title** (question)`. In that HITL section record resolutions as `Closed: 1 (reason)`. Omit empty sections. Exclude native approvals, casual follow-ups and questions you are presenting from another session.',
+  ];
   const shell = windowsShellContext(env);
   if (shell) context.push(shell);
   try {
