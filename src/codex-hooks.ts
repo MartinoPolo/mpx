@@ -1,10 +1,23 @@
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleClaudeHook, type ClaudeHookInput, type ClaudeHookResult } from './claude-hooks.js';
 import { machineRootContext } from './context.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+export function windowsShellContext(env: NodeJS.ProcessEnv, platform = process.platform): string | undefined {
+  if (platform !== 'win32' || !env.SystemRoot) return;
+  const shell = path.win32.join(env.SystemRoot, 'System32', 'cmd.exe');
+  const cache = env.USERPROFILE && path.win32.join(env.USERPROFILE, 'AppData', 'Local', 'node', 'corepack');
+  return [
+    `Windows Codex sandbox: exec_command with shell=${JSON.stringify(shell)}, login=false works without PowerShell's registry initialization. Prefer this for Git, Node and local tools. If PowerShell fails at startup with exit 70 or error 1920, retry the same scoped task with this shell inside the sandbox before requesting host access.`,
+    cache && !env.COREPACK_HOME && existsSync(path.join(cache, 'v1', 'pnpm'))
+      ? 'The existing pnpm cache is available to cmd.exe via set "COREPACK_HOME=%USERPROFILE%\\AppData\\Local\\node\\corepack" && pnpm.cmd run <script>.'
+      : '',
+  ].filter(Boolean).join(' ');
+}
 
 /** Codex uses command for patches and cmd/workdir for raw unified-exec arguments. */
 export function normalizeCodexHook(event: ClaudeHookInput): ClaudeHookInput {
@@ -24,6 +37,8 @@ export async function handleCodexHook(event: ClaudeHookInput, contentRoot = root
   if (event.hook_event_name !== 'SessionStart') return handleClaudeHook(normalizeCodexHook(event), contentRoot, env);
   const result: ClaudeHookResult = { code: 0, stdout: '', stderr: '' };
   const context: string[] = [];
+  const shell = windowsShellContext(env);
+  if (shell) context.push(shell);
   try {
     const compact = await readFile(path.join(contentRoot, 'content/instructions/shared/COMPACT.md'), 'utf8');
     context.push(`Conversation compaction only: apply this guidance during native manual or automatic compaction. User-supplied compaction instructions take precedence; preserve native summary behavior. These instructions do not request a summary during ordinary work.\n\n${compact}`);
