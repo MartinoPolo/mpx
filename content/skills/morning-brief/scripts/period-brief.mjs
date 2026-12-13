@@ -1,7 +1,8 @@
 // The weekly and monthly briefs' run, shared by their skills: the period folder under $MPX_AI_RETAINED, the window the
 // Alfred control center gives it, the document written whole, and the chapters the app's core serves
 // beside the document, which it may serve only once the document exists.
-import { mkdir, readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { runAppScript } from './alfred-app.mjs';
@@ -25,17 +26,24 @@ export const SERVED_FILE = join('sources', 'served.json');
 export const documentFileOf = (kind) => `${kind}-brief.json`;
 export const judgementFileOf = (kind) => `${kind}-brief.judgement.json`;
 
+const shiftDay = (day, count) => new Date(Date.parse(`${day}T00:00:00Z`) + count * DAY_MILLISECONDS).toISOString().slice(0, 10);
+
 function daysAfter(day, count) {
-  const start = Date.parse(`${day}T00:00:00Z`);
-  return Array.from({ length: count }, (_, index) => new Date(start + (index + 1) * DAY_MILLISECONDS).toISOString().slice(0, 10));
+  return Array.from({ length: count }, (_, index) => shiftDay(day, index + 1));
+}
+
+async function hasEarlierDocument(kindDirectory, kind, period) {
+  const names = await readdir(kindDirectory).catch(() => []);
+  return names.some((name) => PERIOD_PATTERN.test(name) && name < period && existsSync(join(kindDirectory, name, documentFileOf(kind))));
 }
 
 /**
  * Asks the app for the next period of `kind` and its window (`brief:next-window`, asked as on `day` when given), creates
  * `$MPX_AI_RETAINED/<kind>-brief/<period>/sources` and keeps the run in the folder's start.json: `calendarDays` are the
- * `calendarDayCount` days after the window's end. Throws with the reason when the app gives no window.
+ * `calendarDayCount` days after the window's end. With `firstLookBackDays`, `lookBackWindow` is the window, or that many
+ * days up to its end while no earlier period has a document. Throws with the reason when the app gives no window.
  */
-export async function startPeriodBrief(kind, { day, calendarDayCount = 0 } = {}) {
+export async function startPeriodBrief(kind, { day, calendarDayCount = 0, firstLookBackDays } = {}) {
   const retainedRoot = process.env.MPX_AI_RETAINED;
   if (!retainedRoot || !isAbsolute(retainedRoot)) throw new Error('MPX_AI_RETAINED must be set to an absolute path.');
   const answer = runAppScript('brief:next-window', ['--kind', kind, ...(day ? ['--day', day] : [])], NEXT_WINDOW_TIMEOUT_MILLISECONDS);
@@ -50,14 +58,17 @@ export async function startPeriodBrief(kind, { day, calendarDayCount = 0 } = {})
   if (typeof period !== 'string' || !PERIOD_PATTERN.test(period) || !DAY_PATTERN.test(window?.start) || !DAY_PATTERN.test(window?.end)) {
     throw new Error(`brief:next-window printed no period and window: ${answer.report}`);
   }
-  const periodDirectory = join(retainedRoot, `${kind}-brief`, period);
+  const kindDirectory = join(retainedRoot, `${kind}-brief`);
+  const periodDirectory = join(kindDirectory, period);
   await mkdir(join(periodDirectory, 'sources'), { recursive: true });
+  const isFirstPeriod = firstLookBackDays !== undefined && !(await hasEarlierDocument(kindDirectory, kind, period));
   const run = {
     kind,
     period,
     periodDirectory,
     window: { start: window.start, end: window.end },
     calendarDays: daysAfter(window.end, calendarDayCount),
+    ...(firstLookBackDays === undefined ? {} : { lookBackWindow: { start: isFirstPeriod ? shiftDay(window.end, 1 - firstLookBackDays) : window.start, end: window.end } }),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
   // Later steps read the run from here: once this period's document exists, the app's next window may move on.
@@ -65,7 +76,7 @@ export async function startPeriodBrief(kind, { day, calendarDayCount = 0 } = {})
 }
 
 /** A period brief's start.mjs: parses `[--day YYYY-MM-DD]`, starts the run and prints it, or the reason it could not. */
-export async function startCommand(kind, calendarDayCount = 0) {
+export async function startCommand(kind, calendarDayCount = 0, firstLookBackDays = undefined) {
   let values;
   try {
     ({ values } = parseArgs({ options: { day: { type: 'string' } } }));
@@ -77,7 +88,7 @@ export async function startCommand(kind, calendarDayCount = 0) {
     process.exit(1);
   }
   try {
-    console.log(JSON.stringify(await startPeriodBrief(kind, { day: values.day, calendarDayCount }), null, 2));
+    console.log(JSON.stringify(await startPeriodBrief(kind, { day: values.day, calendarDayCount, firstLookBackDays }), null, 2));
   } catch (error) {
     console.error(error.message);
     process.exit(1);

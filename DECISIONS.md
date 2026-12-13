@@ -90,6 +90,13 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   standard-class verifier captures and inspects evidence to avoid duplicate context and handoffs;
   escalate only ambiguous visual reasoning. Passing E2E tests does not establish visual acceptance.
   Representative final screenshots are attached to the Issue and PR as evidence, never committed.
+- **Look back through a model-free digest and judge only the candidates.** `retro` (what keeps
+  failing in the agents' environment) and `forgotten-work` (what was agreed and never built) read
+  session history only through the Alfred control center's `brief:retro-signals` and
+  `brief:agreed-points`, which own transcript parsing. Explorers list points and their traces; the
+  session's own model judges only what has no certain trace. Both propose and never apply. The weekly brief
+  runs a bounded slice of each and shows forgotten points as retro findings, so its document
+  contract does not grow.
 
 ## Configuration and accounts
 
