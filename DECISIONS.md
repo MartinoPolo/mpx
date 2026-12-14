@@ -165,6 +165,11 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   such as Alfred Control Center identify an item by session and number and need no marker in the
   text.
 
+- **Route media and option decisions to Decision Arenas.** The `decision-arena` skill hands
+  sounds, photos, videos and mockups to Alfred Control Center, which owns the arena contract and the
+  send path (its DECISIONS.md, "Decision Arenas"); the skill's script writes and validates the file so
+  agents never read the schema. Instruction arenas keep line-by-line team voting.
+
 - **Prefer native UI and tools.** MPX adds thin presentation and lifecycle data without replacing
   native tool rendering, questions, MCP, web tools, shortcuts, or transcript semantics.
 - **Keep status displays compact and operational.** Default the Pi footer to its expanded operational
