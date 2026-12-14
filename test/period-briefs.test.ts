@@ -195,10 +195,10 @@ test('the weekly start names next week: the seven days after the window', async 
   });
 });
 
-test('the weekly look-back window is two weeks until an earlier weekly brief exists, then the window', async () => {
+test('the weekly look-back window is one week until an earlier weekly brief exists, then the window', async () => {
   await withFixture(async (fixture) => {
     const firstRun = await readJson(join(await startWeek(fixture), 'start.json'));
-    assert.deepEqual(firstRun.lookBackWindow, { start: shiftDay(firstRun.window.end, -13), end: firstRun.window.end });
+    assert.deepEqual(firstRun.lookBackWindow, { start: shiftDay(firstRun.window.end, -6), end: firstRun.window.end });
 
     await writeJson(join(fixture.retained, 'weekly-brief', '2026-W47', 'weekly-brief.json'), { kind: 'weekly' });
     const laterRun = await readJson(join(await startWeek(fixture), 'start.json'));

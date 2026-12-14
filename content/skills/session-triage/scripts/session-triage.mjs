@@ -4,13 +4,18 @@
 // $MPX_PROJECTS/alfred-control-center, and repositories under $MPX_WORK are work repositories.
 //
 //   collect --out <run folder> [--project <name>] [--scrap-days <days>]
-//       listing.json, scrap.json, sessions/<id>.json, agreed-points/ and batches/<name>.json
+//       listing.json, scrap.json, sessions/<id>.json, agreed-points/ and batches/<name>.json;
+//       scrap.json is empty unless --scrap-days names the age past which a closed session is scrap
 //   apply --run <run folder> [--scrap]
-//       marks scrap.json resolved, or applies verdicts/*.json; logs every outcome in applied.json
+//       marks scrap.json resolved, or the sessions whose verdict is a high-confidence `resolve`
+//       without harvest points; never parks; logs every outcome in applied.json
 //   harvest --run <run folder>
-//       harvest/<repository>.md, uncertain.md and kept.md from verdicts/*.json
+//       harvest/<repository>.md, uncertain.md and kept.md (the outstanding sessions) from verdicts/*.json
 //   restore --run <run folder> [--session <id>]
 //       takes back the changes applied.json logs, or one session's
+//
+// Verdicts are `resolve`, `outstanding` or `uncertain`; the older `resolve-and-harvest`, `park` and
+// `keep` read as `outstanding`.
 //
 // Exit code 0 on success, 2 on wrong usage, 1 on failure with one line on standard error.
 import { spawnSync } from 'node:child_process';
@@ -23,13 +28,13 @@ const USAGE = [
   '       session-triage.mjs apply --run <run folder> [--scrap]',
   '       session-triage.mjs harvest --run <run folder>',
   '       session-triage.mjs restore --run <run folder> [--session <id>]',
+  'Without --scrap-days no session is scrap.',
 ].join('\n');
 const USAGE_EXIT_CODE = 2;
 const FAILURE_EXIT_CODE = 1;
 
 const DEFAULT_APP_PORT = '4777';
 const APP_FOLDER_NAME = 'alfred-control-center';
-const DEFAULT_SCRAP_DAYS = 60;
 // One reviewer reads a whole batch; past these bounds its context fills before it has checked every session.
 const MAXIMUM_BATCH_SESSIONS = 20;
 const MAXIMUM_BATCH_BYTES = 250 * 1024;
@@ -66,11 +71,13 @@ const PERSONAL_SHARED_BATCH = 'personal-shared';
 const WORK_SHARED_BATCH = 'work-shared';
 
 const LIFECYCLE = { closedUnresolved: 'closed-unresolved', parked: 'parked' };
-const ACTION = { resolve: 'resolve', park: 'park' };
-const ACTION_ROUTE = { [ACTION.resolve]: 'dismiss', [ACTION.park]: 'park' };
-const VERDICT = { resolve: 'resolve', resolveAndHarvest: 'resolve-and-harvest', park: 'park', keep: 'keep', uncertain: 'uncertain' };
-const RESOLVING_VERDICTS = [VERDICT.resolve, VERDICT.resolveAndHarvest];
+const ACTION = { resolve: 'resolve' };
+const ACTION_ROUTE = { [ACTION.resolve]: 'dismiss' };
+const VERDICT = { resolve: 'resolve', outstanding: 'outstanding', uncertain: 'uncertain' };
+// Older run folders and reviewers still write these; each means the session holds outstanding work.
+const LEGACY_OUTSTANDING_VERDICTS = ['resolve-and-harvest', 'park', 'keep'];
 const HIGH_CONFIDENCE = 'high';
+const UNKNOWN = 'unknown';
 const HARVEST_CLASSES = ['UNBUILT', 'PARTIAL', 'WAITING'];
 
 class UsageError extends Error {}
@@ -180,7 +187,21 @@ async function readBatchSessions(runFolder) {
   return batchSessions;
 }
 
-/** The verdict entries of every verdict file, each with the file it came from, and warnings on malformed files. */
+const verdictLabelOf = (verdict, verdictFile) => `${VERDICTS_FOLDER}/${verdictFile}: ${verdict.title ?? ''} (${verdict.sessionId})`;
+const harvestPointsOf = (verdict) => (Array.isArray(verdict.harvest) ? verdict.harvest : []);
+
+/** The verdict in the current vocabulary: a legacy name, or a `resolve` that still holds harvest points, is `outstanding`. */
+function currentVerdictOf(verdict, label, warnings) {
+  if (LEGACY_OUTSTANDING_VERDICTS.includes(verdict.verdict)) return { ...verdict, verdict: VERDICT.outstanding };
+  if (verdict.verdict === VERDICT.resolve && harvestPointsOf(verdict).length > 0) {
+    warnings.push(`${label} is resolve but lists harvest points; it counts as outstanding.`);
+    return { ...verdict, verdict: VERDICT.outstanding };
+  }
+  if (!Object.values(VERDICT).includes(verdict.verdict)) warnings.push(`${label} has the unknown verdict "${verdict.verdict}"; it was left alone.`);
+  return verdict;
+}
+
+/** The verdict entries of every verdict file in the current vocabulary, each with the file it came from, and warnings. */
 async function readVerdicts(runFolder) {
   const files = await readJsonFolder(join(runFolder, VERDICTS_FOLDER));
   if (files.length === 0) throw new TriageFailure(`No verdict file in ${join(runFolder, VERDICTS_FOLDER)}.`);
@@ -192,8 +213,12 @@ async function readVerdicts(runFolder) {
       continue;
     }
     for (const verdict of contents) {
-      if (typeof verdict?.sessionId === 'string') verdicts.push({ ...verdict, verdictFile: name });
-      else warnings.push(`${VERDICTS_FOLDER}/${name} holds an entry without a sessionId; it was left out.`);
+      if (typeof verdict?.sessionId !== 'string') {
+        warnings.push(`${VERDICTS_FOLDER}/${name} holds an entry without a sessionId; it was left out.`);
+        continue;
+      }
+      const label = verdictLabelOf(verdict, name);
+      verdicts.push({ ...currentVerdictOf(verdict, label, warnings), verdictFile: name, label });
     }
   }
   return { verdicts, warnings };
@@ -251,8 +276,9 @@ function isWorkRepository(repository) {
 
 // ---------- collect ----------
 
+/** The scrap age in days, or null when none was given: age alone is no evidence that a session's work is done. */
 function readScrapDays(value) {
-  if (value === undefined) return DEFAULT_SCRAP_DAYS;
+  if (value === undefined) return null;
   if (!/^\d+$/.test(value)) throw new UsageError(`--scrap-days is a whole number of days, not "${value}".`);
   return Number(value);
 }
@@ -478,7 +504,7 @@ async function collect(commandArguments) {
   const targets = listed
     .map((target) => ({ ...target, ageDays: ageInDays(target.summary.lastMessageAt, now), ...repositories.get(target.summary.projectPath) }))
     .filter((target) => project === null || matchesProject(target.summary, target.batchRepository, project));
-  const isScrap = (target) => !target.parked && target.ageDays > scrapDays;
+  const isScrap = (target) => scrapDays !== null && !target.parked && target.ageDays > scrapDays;
   const scrap = targets.filter(isScrap).map(({ summary }) => ({
     sessionId: summary.sessionId,
     title: summary.title,
@@ -499,7 +525,7 @@ async function collect(commandArguments) {
     console.log(`${batch.name}\t${batch.members.length} sessions\t${Math.round(totalBytesOf(batch.members) / 1024)} KB\t${folderNames.join(', ')}`);
   }
   if (batches.length === 0) console.log('No session to review.');
-  console.log(`Scrap: ${scrap.length} sessions older than ${scrapDays} days (${SCRAP_FILE}).`);
+  console.log(scrapDays === null ? `Scrap: none, as no --scrap-days was given (${SCRAP_FILE}).` : `Scrap: ${scrap.length} sessions older than ${scrapDays} days (${SCRAP_FILE}).`);
 }
 
 // ---------- apply ----------
@@ -509,32 +535,27 @@ function listedLifecycles(listing) {
   return new Map(lists.flatMap((list) => (Array.isArray(list) ? list : [])).map((summary) => [summary.sessionId, summary.lifecycle]));
 }
 
-function actionOfVerdict(verdict, listedLifecycle) {
-  if (RESOLVING_VERDICTS.includes(verdict.verdict) && verdict.confidence === HIGH_CONFIDENCE) return ACTION.resolve;
-  if (verdict.verdict === VERDICT.park && listedLifecycle !== LIFECYCLE.parked) return ACTION.park;
-  return null;
-}
+/** Only a verified, complete session is resolved; any other stays as it is, its outstanding points going to harvest. */
+const isConfidentResolve = (verdict) => verdict.verdict === VERDICT.resolve && verdict.confidence === HIGH_CONFIDENCE;
 
 /** The changes the verdicts ask for, the entries left alone, and warnings on verdicts and batches that do not match. */
-async function planVerdictChanges(runFolder, lifecycles) {
+async function planVerdictChanges(runFolder) {
   const batchSessions = await readBatchSessions(runFolder);
   const { verdicts, warnings } = await readVerdicts(runFolder);
   const judged = new Set();
   const changes = [];
   let leftAlone = 0;
   for (const verdict of verdicts) {
-    const label = `${VERDICTS_FOLDER}/${verdict.verdictFile}: ${verdict.title ?? ''} (${verdict.sessionId})`;
     if (!batchSessions.has(verdict.sessionId)) {
-      warnings.push(`${label} is in no batch; it was left alone.`);
+      warnings.push(`${verdict.label} is in no batch; it was left alone.`);
       continue;
     }
     if (judged.has(verdict.sessionId)) {
-      warnings.push(`${label} has a second verdict; only the first counts.`);
+      warnings.push(`${verdict.label} has a second verdict; only the first counts.`);
       continue;
     }
     judged.add(verdict.sessionId);
-    const action = actionOfVerdict(verdict, lifecycles.get(verdict.sessionId));
-    if (action) changes.push({ sessionId: verdict.sessionId, title: verdict.title ?? batchSessions.get(verdict.sessionId).title, action });
+    if (isConfidentResolve(verdict)) changes.push({ sessionId: verdict.sessionId, title: verdict.title ?? batchSessions.get(verdict.sessionId).title, action: ACTION.resolve });
     else leftAlone++;
   }
   for (const [sessionId, entry] of batchSessions) if (!judged.has(sessionId)) warnings.push(`${entry.title} (${sessionId}) has no verdict.`);
@@ -572,8 +593,8 @@ async function applyChange(change, listedLifecycle) {
 }
 
 function printApplyReport(outcomes, alreadyDone, leftAlone, log) {
-  const countOf = (action) => outcomes.filter((outcome) => outcome.ok && outcome.action === action).length;
-  console.log(`Resolved: ${countOf(ACTION.resolve)}, parked: ${countOf(ACTION.park)}, done in an earlier run: ${alreadyDone}, left alone: ${leftAlone}.`);
+  const resolvedCount = outcomes.filter((outcome) => outcome.ok && outcome.action === ACTION.resolve).length;
+  console.log(`Resolved: ${resolvedCount}, done in an earlier run: ${alreadyDone}, left alone: ${leftAlone}.`);
   for (const outcome of outcomes.filter((entry) => entry.skipped)) console.log(`Skipped: ${outcome.title} (${outcome.sessionId}): ${outcome.skipped}.`);
   for (const outcome of outcomes.filter((entry) => !entry.ok && !entry.skipped)) console.log(`Failed: ${outcome.title} (${outcome.sessionId}): ${outcome.error}`);
   const offeredFolders = [...new Set(log.filter((entry) => entry.ok && !entry.restored && entry.worktreeRemoval?.folder).map((entry) => entry.worktreeRemoval.folder))];
@@ -584,7 +605,7 @@ async function apply(commandArguments) {
   const options = readOptions(commandArguments, ['run'], ['scrap']);
   const runFolder = resolve(requireOption(options, 'run'));
   const lifecycles = listedLifecycles(await readJson(join(runFolder, LISTING_FILE)));
-  const plan = options.scrap ? await planScrapChanges(runFolder) : await planVerdictChanges(runFolder, lifecycles);
+  const plan = options.scrap ? await planScrapChanges(runFolder) : await planVerdictChanges(runFolder);
   for (const warning of plan.warnings) console.log(`Warning: ${warning}`);
 
   const log = await readAppliedLog(runFolder);
@@ -608,10 +629,11 @@ async function apply(commandArguments) {
 
 // ---------- harvest ----------
 
-async function resumeCommandOf(detailFile, cache) {
-  if (!detailFile) return null;
-  if (!cache.has(detailFile)) cache.set(detailFile, await readJson(detailFile).then((detail) => detail.resumeCommand ?? null, () => null));
-  return cache.get(detailFile);
+/** The session's account and resume command from its batch entry and trimmed detail, each null when neither holds it. */
+async function sessionFactsOf(batchEntry, detailFile, cache) {
+  if (!cache.has(detailFile)) cache.set(detailFile, await readJson(detailFile).catch(() => ({})));
+  const detail = cache.get(detailFile);
+  return { account: batchEntry?.account ?? detail.account ?? null, resumeCommand: detail.resumeCommand ?? null };
 }
 
 const classRank = (harvestClass) => (HARVEST_CLASSES.includes(harvestClass) ? HARVEST_CLASSES.indexOf(harvestClass) : HARVEST_CLASSES.length);
@@ -620,20 +642,20 @@ function compareHarvestPoints(first, second) {
   return classRank(first.point.class) - classRank(second.point.class) || String(second.point.agreedOn ?? '').localeCompare(String(first.point.agreedOn ?? ''));
 }
 
-function harvestPointText({ point, verdict, resumeCommand }) {
+// The review inbox parses this block: a level-3 heading, then one `- Key: value` line per field.
+function harvestPointText({ point, verdict, facts }) {
   return [
     `### ${oneLine(point.class) || 'UNCLASSIFIED'}: ${oneLine(point.point)}`,
-    '',
-    `- Agreed: ${oneLine(point.agreedOn) || 'unknown'}`,
-    `- Quote: "${oneLine(point.quote)}"`,
+    `- Session: ${oneLine(verdict.title)} (${verdict.sessionId}, ${oneLine(facts.account) || UNKNOWN}), ${oneLine(point.agreedOn) || UNKNOWN}`,
+    `- Agreed: "${oneLine(point.quote)}"`,
     `- Evidence: ${oneLine(point.evidence) || 'none given'}`,
-    `- Session: ${oneLine(verdict.title)} (\`${verdict.sessionId}\`), verdict ${verdict.verdict}; resume with \`${resumeCommand ?? 'unknown'}\``,
+    `- Resume: \`${oneLine(facts.resumeCommand) || UNKNOWN}\``,
     '',
   ].join('\n');
 }
 
-function sessionLine(verdict, resumeCommand) {
-  return `- ${oneLine(verdict.title)} (\`${verdict.sessionId}\`), ${verdict.verdict} ${verdict.confidence ?? ''}: ${oneLine(verdict.reason) || 'no reason given'} Resume with \`${resumeCommand ?? 'unknown'}\`.`;
+function sessionLine(verdict, facts) {
+  return `- ${oneLine(verdict.title)} (\`${verdict.sessionId}\`), ${verdict.verdict} ${verdict.confidence ?? ''}: ${oneLine(verdict.reason) || 'no reason given'} Resume with \`${facts.resumeCommand ?? UNKNOWN}\`.`;
 }
 
 async function harvest(commandArguments) {
@@ -645,20 +667,20 @@ async function harvest(commandArguments) {
   const detailCache = new Map();
   const pointsBySlug = new Map();
   const uncertainLines = [];
-  const keptLines = [];
+  const outstandingLines = [];
   for (const verdict of verdicts) {
     const batchEntry = batchSessions.get(verdict.sessionId);
-    const resumeCommand = await resumeCommandOf(batchEntry?.detailFile ?? detailFileOf(runFolder, verdict.sessionId), detailCache);
-    for (const point of Array.isArray(verdict.harvest) ? verdict.harvest : []) {
-      const folderName = repositoryFolderNameOf(point.targetRepository || verdict.repository || batchEntry?.repository) || 'unknown';
+    const facts = await sessionFactsOf(batchEntry, batchEntry?.detailFile ?? detailFileOf(runFolder, verdict.sessionId), detailCache);
+    for (const point of harvestPointsOf(verdict)) {
+      const folderName = repositoryFolderNameOf(point.targetRepository || verdict.repository || batchEntry?.repository) || UNKNOWN;
       const slug = batchNameSlug(folderName);
       const repositoryPoints = pointsBySlug.get(slug) ?? { folderName, points: [] };
-      repositoryPoints.points.push({ point, verdict, resumeCommand });
+      repositoryPoints.points.push({ point, verdict, facts });
       pointsBySlug.set(slug, repositoryPoints);
     }
-    const lowConfidenceResolve = RESOLVING_VERDICTS.includes(verdict.verdict) && verdict.confidence !== HIGH_CONFIDENCE;
-    if (verdict.verdict === VERDICT.uncertain || lowConfidenceResolve) uncertainLines.push(sessionLine(verdict, resumeCommand));
-    if (verdict.verdict === VERDICT.keep || verdict.verdict === VERDICT.park) keptLines.push(`- ${verdict.verdict}: ${oneLine(verdict.title)} (\`${verdict.sessionId}\`): ${oneLine(verdict.reason)}`);
+    const lowConfidenceResolve = verdict.verdict === VERDICT.resolve && verdict.confidence !== HIGH_CONFIDENCE;
+    if (verdict.verdict === VERDICT.uncertain || lowConfidenceResolve) uncertainLines.push(sessionLine(verdict, facts));
+    if (verdict.verdict === VERDICT.outstanding) outstandingLines.push(sessionLine(verdict, facts));
   }
 
   await mkdir(join(runFolder, HARVEST_FOLDER), { recursive: true });
@@ -669,8 +691,8 @@ async function harvest(commandArguments) {
   }
   if (pointsBySlug.size === 0) console.log('No harvest point.');
   await writeFile(join(runFolder, UNCERTAIN_FILE), ['# Uncertain sessions', '', ...uncertainLines, ''].join('\n'));
-  await writeFile(join(runFolder, KEPT_FILE), ['# Kept and parked sessions', '', ...keptLines, ''].join('\n'));
-  console.log(`Uncertain: ${uncertainLines.length} sessions (${UNCERTAIN_FILE}); kept or parked: ${keptLines.length} (${KEPT_FILE}).`);
+  await writeFile(join(runFolder, KEPT_FILE), ['# Outstanding sessions', '', ...outstandingLines, ''].join('\n'));
+  console.log(`Uncertain: ${uncertainLines.length} sessions (${UNCERTAIN_FILE}); outstanding: ${outstandingLines.length} (${KEPT_FILE}).`);
 }
 
 // ---------- restore ----------

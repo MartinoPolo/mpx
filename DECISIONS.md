@@ -90,20 +90,25 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   standard-class verifier captures and inspects evidence to avoid duplicate context and handoffs;
   escalate only ambiguous visual reasoning. Passing E2E tests does not establish visual acceptance.
   Representative final screenshots are attached to the Issue and PR as evidence, never committed.
-- **Look back through a model-free digest and judge only the candidates.** `retro` (what keeps
-  failing in the agents' environment) and `forgotten-work` (what was agreed and never built) read
-  session history only through the Alfred control center's `brief:retro-signals` and
-  `brief:agreed-points`, which own transcript parsing. Explorers list points and their traces; the
-  session's own model judges only what has no certain trace. Both propose and never apply. The weekly brief
-  runs a bounded slice of each and shows forgotten points as retro findings, so its document
-  contract does not grow.
-- **Triage the session backlog through the app's own marks.** `session-triage` marks closed,
-  unresolved sessions resolved or parked only through the Alfred control center's HITL routes, so
-  every mark shows on its page and Restore takes it back; Needs you is never touched. Sessions past
-  the scrap age are resolved unread. The rest are judged in batches by advanced-class reviewers
-  against the default branch, the parent settles what they could not, and only high-confidence
-  verdicts apply. What was agreed and never built leaves its session as a harvest point per
-  repository; where the points go is the user's pick.
+- **Look back through a model-free digest and judge only the candidates.** `retro` and
+  `forgotten-work` read session history only through the Alfred control center's
+  `brief:retro-signals` and `brief:agreed-points`, which own transcript parsing. Explorers list
+  points and their traces; the session's own model judges only what has no certain trace. The
+  weekly brief runs a bounded slice of each.
+- **Three skills answer three questions about past sessions, and one review inbox holds their
+  findings.** `retro` finds recurring friction in the agents' environment. `session-triage`
+  (Unfinished work) finds the questions, tasks and promises closed sessions still list.
+  `forgotten-work` compares commitments with delivered evidence, also after a session looks
+  resolved. Each hands its findings to `$MPX_AI_RETAINED/review-inbox/` through `review-inbox.mjs`,
+  which keeps a decision across runs, keeps the reports and records the audit's checkpoints and
+  gaps. Nothing is filed, fixed, resumed or launched before the user decides that finding or
+  approves the batch: a retro's repair sessions are fresh, one per owning repository; unfinished
+  sessions resume per repository with their original account and harness.
+- **Resolve a session only on verified completion.** `session-triage` marks a closed session
+  resolved only through the Alfred control center's HITL routes, so every mark shows on its page
+  and Restore takes it back, and only when every known obligation is verified against the default
+  branch or settled by the user. Age, a closed terminal and a celebrating reply are no evidence;
+  nothing expires by itself and nothing is parked. Needs you is never touched.
 
 ## Configuration and accounts
 
