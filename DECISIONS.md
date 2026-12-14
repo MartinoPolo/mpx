@@ -97,6 +97,13 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   session's own model judges only what has no certain trace. Both propose and never apply. The weekly brief
   runs a bounded slice of each and shows forgotten points as retro findings, so its document
   contract does not grow.
+- **Triage the session backlog through the app's own marks.** `session-triage` marks closed,
+  unresolved sessions resolved or parked only through the Alfred control center's HITL routes, so
+  every mark shows on its page and Restore takes it back; Needs you is never touched. Sessions past
+  the scrap age are resolved unread. The rest are judged in batches by advanced-class reviewers
+  against the default branch, the parent settles what they could not, and only high-confidence
+  verdicts apply. What was agreed and never built leaves its session as a harvest point per
+  repository; where the points go is the user's pick.
 
 ## Configuration and accounts
 
