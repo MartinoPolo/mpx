@@ -1,0 +1,39 @@
+# Reviewing past sessions: retro, unfinished work and forgotten work
+
+The checkpoint of the walking review of 2026-12-14. The lasting choices are in
+[DECISIONS.md](../../DECISIONS.md) ("Three skills answer three questions about past sessions");
+this file lists what is still to build and is deleted when the last line is done.
+
+## Decided
+
+- **Three skills, old invocations kept.** `/mpx-retro` (recurring friction in the agents'
+  environment), `/mpx-session-triage` (Unfinished work: what closed sessions still list) and
+  `/mpx-forgotten-work` (commitments against delivered evidence, also after a session looks
+  resolved). No team rollout.
+- **One review inbox.** Findings wait under `$MPX_AI_RETAINED/review-inbox/` for a decision on each;
+  nothing is filed, fixed, resumed or launched before that decision or an approved batch.
+- **Session states in the app.** Open, Closed, Resolved and Archived; Parked retires after its
+  points are harvested; nothing changes state by age.
+- **Weekly brief.** Generated automatically with the audit at generation, the first run seven days,
+  the Agents chapter in three tabs.
+- **One shared session launcher** with flat provider and account choices and shared usage.
+
+## To build
+
+- [ ] The review inbox in the weekly brief, the Control Center and by voice, with the Agents
+      chapter's three tabs:
+      [alfred-control-center#272](https://github.com/MartinoPolo/alfred-control-center/issues/272).
+      It reuses Decision Arenas
+      ([#265](https://github.com/MartinoPolo/alfred-control-center/issues/265)) for answering.
+      Then `weekly-brief` writes the three lists and reads the inbox instead of judging what it
+      already holds.
+- [ ] The four session states:
+      [alfred-control-center#273](https://github.com/MartinoPolo/alfred-control-center/issues/273).
+      Then `session-triage` drops its handling of parked sessions.
+- [ ] The automatic weekly brief:
+      [alfred-control-center#274](https://github.com/MartinoPolo/alfred-control-center/issues/274).
+      Waits for the owner's schedule and account.
+- [ ] The shared session launcher:
+      [alfred-control-center#275](https://github.com/MartinoPolo/alfred-control-center/issues/275).
+      Then `retro` and `session-triage` start their sessions through it.
+- [ ] A `decision-arena` skill hand-over of the inbox, once #265 ships its contract.

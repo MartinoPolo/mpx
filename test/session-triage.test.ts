@@ -222,27 +222,27 @@ function localDay(time: number): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-test('collect scraps old closed sessions, reviews the rest in bounded batches by repository, and leaves Needs you alone', async () => {
+test('collect without a scrap age scraps nothing, reviews every session in bounded batches by repository, and leaves Needs you alone', async () => {
   await withFixture(async ({ runFolder, run, digestCalls, paths }) => {
     const collected = await run(['collect', '--out', runFolder]);
     assert.equal(collected.exitCode, 0, collected.stderr);
 
-    const scrap = await readJson<{ sessionId: string }[]>(join(runFolder, 'scrap.json'));
-    assert.deepEqual(scrap.map((session) => session.sessionId), ['alpha-old']);
+    assert.deepEqual(await readJson<unknown[]>(join(runFolder, 'scrap.json')), []);
 
     const batches = await readBatches(runFolder);
     assert.deepEqual(Object.keys(batches), ['alpha-1', 'alpha-2', 'personal-shared-1', 'personal-shared-2', 'work-shared']);
     const idsOf = (name: string) => (batches[name] ?? []).map((entry) => entry.sessionId);
     const alphaIds = [...idsOf('alpha-1'), ...idsOf('alpha-2')];
-    assert.equal(alphaIds.length, 23, 'the deleted worktree joins its repository');
+    assert.equal(alphaIds.length, 24, 'the deleted worktree joins its repository');
     assert.ok(alphaIds.includes('alpha-worktree'));
+    assert.ok(alphaIds.includes('alpha-old'), 'an old session is reviewed, not scrapped');
     assert.ok(idsOf('alpha-1').length <= 20 && idsOf('alpha-2').length <= 20);
     assert.deepEqual(idsOf('alpha-1').slice(0, 4), ['alpha-01', 'alpha-02', 'alpha-03', 'alpha-worktree'], 'newest first');
     assert.deepEqual(idsOf('personal-shared-1'), ['notes-errand', 'beta-big'], 'the byte bound keeps the two large digests apart');
-    assert.deepEqual(idsOf('personal-shared-2'), ['gamma-big', 'gamma-parked-old'], 'a parked session past the scrap age is reviewed');
+    assert.deepEqual(idsOf('personal-shared-2'), ['gamma-big', 'gamma-parked-old'], 'a parked session is reviewed');
     assert.deepEqual(idsOf('work-shared'), ['delta-one', 'delta-two', 'delta-parked']);
     const allIds = Object.values(batches).flat().map((entry) => entry.sessionId);
-    for (const untouched of ['alpha-open', 'alpha-dismissed', 'alpha-old']) assert.ok(!allIds.includes(untouched), `${untouched} is not reviewed`);
+    for (const untouched of ['alpha-open', 'alpha-dismissed']) assert.ok(!allIds.includes(untouched), `${untouched} is not reviewed`);
 
     const worktreeEntry = batches['alpha-1']!.find((entry) => entry.sessionId === 'alpha-worktree')!;
     assert.equal(worktreeEntry.repository, `(deleted) ${slashed(dirname(paths.deletedWorktree))}`);
@@ -263,7 +263,22 @@ test('collect scraps old closed sessions, reviews the rest in bounded batches by
     const oldestReviewed = Date.now() - 90 * DAY_MILLISECONDS - 60_000;
     assert.deepEqual(await digestCalls(), [['--start', localDay(oldestReviewed), '--end', localDay(Date.now()), '--out', join(runFolder, 'agreed-points')]]);
     assert.match(collected.stdout, /^alpha-1\t12 sessions\t\d+ KB\talpha$/m);
-    assert.match(collected.stdout, /^Scrap: 1 sessions/m);
+    assert.match(collected.stdout, /^Scrap: none, as no --scrap-days was given \(scrap\.json\)\.$/m);
+  });
+});
+
+test('collect with a scrap age scraps the older closed sessions and still reviews parked ones', async () => {
+  await withFixture(async ({ runFolder, run }) => {
+    const collected = await run(['collect', '--out', runFolder, '--scrap-days', '60']);
+    assert.equal(collected.exitCode, 0, collected.stderr);
+
+    const scrap = await readJson<{ sessionId: string }[]>(join(runFolder, 'scrap.json'));
+    assert.deepEqual(scrap.map((session) => session.sessionId), ['alpha-old']);
+    const allIds = Object.values(await readBatches(runFolder)).flat().map((entry) => entry.sessionId);
+    assert.ok(!allIds.includes('alpha-old'), 'a scrap session is not reviewed');
+    assert.ok(allIds.includes('gamma-parked-old'), 'a parked session past the scrap age is reviewed');
+    assert.equal(allIds.length, 30);
+    assert.match(collected.stdout, /^Scrap: 1 sessions older than 60 days/m);
   });
 });
 
@@ -276,7 +291,7 @@ test('collect for one project takes its repository\'s sessions and names the pro
     const byName = await run(['collect', '--out', join(runFolder, 'alpha'), '--project', 'alpha']);
     assert.equal(byName.exitCode, 0, byName.stderr);
     const alphaIds = Object.values(await readBatches(join(runFolder, 'alpha'))).flat().map((entry) => entry.sessionId);
-    assert.equal(alphaIds.length, 23);
+    assert.equal(alphaIds.length, 24);
 
     const [deltaCall, alphaCall] = await digestCalls();
     assert.ok(!deltaCall!.includes('--project'), 'the app calls the project "Delta Work"');
@@ -284,45 +299,44 @@ test('collect for one project takes its repository\'s sessions and names the pro
   });
 });
 
-test('apply resolves high-confidence verdicts, parks, skips a live session, is idempotent, and restore re-parks', async () => {
+test('apply resolves only complete high-confidence verdicts, never parks, skips a live session, is idempotent, and restore re-parks', async () => {
   await withFixture(async ({ runFolder, run, sessions, calls }) => {
-    assert.equal((await run(['collect', '--out', runFolder])).exitCode, 0);
+    assert.equal((await run(['collect', '--out', runFolder, '--scrap-days', '60'])).exitCode, 0);
     const scrapped = await run(['apply', '--run', runFolder, '--scrap']);
     assert.equal(scrapped.exitCode, 0, scrapped.stderr);
     assert.equal(sessions.get('alpha-old')!.lifecycle, 'dismissed');
 
     const verdict = (sessionId: string, verdictName: string, confidence = 'high', harvest: unknown[] = []) => ({ sessionId, title: `Title of ${sessionId}`, repository: 'alpha', ageDays: 1, verdict: verdictName, confidence, reason: `Reason for ${sessionId}.`, harvest });
+    const unbuiltPoint = { point: 'Unbuilt point', class: 'UNBUILT', agreedOn: '2026-12-02', quote: 'yes', evidence: 'not on main' };
     await writeJson(join(runFolder, 'verdicts', 'alpha-1.json'), [
       verdict('alpha-01', 'resolve'),
       verdict('alpha-02', 'resolve', 'medium'),
-      verdict('alpha-03', 'resolve-and-harvest', 'high', [
-        { point: 'Waiting point', class: 'WAITING', agreedOn: '2026-12-01', quote: 'wait', evidence: 'none', targetRepository: 'C:/projects/beta' },
-        { point: 'Older unbuilt point', class: 'UNBUILT', agreedOn: '2026-11-01', quote: 'build it', evidence: 'not on main' },
-        { point: 'Newer unbuilt point', class: 'UNBUILT', agreedOn: '2026-12-02', quote: 'yes', evidence: 'not on main' },
-      ]),
+      verdict('alpha-03', 'resolve-and-harvest', 'high', [unbuiltPoint]),
       verdict('alpha-04', 'park'),
       verdict('alpha-05', 'resolve'),
       verdict('alpha-06', 'uncertain', 'low'),
       verdict('alpha-07', 'keep'),
+      verdict('alpha-08', 'resolve', 'high', [unbuiltPoint]),
+      verdict('alpha-09', 'outstanding', 'high', [unbuiltPoint]),
       verdict('no-such-session', 'resolve'),
     ]);
-    await writeJson(join(runFolder, 'verdicts', 'shared.json'), [verdict('gamma-parked-old', 'resolve'), verdict('delta-parked', 'park')]);
+    await writeJson(join(runFolder, 'verdicts', 'shared.json'), [verdict('gamma-parked-old', 'resolve'), verdict('delta-parked', 'park'), verdict('delta-one', 'scrap')]);
     sessions.get('alpha-05')!.liveTerminal = true;
 
     const changeCalls = () => calls.filter((call) => call.method === 'POST' && !call.url.endsWith('/restore'));
     const callsBefore = changeCalls().length;
     const applied = await run(['apply', '--run', runFolder]);
     assert.equal(applied.exitCode, 0, applied.stderr);
-    assert.deepEqual(
-      changeCalls().slice(callsBefore).map((call) => call.url),
-      ['/api/hitl/sessions/alpha-01/dismiss', '/api/hitl/sessions/alpha-03/dismiss', '/api/hitl/sessions/alpha-04/park', '/api/hitl/sessions/gamma-parked-old/dismiss'],
-    );
-    assert.equal(sessions.get('alpha-02')!.lifecycle, 'closed-unresolved');
+    assert.deepEqual(changeCalls().slice(callsBefore).map((call) => call.url), ['/api/hitl/sessions/alpha-01/dismiss', '/api/hitl/sessions/gamma-parked-old/dismiss']);
+    for (const sessionId of ['alpha-02', 'alpha-03', 'alpha-04', 'alpha-07', 'alpha-08', 'alpha-09', 'delta-one']) assert.equal(sessions.get(sessionId)!.lifecycle, 'closed-unresolved', `${sessionId} stays as it is`);
     assert.equal(sessions.get('delta-parked')!.lifecycle, 'parked');
-    assert.match(applied.stdout, /Resolved: 3, parked: 1/);
+    assert.match(applied.stdout, /^Resolved: 2, done in an earlier run: 0, left alone: 9\.$/m);
     assert.match(applied.stdout, /Skipped: Title of alpha-05 \(alpha-05\): its terminal is live/);
+    assert.match(applied.stdout, /Warning: verdicts\/alpha-1\.json: Title of alpha-08 \(alpha-08\) is resolve but lists harvest points; it counts as outstanding\./);
+    assert.doesNotMatch(applied.stdout, /alpha-0[3479]\) is resolve but/, 'legacy and outstanding verdicts raise no warning');
+    assert.match(applied.stdout, /Warning: .*delta-one\) has the unknown verdict "scrap"; it was left alone/);
     assert.match(applied.stdout, /Warning: .*no-such-session\) is in no batch/);
-    assert.match(applied.stdout, /Warning: Title of alpha-08 \(alpha-08\) has no verdict/);
+    assert.match(applied.stdout, /Warning: Title of alpha-10 \(alpha-10\) has no verdict/);
     assert.match(applied.stdout, /- C:\/worktrees\/alpha\/feature-a/);
     const log = await readJson<AppliedEntry[]>(join(runFolder, 'applied.json'));
     const parkedBefore = log.find((entry) => entry.sessionId === 'gamma-parked-old')!;
@@ -342,19 +356,28 @@ test('apply resolves high-confidence verdicts, parks, skips a live session, is i
 
     const restoredAll = await run(['restore', '--run', runFolder]);
     assert.equal(restoredAll.exitCode, 0, restoredAll.stderr);
-    for (const sessionId of ['alpha-old', 'alpha-01', 'alpha-03', 'alpha-04']) assert.equal(sessions.get(sessionId)!.lifecycle, 'closed-unresolved');
+    for (const sessionId of ['alpha-old', 'alpha-01']) assert.equal(sessions.get(sessionId)!.lifecycle, 'closed-unresolved');
     const restoredLog = await readJson<AppliedEntry[]>(join(runFolder, 'applied.json'));
     assert.ok(restoredLog.filter((entry) => entry.ok).every((entry) => entry.restored === true));
     assert.equal((await run(['restore', '--run', runFolder])).exitCode, 1, 'nothing is left to restore');
+
+    // An older run logged park actions; restore still takes them back.
+    sessions.get('alpha-04')!.lifecycle = 'parked';
+    const legacyPark = { sessionId: 'alpha-04', title: 'Title of alpha-04', action: 'park', previousLifecycle: 'closed-unresolved', ok: true, lifecycle: 'parked', worktreeRemoval: null, error: null, skipped: null };
+    await writeJson(join(runFolder, 'applied.json'), [...restoredLog, legacyPark]);
+    const restoredLegacy = await run(['restore', '--run', runFolder, '--session', 'alpha-04']);
+    assert.equal(restoredLegacy.exitCode, 0, restoredLegacy.stderr);
+    assert.deepEqual(calls.at(-1), { method: 'POST', url: '/api/hitl/sessions/alpha-04/restore' });
+    assert.equal(sessions.get('alpha-04')!.lifecycle, 'closed-unresolved');
   });
 });
 
-test('harvest groups points by target repository, ordered by class and day, and lists uncertain and kept sessions', async () => {
+test('harvest writes each point as a parseable block grouped by target repository, ordered by class and day, and lists uncertain and outstanding sessions', async () => {
   await withFixture(async ({ runFolder, run }) => {
     assert.equal((await run(['collect', '--out', runFolder])).exitCode, 0);
     const verdict = (sessionId: string, verdictName: string, confidence: string, harvest: unknown[] = []) => ({ sessionId, title: `Title of ${sessionId}`, repository: 'C:/projects/alpha', ageDays: 1, verdict: verdictName, confidence, reason: `Reason for ${sessionId}.`, harvest });
     await writeJson(join(runFolder, 'verdicts', 'alpha-1.json'), [
-      verdict('alpha-03', 'resolve-and-harvest', 'high', [
+      verdict('alpha-03', 'outstanding', 'high', [
         { point: 'Waiting point', class: 'WAITING', agreedOn: '2026-12-03', quote: 'wait', evidence: 'none', targetRepository: 'C:/projects/beta' },
         { point: 'Older unbuilt point', class: 'UNBUILT', agreedOn: '2026-11-01', quote: 'build it', evidence: 'not on main' },
         { point: 'Partial point', class: 'PARTIAL', agreedOn: '2026-12-05', quote: 'half', evidence: 'half on main' },
@@ -364,29 +387,49 @@ test('harvest groups points by target repository, ordered by class and day, and 
       verdict('alpha-06', 'uncertain', 'low'),
       verdict('alpha-07', 'keep', 'high'),
       verdict('alpha-04', 'park', 'high'),
+      verdict('alpha-05', 'resolve', 'high', [{ point: 'Late waiting point', class: 'WAITING', agreedOn: '2026-12-04', quote: 'later', evidence: 'no reply yet' }]),
+      verdict('no-such-session', 'resolve-and-harvest', 'high', [{ point: 'Orphan point', class: 'UNBUILT', agreedOn: '2026-12-01', quote: 'maybe', evidence: 'absent', targetRepository: 'C:/projects/gamma' }]),
     ]);
 
     const harvested = await run(['harvest', '--run', runFolder]);
     assert.equal(harvested.exitCode, 0, harvested.stderr);
-    assert.deepEqual((await readdir(join(runFolder, 'harvest'))).sort(), ['alpha.md', 'beta.md']);
+    assert.deepEqual((await readdir(join(runFolder, 'harvest'))).sort(), ['alpha.md', 'beta.md', 'gamma.md']);
     const alpha = await readFile(join(runFolder, 'harvest', 'alpha.md'), 'utf8');
-    assert.match(alpha, /^# Harvest: alpha/);
+    assert.match(alpha, /^# Harvest: alpha\n\n### /);
     const headings = alpha.split('\n').filter((line) => line.startsWith('### '));
-    assert.deepEqual(headings, ['### UNBUILT: Newer unbuilt point', '### UNBUILT: Older unbuilt point', '### PARTIAL: Partial point']);
-    assert.match(alpha, /- Session: Title of alpha-03 \(`alpha-03`\), verdict resolve-and-harvest; resume with `resume alpha-03`/);
-    assert.match(alpha, /- Quote: "build it"/);
+    assert.deepEqual(headings, ['### UNBUILT: Newer unbuilt point', '### UNBUILT: Older unbuilt point', '### PARTIAL: Partial point', '### WAITING: Late waiting point']);
+    assert.ok(
+      alpha.includes(
+        [
+          '### UNBUILT: Older unbuilt point',
+          '- Session: Title of alpha-03 (alpha-03, personal), 2026-11-01',
+          '- Agreed: "build it"',
+          '- Evidence: not on main',
+          '- Resume: `resume alpha-03`',
+          '',
+          '### PARTIAL: Partial point',
+        ].join('\n'),
+      ),
+      alpha,
+    );
+    assert.match(alpha, /^- Session: Title of alpha-05 \(alpha-05, personal\), 2026-12-04$/m, 'a resolve with points is harvested');
     const beta = await readFile(join(runFolder, 'harvest', 'beta.md'), 'utf8');
-    assert.match(beta, /### WAITING: Waiting point\n\n- Agreed: 2026-12-03/);
+    assert.match(beta, /^### WAITING: Waiting point\n- Session: Title of alpha-03 \(alpha-03, personal\), 2026-12-03\n/m);
+    const gamma = await readFile(join(runFolder, 'harvest', 'gamma.md'), 'utf8');
+    assert.match(gamma, /^- Session: Title of no-such-session \(no-such-session, unknown\), 2026-12-01\n- Agreed: "maybe"\n- Evidence: absent\n- Resume: `unknown`$/m);
 
     const uncertain = await readFile(join(runFolder, 'uncertain.md'), 'utf8');
     assert.match(uncertain, /alpha-02.*resolve medium: Reason for alpha-02\. Resume with `resume alpha-02`/);
     assert.match(uncertain, /alpha-06.*uncertain low/);
-    assert.doesNotMatch(uncertain, /alpha-03|alpha-07/);
+    assert.doesNotMatch(uncertain, /alpha-0[3457]/);
     const kept = await readFile(join(runFolder, 'kept.md'), 'utf8');
-    assert.match(kept, /- keep: Title of alpha-07/);
-    assert.match(kept, /- park: Title of alpha-04/);
-    assert.match(harvested.stdout, /harvest\/alpha\.md: 3 points/);
-    assert.match(harvested.stdout, /Uncertain: 2 sessions/);
+    assert.match(kept, /^# Outstanding sessions$/m);
+    const outstandingLines = kept.split('\n').filter((line) => line.startsWith('- '));
+    assert.deepEqual(outstandingLines.map((line) => /\(`([^`]+)`\)/.exec(line)?.[1]), ['alpha-03', 'alpha-07', 'alpha-04', 'alpha-05', 'no-such-session']);
+    assert.match(kept, /- Title of alpha-07 \(`alpha-07`\), outstanding high: Reason for alpha-07\. Resume with `resume alpha-07`\./);
+    assert.match(harvested.stdout, /harvest\/alpha\.md: 4 points/);
+    assert.match(harvested.stdout, /Warning: .*alpha-05\) is resolve but lists harvest points/);
+    assert.match(harvested.stdout, /Uncertain: 2 sessions \(uncertain\.md\); outstanding: 5 \(kept\.md\)\./);
   });
 });
 

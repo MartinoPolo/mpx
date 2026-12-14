@@ -54,6 +54,27 @@ writer. If delivery is uncertain, open or resume that same UUID in its original 
 then check for the new user message and the updated item. Never send a duplicate to force
 a wake-up. Closing the review screen should leave unresolved items available next time.
 
+## Review inbox
+
+The findings of `/mpx-retro`, `/mpx-session-triage` and `/mpx-forgotten-work` wait in the review
+inbox, apart from the sessions' own questions. Read them from the same checkout:
+
+```bash
+node content/skills/forgotten-work/scripts/review-inbox.mjs list [--project <name>] [--kind retro|unfinished|forgotten]
+node content/skills/forgotten-work/scripts/review-inbox.mjs list --project <name> --json
+```
+
+The first prints one line per pending finding with its id, what blocks other work first; the
+second adds the evidence. Decide one finding at a time. On an explicit decision, save it at once,
+so a walk can stop anywhere and the rest stays pending:
+
+```bash
+node content/skills/forgotten-work/scripts/review-inbox.mjs decide --project <name> --ids <id> --decision approve|dismiss --action "<what was chosen>"
+```
+
+A decision only records the choice. It files nothing and starts nothing: the next run of the
+finding's skill, or a session asked to, carries out what was approved.
+
 ## Cross-provider work
 
 Use the [supervised Orca flow](../../content/instructions/shared/ORCA.md) for a fresh critic.

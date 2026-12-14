@@ -38,7 +38,7 @@ commands with a bounded foreground wait, never by ending the turn.
 1. `node "<skill-dir>/scripts/start.mjs"` asks the app for the week and its window
    (`brief:next-window --kind weekly`; never compute them yourself) and prints `period`,
    `periodDirectory`, `window`, `calendarDays`, the seven days after the window, and
-   `lookBackWindow`, the window, or two weeks while no earlier weekly brief exists, keeping them in
+   `lookBackWindow`, the window, or one week while no earlier weekly brief exists, keeping them in
    `<periodDirectory>/start.json`. All files of this run go into `periodDirectory`.
 2. `node "<skill-dir>/scripts/weekly-brief.mjs" <periodDirectory>` writes `weekly-brief.json`, then
    reads the week's agent changes the core counts into `sources/served.json` (the core may serve

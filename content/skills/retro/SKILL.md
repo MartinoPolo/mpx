@@ -1,12 +1,13 @@
 ---
 name: retro
 description:
-  'Looks back over recent agent sessions of a project and proposes changes to the agents''
-  environment: fixes for repeated failures, instructions to remove or reword, rules to turn into
-  deterministic checks, and tests to remove, soften or harden'
+  'Looks back over recent agent sessions of a project for recurring friction in the agents''
+  environment and proposes a repair plan: fixes for repeated failures, instructions to remove or
+  reword, rules to turn into deterministic checks, and tests to remove, soften or harden'
 argument-hint: '[project | all] [<days>d | <start>..<end>]'
 triggers:
-  retro; retrospective of recent sessions; what keeps failing; instructions or tests to change
+  retro; retrospective of recent sessions; what keeps failing; instructions or tests to change;
+  repair plan for agent friction
 metadata:
   author: MartinoPolo
   version: '0.1'
@@ -19,10 +20,13 @@ metadata:
 
 # Retro
 
-Look back over recent sessions and propose changes to the environment the agents work in:
+Look back over recent sessions for friction that recurs in the environment the agents work in:
 instructions, skills, hooks, checks, tests, tools and access. It changes the environment, never the
-product code, and it only proposes: nothing changes until I pick. The weekly brief shows a bounded
-slice of the same signals; this is the full pass.
+product code, and it only proposes: the findings become a repair plan, and nothing changes or
+starts until I approve the batch. Questions and tasks left open in closed sessions belong to
+`{{MPX_SKILL_COMMAND}}session-triage`, and agreed work that was never built to
+`{{MPX_SKILL_COMMAND}}forgotten-work`. The weekly brief shows a bounded slice of the same signals;
+this is the full pass.
 
 `the invocation input` names the project (default: the current repository, its worktrees included;
 `all` for every project) and the window: `<days>d` back from today, or `<start>..<end>` as
@@ -104,24 +108,59 @@ always-loaded file: every always-loaded line costs every session.
 
 ## 4. Report
 
-Write `<run folder>/retro.md` and show the same in the reply, the costliest finding first:
+Write `<run folder>/retro.md`, the costliest finding first:
 
 ```markdown
 ### <kind of change>: <what failed and how often>
 - Evidence: <session title (id), day and time; the excerpt lines, oldest first>
 - Cost: <minutes lost, confirmed or estimated; sessions affected>
+- Owner: <the project that owns the file to change; `mpx` for shared content>
 - Change: <file, and the edit or check in a few lines>
+- Recommended: <yes; or no and why: thin evidence, a line every session would pay for, a guard loosened>
 - Verify: <how the next window shows it worked>
 ```
 
 End with the counts (sessions active, sessions with signals, candidates dropped and why) and what
 was not read: `cut`, a failed command, a project without checks.
 
-## 5. Offer
+Then hand the findings to the review inbox, where they wait across runs:
 
-Ask once, as a numbered question, which findings to apply, each pickable on its own: a fix session
-in the project that owns the file (`mpx` for shared content), an Issue through
-`{{MPX_SKILL_COMMAND}}issue-create`, an unchecked line under `## Inbox` of that project's note, or
-nothing. Apply only what I pick; a fix session's prompt names the file, the failure and the change.
+```bash
+node "<skill-dir>/scripts/review-inbox.mjs" add --kind retro --project <project> --report "<run folder>/retro.md"
+```
 
-End with the [result line]({{MPX_SHARED_INSTRUCTIONS}}/RESULT_LINE.md) linking the report.
+It keeps a copy of the report, prints each new finding with its id, and leaves a finding it
+already knew with my earlier decision. Leave a finding I dismissed before out of the plan, and
+name one I approved before as already approved.
+
+## 5. Repair plan
+
+Show the plan in the reply, in place of the report and linking it: the findings grouped by owner,
+one repair session per owner, each finding in one line with its id. A recommended fix is checked:
+
+```markdown
+#### <owner>: one repair session
+- [x] <id> <what failed and how often>: <the change in one line>
+- [ ] <id> <what failed and how often>: <the change in one line> (not recommended: <why>)
+```
+
+Ask once, as one numbered question, for the batch: I approve it as it stands, or name the ids to
+uncheck or to check. Until I approve, start nothing and write nothing outside the run folder and
+the inbox: no session, no Issue, no note line.
+
+On approval, record every decision at once, the unchecked findings as dismissed:
+
+```bash
+node "<skill-dir>/scripts/review-inbox.mjs" decide --project <project> --ids <ids> --decision approve --action "repair session"
+node "<skill-dir>/scripts/review-inbox.mjs" decide --project <project> --ids <ids> --decision dismiss
+```
+
+Then start one fresh session per owner through
+[Orca]({{MPX_SHARED_INSTRUCTIONS}}/ORCA.md): a new worktree of the owner's repository, with the
+account its folder requires. Its prompt is a short pointer to a brief file in the run folder that
+lists that owner's approved fixes, each with its file, the failure, the change and how to verify
+it, and asks for delivery as the repository's rules say. Never resume an old session for a repair,
+and never start a session for a finding I did not approve.
+
+End with the [result line]({{MPX_SHARED_INSTRUCTIONS}}/RESULT_LINE.md) linking the report and
+naming the sessions started.
