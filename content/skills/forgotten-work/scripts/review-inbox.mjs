@@ -12,7 +12,7 @@
 //   checkpoint --project <name> --index <agreed-points index.json>
 //       records the index's window and sessions as audited
 //   unaudited --project <name> --index <agreed-points index.json> [--json]
-//       the index's sessions never audited, or active since their audit
+//       the index's sessions never audited, active since their audit, or named by a finding done since it
 //   unaudited --index <agreed-points index.json> [--max-projects <n>] [--json]
 //       the index's projects with such sessions, most first: the ones one run audits and the ones it leaves out
 //   coverage [--project <name>]
@@ -297,10 +297,18 @@ async function readIndexProject(indexFile, project) {
 
 const wasCut = (session) => Object.values(session.cut ?? {}).some((count) => Number(count) > 0);
 
+const sessionPrefix = (sessionId) => sessionId.slice(0, SESSION_ID_PREFIX_LENGTH);
+const namesSession = (item, sessionId) => item.sessionIds.some((id) => sessionPrefix(id) === sessionPrefix(sessionId));
+
+/** A finding done after the session's audit: that audit never saw the repair, so the session is audited again. */
+function wasRepairedSince(stored, sessionId, audited) {
+  return stored.items.some((item) => item.status === 'done' && (item.decision?.at ?? '') > (audited.auditedAt ?? '') && namesSession(item, sessionId));
+}
+
 export function unauditedSessions(stored, sessions) {
   return sessions.filter((session) => {
     const audited = stored.audit.sessions[session.sessionId];
-    return !audited || (session.endedAt ?? '') > (audited.endedAt ?? '');
+    return !audited || (session.endedAt ?? '') > (audited.endedAt ?? '') || wasRepairedSince(stored, session.sessionId, audited);
   });
 }
 
@@ -378,10 +386,15 @@ export function coverageOf(windows) {
   return { covered, gaps };
 }
 
-/** An audited session is clean when no pending or approved finding names it; the app archives only those. */
+/**
+ * An audited session is clean when it was read whole, no pending or approved finding names it and no finding that
+ * names it was done since the audit; the app archives only those.
+ */
 export function cleanSessionIds(stored) {
-  const named = new Set(stored.items.filter((item) => item.status === 'pending' || item.status === 'approved').flatMap((item) => item.sessionIds.map((id) => id.slice(0, SESSION_ID_PREFIX_LENGTH))));
-  return Object.entries(stored.audit.sessions).filter(([sessionId, audited]) => !audited.cut && !named.has(sessionId.slice(0, SESSION_ID_PREFIX_LENGTH))).map(([sessionId]) => sessionId);
+  const waiting = stored.items.filter((item) => item.status === 'pending' || item.status === 'approved');
+  return Object.entries(stored.audit.sessions)
+    .filter(([sessionId, audited]) => !audited.cut && !waiting.some((item) => namesSession(item, sessionId)) && !wasRepairedSince(stored, sessionId, audited))
+    .map(([sessionId]) => sessionId);
 }
 
 async function coverageCommand(commandArguments) {
@@ -396,7 +409,7 @@ async function coverageCommand(commandArguments) {
     console.log(`${stored.project}: ${sessions.length} sessions audited, ${cleanSessionIds(stored).length} clean; ${STATUSES.map((status) => `${stored.items.filter((item) => item.status === status).length} ${status}`).join(', ')}.`);
     console.log(`  Audited: ${covered.map(range).join(', ') || 'no window'}.`);
     console.log(`  Not audited between them: ${gaps.map(range).join(', ') || 'nothing'}.`);
-    console.log(`  Read only in part (${cut.length}): ${cut.map(([sessionId, audited]) => `${sessionId.slice(0, SESSION_ID_PREFIX_LENGTH)} ${audited.title ?? ''}`.trim()).join('; ') || 'none'}.`);
+    console.log(`  Read only in part (${cut.length}): ${cut.map(([sessionId, audited]) => `${sessionPrefix(sessionId)} ${audited.title ?? ''}`.trim()).join('; ') || 'none'}.`);
   }
 }
 

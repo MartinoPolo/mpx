@@ -100,7 +100,7 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   `forgotten-work` compares commitments with delivered evidence, also after a session looks
   resolved. Each hands its findings to `$MPX_AI_RETAINED/review-inbox/` through `review-inbox.mjs`,
   which keeps a decision across runs, keeps the reports and records the audit's checkpoints and
-  gaps. Nothing is filed, fixed, resumed or launched before the user decides that finding or
+  gaps; a session is audited again once a finding that names it is done. Nothing is filed, fixed, resumed or launched before the user decides that finding or
   approves the batch: a retro's repair sessions are fresh, one per owning repository; unfinished
   sessions resume per repository with their original account and harness.
 - **The weekly brief shows the review inbox and writes its decisions back.** At generation the
