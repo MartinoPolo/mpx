@@ -8,7 +8,7 @@ triggers:
   weekly brief; weekly summary
 metadata:
   author: MartinoPolo
-  version: '0.2'
+  version: '0.3'
   category: utility
   mpx:
     schemaVersion: 1
@@ -33,15 +33,18 @@ Launched through `ccw` (or `cc`) so `MPX_ACTIVE_CONTENT_ROOT` is set; `MPX_AI_RE
 
 ## Run
 
-Keep the turn open until step 6 is done: an Orca automation run closes its terminal, and every
+Keep the turn open until step 7 is done: an Orca automation run closes its terminal, and every
 process in it, as soon as the agent stops. Bound every command with a timeout; wait for background
-commands with a bounded foreground wait, never by ending the turn.
+commands with a bounded foreground wait, never by ending the turn. Every session of the run is a
+subscription session: never give one an API key.
 
 1. `node "<skill-dir>/scripts/start.mjs"` asks the app for the week and its window
    (`brief:next-window --kind weekly`; never compute them yourself) and prints `period`,
    `periodDirectory`, `window`, `calendarDays`, the seven days after the window, and
-   `lookBackWindow`, the window, or one week while no earlier weekly brief exists, keeping them in
-   `<periodDirectory>/start.json`. All files of this run go into `periodDirectory`.
+   `lookBackWindow`, one week while no earlier weekly brief exists, later the window with the day
+   before it, keeping them in `<periodDirectory>/start.json`. All files of this run go into
+   `periodDirectory`. Exit code 3: another run of the week is under way, so start nothing, report
+   its line and stop; only I end a run that is not yours.
 2. `node "<skill-dir>/scripts/weekly-brief.mjs" <periodDirectory>` writes `weekly-brief.json`, then
    reads the week's agent changes the core counts into `sources/served.json` (the core may serve
    them only once the document exists) and rewrites the document. It first records in the review
@@ -62,21 +65,28 @@ commands with a bounded foreground wait, never by ending the turn.
      a short digest of every session of each project with two or more sessions in the look-back
      window, model-free, with their `index.json`.
 4. Audit the look-back window for forgotten work ([below](#audit)), so its findings are in the
-   inbox before the document lists them.
+   inbox before the document lists them. Skip it when step 3's digest failed.
 5. Write `<periodDirectory>/weekly-brief.judgement.json` ([below](#judgement)). A subagent may
    summarise the changes while you judge the retro.
 6. Rerun `weekly-brief.mjs` until its summary reads `0 changes without a summary; the document is
    valid.` and every problem you can fix is fixed. Without the core's changes, the retro signals,
    the agreed points or the inbox, the document is still written; report what was not read.
+7. `node "<skill-dir>/scripts/start.mjs" --done <periodDirectory>` ends the run, so the next one
+   may start. Run it also when an earlier step failed for good.
 
 ## Audit
 
-For each project of `sources/agreed-points/index.json`, follow steps 1 to 6 of
-`{{MPX_SKILL_COMMAND}}forgotten-work` with that index as its digest step's result and
-`<periodDirectory>/sources/forgotten-work/<project>/` as its run folder: start at `unaudited`, so
-a session an earlier audit read is not read again, and end with `add`, and with `checkpoint` when
-every waiting session was read and judged. Ask nothing, decide nothing and show no report; keep
-`coverage`'s gaps for the delivery. A project whose sessions are all audited costs one command.
+`node "<skill-dir>/scripts/review-inbox.mjs" unaudited --index <periodDirectory>/sources/agreed-points/index.json --max-projects 3`
+names the projects this run audits, those with the most waiting sessions first, and the ones it
+leaves out: one run reads at most three projects, each within the digest's size bounds. Audit only
+the named projects and report the others; `{{MPX_SKILL_COMMAND}}forgotten-work` audits a project
+left out, on my request.
+
+For each named project, follow steps 1 to 6 of `{{MPX_SKILL_COMMAND}}forgotten-work` with that
+index as its digest step's result and `<periodDirectory>/sources/forgotten-work/<project>/` as its
+run folder: start at `unaudited`, so a session an earlier audit read is not read again, and end
+with `add`, and with `checkpoint` when every waiting session was read and judged. Ask nothing,
+decide nothing and show no report; keep `coverage`'s gaps for the delivery.
 
 ## Judgement
 
@@ -115,8 +125,17 @@ choice only for a retro finding the inbox recommends.
 
 Write no `narration`: the weekly brief is read, not narrated.
 
+## Schedule
+
+The Orca automation `Weekly brief` runs this skill once a week; the app's Generate and Orca's Run
+now start the same automation by hand. Its precheck, `scripts/precheck.mjs` of this skill in the
+mpx checkout's `content/`, skips a scheduled run while a run is under way and on the day a run
+already wrote its document; a run started by hand is not asked. A week without a run is caught up
+by the next one: its window follows the latest brief, up to the app's longest weekly window.
+
 ## Deliver
 
-Report the sources not read and why, the audit's gaps, and the gatherer cost. Then the validator's
-verdict, the problems `weekly-brief.mjs` printed and its last summary line. End with the
-[result line]({{MPX_SHARED_INSTRUCTIONS}}/RESULT_LINE.md) linking `weekly-brief.json`.
+Report the sources not read and why, the audit's gaps and the projects it left out, and the
+gatherer cost. Then the validator's verdict, the problems `weekly-brief.mjs` printed and its last
+summary line. End with the [result line]({{MPX_SHARED_INSTRUCTIONS}}/RESULT_LINE.md) linking
+`weekly-brief.json`.

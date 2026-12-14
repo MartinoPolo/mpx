@@ -35,6 +35,17 @@ export function extractJson(text) {
   return JSON.parse(text.slice(start, end + 1));
 }
 
+const PAID_API_VARIABLES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
+
+/**
+ * The environment of a headless session. Orca closes an automation run's tab on the first `done` hook from its pane, so
+ * the session must not report as that pane; and it runs on the account's subscription, where an API credential in the
+ * environment would bill each call.
+ */
+export function headlessEnvironment(environment) {
+  return Object.fromEntries(Object.entries(environment).filter(([key]) => !key.startsWith('ORCA_') && !PAID_API_VARIABLES.includes(key)));
+}
+
 /**
  * Runs one session with `prompt` on stdin and resolves when it ends: `{ error }` when it could not start, else
  * `{ code, timedOut }`, both with the output and the duration. `settingsPath` adds a settings file such as hooks.
@@ -47,9 +58,7 @@ export async function runHeadless({ account, model = HEADLESS_MODEL, tools, prom
     : ['--tools', '', '--strict-mcp-config'];
   const args = [join(contentRoot(), 'bin', ACCOUNT_LAUNCHERS[account]), ...toolArguments, '-p', '--output-format', 'json', '--model', model,
     '--permission-mode', 'dontAsk', ...(systemPrompt ? ['--system-prompt', systemPrompt] : []), ...(settingsPath ? ['--settings', settingsPath] : [])];
-  // Orca closes an automation run's tab on the first `done` hook from its pane, so these sessions must not
-  // report as that pane.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('ORCA_')));
+  const env = headlessEnvironment(process.env);
   const started = Date.now();
   let program;
   try {

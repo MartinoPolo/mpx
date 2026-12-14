@@ -154,3 +154,31 @@ test('audit checkpoints name the sessions still to read, the days no audit cover
     assert.match(coverage.output, /Read only in part \(0\): none\./, 'a later full read replaces the partial one');
   });
 });
+
+test('the audit plan names the projects one run audits, most waiting sessions first, and the ones it leaves out', async () => {
+  await withInbox(async ({ folder, command }) => {
+    const sessions = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => ({ sessionId: `${prefix}${index}`, title: `Session ${index}`, endedAt: '2026-12-01T10:00:00Z', bytes: 1000, file: `${prefix}/${index}.md` }));
+    const projects = [['Small', 1], ['Large', 3], ['Middle', 2], ['Audited', 2]].map(([project, count]) => ({ project, folder, sessions: sessions(String(project).toLowerCase(), Number(count)) }));
+    const index = join(folder, 'index.json');
+    await writeFile(index, JSON.stringify({ window: { start: '2026-11-29', end: '2026-12-05' }, projects }));
+    await command(inboxScript, 'checkpoint', '--project', 'Audited', '--index', index);
+
+    const plan = await command(inboxScript, 'unaudited', '--index', index, '--max-projects', '2');
+    assert.equal(plan.exitCode, 0, plan.output);
+    assert.deepEqual(plan.output.trim().split('\n'), [
+      '3 of 4 projects have sessions that wait for an audit; this run audits 2.',
+      'audit\tLarge\t3 of 3 sessions',
+      'audit\tMiddle\t2 of 2 sessions',
+      'left out\tSmall\t1 of 1 sessions',
+    ]);
+
+    const whole = await command(inboxScript, 'unaudited', '--index', index, '--json');
+    const answer = JSON.parse(whole.output);
+    assert.deepEqual(answer.audit.map((entry: { project: string }) => entry.project), ['Large', 'Middle', 'Small']);
+    assert.deepEqual(answer.leftOut, []);
+    assert.equal(answer.audited, 1);
+
+    assert.equal((await command(inboxScript, 'unaudited', '--index', index, '--max-projects', '0')).exitCode, 2);
+    assert.equal((await command(inboxScript, 'unaudited', '--index', index, '--project', 'Large', '--max-projects', '1')).exitCode, 2);
+  });
+});

@@ -13,6 +13,8 @@
 //       records the index's window and sessions as audited
 //   unaudited --project <name> --index <agreed-points index.json> [--json]
 //       the index's sessions never audited, or active since their audit
+//   unaudited --index <agreed-points index.json> [--max-projects <n>] [--json]
+//       the index's projects with such sessions, most first: the ones one run audits and the ones it leaves out
 //   coverage [--project <name>]
 //       the audited windows, the days between them that no audit covered, and the sessions read only in part
 //
@@ -28,6 +30,7 @@ const USAGE = [
   '       review-inbox.mjs decide --project <name> --ids <id>[,<id>...] --decision approve|dismiss|done|reopen [--action <text>] [--note <text>]',
   '       review-inbox.mjs checkpoint --project <name> --index <agreed-points index.json>',
   '       review-inbox.mjs unaudited --project <name> --index <agreed-points index.json> [--json]',
+  '       review-inbox.mjs unaudited --index <agreed-points index.json> [--max-projects <n>] [--json]',
   '       review-inbox.mjs coverage [--project <name>]',
 ].join('\n');
 const USAGE_EXIT_CODE = 2;
@@ -275,16 +278,21 @@ async function decideCommand(commandArguments) {
   console.log(`${project}: ${ids.length} ${status}; ${pending} pending.`);
 }
 
-async function readIndexProject(indexFile, project) {
+async function readIndex(indexFile) {
   let index;
   try {
     index = JSON.parse(await readFile(indexFile, 'utf8'));
   } catch (error) {
     throw new InboxFailure(`${indexFile} cannot be read: ${error.message}`);
   }
-  const entry = (index.projects ?? []).find((candidate) => candidate.project?.toLowerCase() === project.toLowerCase());
   if (!index.window?.start || !index.window?.end) throw new InboxFailure(`${indexFile} names no window.`);
-  return { window: index.window, sessions: entry?.sessions ?? [] };
+  return { window: index.window, projects: (index.projects ?? []).filter((entry) => typeof entry.project === 'string') };
+}
+
+async function readIndexProject(indexFile, project) {
+  const { window, projects } = await readIndex(indexFile);
+  const entry = projects.find((candidate) => candidate.project.toLowerCase() === project.toLowerCase());
+  return { window, sessions: entry?.sessions ?? [] };
 }
 
 const wasCut = (session) => Object.values(session.cut ?? {}).some((count) => Number(count) > 0);
@@ -308,9 +316,43 @@ async function checkpointCommand(commandArguments) {
   console.log(`${stored.project}: ${sessions.length} sessions of ${window.start}..${window.end} recorded as audited; ${Object.keys(stored.audit.sessions).length} in all.`);
 }
 
+/**
+ * The projects with sessions that wait for an audit, most waiting first, split at `maximumProjects` into the ones one
+ * run audits and the ones it leaves out. A project is audited whole, so its checkpoint can record its window.
+ */
+export function auditPlan(projects, maximumProjects = Infinity) {
+  const waiting = projects
+    .filter((entry) => entry.waiting > 0)
+    .sort((first, second) => second.waiting - first.waiting || first.project.localeCompare(second.project));
+  return { audit: waiting.slice(0, maximumProjects), leftOut: waiting.slice(maximumProjects), audited: projects.length - waiting.length };
+}
+
+async function auditPlanCommand(options) {
+  if (options['max-projects'] !== undefined && !/^[1-9]\d*$/.test(options['max-projects'])) {
+    throw new UsageError(`--max-projects is a whole number of at least 1, not "${options['max-projects']}".`);
+  }
+  const { projects } = await readIndex(options.index);
+  const counted = [];
+  for (const entry of projects) {
+    const sessions = entry.sessions ?? [];
+    counted.push({ project: entry.project, sessions: sessions.length, waiting: unauditedSessions(await readProject(entry.project), sessions).length });
+  }
+  const plan = auditPlan(counted, options['max-projects'] === undefined ? Infinity : Number(options['max-projects']));
+  if (options.json) {
+    console.log(JSON.stringify(plan, null, 1));
+    return;
+  }
+  console.log(`${plan.audit.length + plan.leftOut.length} of ${projects.length} projects have sessions that wait for an audit; this run audits ${plan.audit.length}.`);
+  for (const [word, entries] of [['audit', plan.audit], ['left out', plan.leftOut]]) {
+    for (const entry of entries) console.log(`${word}\t${entry.project}\t${entry.waiting} of ${entry.sessions} sessions`);
+  }
+}
+
 async function unauditedCommand(commandArguments) {
-  const options = readOptions(commandArguments, ['project', 'index'], ['json']);
-  required(options, ['project', 'index']);
+  const options = readOptions(commandArguments, ['project', 'index', 'max-projects'], ['json']);
+  required(options, ['index']);
+  if (!options.project) return auditPlanCommand(options);
+  if (options['max-projects'] !== undefined) throw new UsageError('--max-projects goes without --project.');
   const { sessions } = await readIndexProject(options.index, options.project);
   const waiting = unauditedSessions(await readProject(options.project), sessions);
   if (options.json) {
