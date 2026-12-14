@@ -12,10 +12,12 @@ this file lists what is still to build and is deleted when the last line is done
   resolved). No team rollout.
 - **One review inbox.** Findings wait under `$MPX_AI_RETAINED/review-inbox/` for a decision on each;
   nothing is filed, fixed, resumed or launched before that decision or an approved batch.
-- **Session states in the app.** Open, Closed, Resolved and Archived; Parked retires after its
-  points are harvested; nothing changes state by age.
-- **Weekly brief.** Generated automatically with the audit at generation, the first run seven days,
-  the Agents chapter in three tabs.
+- **Session states in the app.** Open, Closed, Resolved and Archived; nothing changes state by
+  age. Parked is retired; the user's Archive mark keeps a session out of every later audit and
+  harvest until a new question or to-do in it.
+- **Weekly brief.** Generated automatically on Mondays with the audit at generation, the Agents
+  chapter in three tabs; a window starts on the previous brief's last day. Work projects are
+  audited and judged by a work-account session.
 - **One shared session launcher** with flat provider and account choices and shared usage.
 
 ## To build
@@ -29,15 +31,8 @@ this file lists what is still to build and is deleted when the last line is done
       enter the inbox too.
 - [ ] The four session states:
       [alfred-control-center#273](https://github.com/MartinoPolo/alfred-control-center/issues/273).
-      The HITL list reads them, archives a resolved session on a clean audit and returns one with a
-      confirmed omission to Closed, and the parked sessions' points are in the inbox. Still to
-      build: the audit's queue of resolved sessions that no audit window reaches, Parked's
-      retirement, and the states on the Sessions screen and in the brief. Then `session-triage`
-      drops its handling of parked sessions.
-- [ ] The weekly brief's coverage. The Orca automation `Weekly brief` runs on Mondays on personal
-      Claude. Open: which days a morning run covers, whether a personal run may judge work
-      projects' sessions, and the projects one run leaves out, whose sessions no later window
-      reaches (the same queue as in #273).
+      Still to build: the audit's queue of resolved sessions that no audit window reaches, also the
+      projects one weekly run leaves out, and the states on the Sessions screen and in the brief.
 - [ ] The shared session launcher:
       [alfred-control-center#275](https://github.com/MartinoPolo/alfred-control-center/issues/275).
       Every place that starts a session shows one menu of five launchers per repository, with a
