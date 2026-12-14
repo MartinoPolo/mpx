@@ -34,6 +34,8 @@ type Fixture = {
   run: (scriptArguments: string[]) => Promise<ScriptRun>;
   paths: Record<'alpha' | 'beta' | 'gamma' | 'notes' | 'delta' | 'deletedWorktree', string>;
 };
+// An app from before the Parked list's retirement also lists `parked` sessions.
+type AppOptions = { listsParked: boolean };
 type ScriptRun = { exitCode: number; stdout: string; stderr: string };
 type BatchEntry = { sessionId: string; repository: string; mainRepository: string; detailFile: string; digestFile: string | null; digestBytes: number | null; transcriptPath: string | null; detailBytes: number };
 type AppliedEntry = { sessionId: string; action: string; previousLifecycle: string; ok: boolean; lifecycle: string | null; skipped: string | null; restored?: boolean; worktreeRemoval: unknown };
@@ -76,7 +78,7 @@ function summaryOf(session: FakeSession, now: number) {
 }
 
 // The Control Center's HITL routes over the fixture's sessions, recording every call.
-function answerApp(fixture: Pick<Fixture, 'sessions' | 'calls'>, request: IncomingMessage, response: ServerResponse): void {
+function answerApp(fixture: Pick<Fixture, 'sessions' | 'calls'> & AppOptions, request: IncomingMessage, response: ServerResponse): void {
   const method = request.method ?? 'GET';
   const url = request.url ?? '';
   fixture.calls.push({ method, url });
@@ -88,10 +90,11 @@ function answerApp(fixture: Pick<Fixture, 'sessions' | 'calls'>, request: Incomi
   const all = [...fixture.sessions.values()];
   const listed = (lifecycle: string) => all.filter((session) => session.lifecycle === lifecycle).map((session) => summaryOf(session, now));
   if (method === 'GET' && url === '/api/hitl') {
-    send(200, { generatedAt: new Date(now).toISOString(), needsYou: listed('open'), closedUnresolved: listed('closed-unresolved'), parked: listed('parked'), dismissed: listed('dismissed') });
+    const parked = fixture.listsParked ? { parked: listed('parked') } : {};
+    send(200, { generatedAt: new Date(now).toISOString(), needsYou: listed('open'), closedUnresolved: listed('closed-unresolved'), ...parked, dismissed: listed('dismissed') });
     return;
   }
-  const match = /^\/api\/hitl\/sessions\/([^/]+)(?:\/(dismiss|park|restore))?$/.exec(url);
+  const match = /^\/api\/hitl\/sessions\/([^/]+)(?:\/(dismiss|restore))?$/.exec(url);
   const session = match?.[1] ? fixture.sessions.get(decodeURIComponent(match[1])) : undefined;
   if (!match || !session) {
     send(404, { error: 'Unknown session.' });
@@ -103,7 +106,7 @@ function answerApp(fixture: Pick<Fixture, 'sessions' | 'calls'>, request: Incomi
     send(200, { ...summaryOf(session, now), latestMessage, groups: [], fyis: [], links: [] });
     return;
   }
-  const lifecycleAfter = { dismiss: 'dismissed', park: 'parked', restore: 'closed-unresolved' }[action ?? ''];
+  const lifecycleAfter = { dismiss: 'dismissed', restore: 'closed-unresolved' }[action ?? ''];
   if (method !== 'POST' || !lifecycleAfter) {
     send(404, { error: 'Not found.' });
     return;
@@ -147,7 +150,7 @@ async function freePort(): Promise<string> {
   return String(port);
 }
 
-async function withFixture<Result>(use: (fixture: Fixture) => Promise<Result>): Promise<Result> {
+async function withFixture<Result>(use: (fixture: Fixture) => Promise<Result>, { listsParked }: AppOptions = { listsParked: false }): Promise<Result> {
   const root = await mkdtemp(join(tmpdir(), 'mpx-session-triage-'));
   const projects = join(root, 'projects');
   const work = join(root, 'work');
@@ -168,16 +171,16 @@ async function withFixture<Result>(use: (fixture: Fixture) => Promise<Result>): 
   add(fakeSession('alpha-dismissed', 'Alpha', paths.alpha, 5, 'dismissed'));
   add(fakeSession('beta-big', 'Beta', paths.beta, 4));
   add(fakeSession('gamma-big', 'Gamma', paths.gamma, 6));
-  add(fakeSession('gamma-parked-old', 'Gamma', paths.gamma, 90, 'parked'));
+  add(fakeSession('gamma-older', 'Gamma', paths.gamma, 50));
   add(fakeSession('notes-errand', 'Notes', paths.notes, 8));
   add(fakeSession('delta-one', 'Delta Work', paths.delta, 2));
   add(fakeSession('delta-two', 'Delta Work', paths.delta, 9));
-  add(fakeSession('delta-parked', 'Delta Work', paths.delta, 10, 'parked'));
+  add(fakeSession('delta-three', 'Delta Work', paths.delta, 10));
   sessions.get('alpha-01')!.latestText = LONG_MESSAGE;
   sessions.get('alpha-01')!.worktreeRemoval = { folder: 'C:/worktrees/alpha/feature-a', name: 'feature-a' };
 
   const calls: AppCall[] = [];
-  const server = createServer((request, response) => answerApp({ sessions, calls }, request, response));
+  const server = createServer((request, response) => answerApp({ sessions, calls, listsParked }, request, response));
   try {
     await Promise.all([paths.alpha, paths.beta, paths.gamma, paths.delta].map(gitRepository));
     await mkdir(paths.notes, { recursive: true });
@@ -239,8 +242,8 @@ test('collect without a scrap age scraps nothing, reviews every session in bound
     assert.ok(idsOf('alpha-1').length <= 20 && idsOf('alpha-2').length <= 20);
     assert.deepEqual(idsOf('alpha-1').slice(0, 4), ['alpha-01', 'alpha-02', 'alpha-03', 'alpha-worktree'], 'newest first');
     assert.deepEqual(idsOf('personal-shared-1'), ['notes-errand', 'beta-big'], 'the byte bound keeps the two large digests apart');
-    assert.deepEqual(idsOf('personal-shared-2'), ['gamma-big', 'gamma-parked-old'], 'a parked session is reviewed');
-    assert.deepEqual(idsOf('work-shared'), ['delta-one', 'delta-two', 'delta-parked']);
+    assert.deepEqual(idsOf('personal-shared-2'), ['gamma-big', 'gamma-older']);
+    assert.deepEqual(idsOf('work-shared'), ['delta-one', 'delta-two', 'delta-three']);
     const allIds = Object.values(batches).flat().map((entry) => entry.sessionId);
     for (const untouched of ['alpha-open', 'alpha-dismissed']) assert.ok(!allIds.includes(untouched), `${untouched} is not reviewed`);
 
@@ -260,14 +263,14 @@ test('collect without a scrap age scraps nothing, reviews every session in bound
     assert.equal(detail.lifecycle, 'closed-unresolved');
     assert.ok(detail.latestAgentMessage.text.endsWith('[cut 500 characters]'));
 
-    const oldestReviewed = Date.now() - 90 * DAY_MILLISECONDS - 60_000;
+    const oldestReviewed = Date.now() - 70 * DAY_MILLISECONDS - 60_000;
     assert.deepEqual(await digestCalls(), [['--start', localDay(oldestReviewed), '--end', localDay(Date.now()), '--out', join(runFolder, 'agreed-points')]]);
     assert.match(collected.stdout, /^alpha-1\t12 sessions\t\d+ KB\talpha$/m);
     assert.match(collected.stdout, /^Scrap: none, as no --scrap-days was given \(scrap\.json\)\.$/m);
   });
 });
 
-test('collect with a scrap age scraps the older closed sessions and still reviews parked ones', async () => {
+test('collect with a scrap age scraps the older closed sessions', async () => {
   await withFixture(async ({ runFolder, run }) => {
     const collected = await run(['collect', '--out', runFolder, '--scrap-days', '60']);
     assert.equal(collected.exitCode, 0, collected.stderr);
@@ -276,10 +279,29 @@ test('collect with a scrap age scraps the older closed sessions and still review
     assert.deepEqual(scrap.map((session) => session.sessionId), ['alpha-old']);
     const allIds = Object.values(await readBatches(runFolder)).flat().map((entry) => entry.sessionId);
     assert.ok(!allIds.includes('alpha-old'), 'a scrap session is not reviewed');
-    assert.ok(allIds.includes('gamma-parked-old'), 'a parked session past the scrap age is reviewed');
+    assert.ok(allIds.includes('gamma-older'), 'a session under the scrap age is reviewed');
     assert.equal(allIds.length, 30);
     assert.match(collected.stdout, /^Scrap: 1 sessions older than 60 days/m);
   });
+});
+
+test('collect reads the parked sessions of an app that still lists them as closed ones', async () => {
+  await withFixture(
+    async ({ runFolder, run, sessions }) => {
+      const parked = sessions.get('gamma-older')!;
+      parked.lifecycle = 'parked';
+      const collected = await run(['collect', '--out', runFolder]);
+      assert.equal(collected.exitCode, 0, collected.stderr);
+      assert.ok(Object.values(await readBatches(runFolder)).flat().some((entry) => entry.sessionId === 'gamma-older'));
+
+      parked.ageDays = 90;
+      const scrapped = await run(['collect', '--out', join(runFolder, 'scrap'), '--scrap-days', '60']);
+      assert.equal(scrapped.exitCode, 0, scrapped.stderr);
+      const scrap = await readJson<{ sessionId: string }[]>(join(runFolder, 'scrap', 'scrap.json'));
+      assert.deepEqual(scrap.map((session) => session.sessionId).sort(), ['alpha-old', 'gamma-older']);
+    },
+    { listsParked: true },
+  );
 });
 
 test('collect for one project takes its repository\'s sessions and names the project to the digest only when the app does', async () => {
@@ -299,7 +321,7 @@ test('collect for one project takes its repository\'s sessions and names the pro
   });
 });
 
-test('apply resolves only complete high-confidence verdicts, never parks, skips a live session, is idempotent, and restore re-parks', async () => {
+test('apply resolves only complete high-confidence verdicts, skips a live session, is idempotent, and restore takes changes back', async () => {
   await withFixture(async ({ runFolder, run, sessions, calls }) => {
     assert.equal((await run(['collect', '--out', runFolder, '--scrap-days', '60'])).exitCode, 0);
     const scrapped = await run(['apply', '--run', runFolder, '--scrap']);
@@ -320,16 +342,15 @@ test('apply resolves only complete high-confidence verdicts, never parks, skips 
       verdict('alpha-09', 'outstanding', 'high', [unbuiltPoint]),
       verdict('no-such-session', 'resolve'),
     ]);
-    await writeJson(join(runFolder, 'verdicts', 'shared.json'), [verdict('gamma-parked-old', 'resolve'), verdict('delta-parked', 'park'), verdict('delta-one', 'scrap')]);
+    await writeJson(join(runFolder, 'verdicts', 'shared.json'), [verdict('gamma-older', 'resolve'), verdict('delta-three', 'park'), verdict('delta-one', 'scrap')]);
     sessions.get('alpha-05')!.liveTerminal = true;
 
     const changeCalls = () => calls.filter((call) => call.method === 'POST' && !call.url.endsWith('/restore'));
     const callsBefore = changeCalls().length;
     const applied = await run(['apply', '--run', runFolder]);
     assert.equal(applied.exitCode, 0, applied.stderr);
-    assert.deepEqual(changeCalls().slice(callsBefore).map((call) => call.url), ['/api/hitl/sessions/alpha-01/dismiss', '/api/hitl/sessions/gamma-parked-old/dismiss']);
-    for (const sessionId of ['alpha-02', 'alpha-03', 'alpha-04', 'alpha-07', 'alpha-08', 'alpha-09', 'delta-one']) assert.equal(sessions.get(sessionId)!.lifecycle, 'closed-unresolved', `${sessionId} stays as it is`);
-    assert.equal(sessions.get('delta-parked')!.lifecycle, 'parked');
+    assert.deepEqual(changeCalls().slice(callsBefore).map((call) => call.url), ['/api/hitl/sessions/alpha-01/dismiss', '/api/hitl/sessions/gamma-older/dismiss']);
+    for (const sessionId of ['alpha-02', 'alpha-03', 'alpha-04', 'alpha-07', 'alpha-08', 'alpha-09', 'delta-one', 'delta-three']) assert.equal(sessions.get(sessionId)!.lifecycle, 'closed-unresolved', `${sessionId} stays as it is`);
     assert.match(applied.stdout, /^Resolved: 2, done in an earlier run: 0, left alone: 9\.$/m);
     assert.match(applied.stdout, /Skipped: Title of alpha-05 \(alpha-05\): its terminal is live/);
     assert.match(applied.stdout, /Warning: verdicts\/alpha-1\.json: Title of alpha-08 \(alpha-08\) is resolve but lists harvest points; it counts as outstanding\./);
@@ -339,8 +360,7 @@ test('apply resolves only complete high-confidence verdicts, never parks, skips 
     assert.match(applied.stdout, /Warning: Title of alpha-10 \(alpha-10\) has no verdict/);
     assert.match(applied.stdout, /- C:\/worktrees\/alpha\/feature-a/);
     const log = await readJson<AppliedEntry[]>(join(runFolder, 'applied.json'));
-    const parkedBefore = log.find((entry) => entry.sessionId === 'gamma-parked-old')!;
-    assert.equal(parkedBefore.previousLifecycle, 'parked');
+    assert.equal(log.find((entry) => entry.sessionId === 'gamma-older')!.previousLifecycle, 'closed-unresolved');
     assert.equal(log.find((entry) => entry.sessionId === 'alpha-05')!.skipped, 'its terminal is live');
 
     const callsAfterFirst = changeCalls().length;
@@ -348,10 +368,10 @@ test('apply resolves only complete high-confidence verdicts, never parks, skips 
     assert.equal(again.exitCode, 0, again.stderr);
     assert.equal(changeCalls().length, callsAfterFirst, 'nothing done before is called again');
 
-    const restoredOne = await run(['restore', '--run', runFolder, '--session', 'gamma-parked-old']);
+    const restoredOne = await run(['restore', '--run', runFolder, '--session', 'gamma-older']);
     assert.equal(restoredOne.exitCode, 0, restoredOne.stderr);
-    assert.deepEqual(calls.slice(-2).map((call) => call.url), ['/api/hitl/sessions/gamma-parked-old/restore', '/api/hitl/sessions/gamma-parked-old/park']);
-    assert.equal(sessions.get('gamma-parked-old')!.lifecycle, 'parked');
+    assert.deepEqual(calls.at(-1), { method: 'POST', url: '/api/hitl/sessions/gamma-older/restore' });
+    assert.equal(sessions.get('gamma-older')!.lifecycle, 'closed-unresolved');
     assert.equal(sessions.get('alpha-01')!.lifecycle, 'dismissed');
 
     const restoredAll = await run(['restore', '--run', runFolder]);
@@ -361,9 +381,9 @@ test('apply resolves only complete high-confidence verdicts, never parks, skips 
     assert.ok(restoredLog.filter((entry) => entry.ok).every((entry) => entry.restored === true));
     assert.equal((await run(['restore', '--run', runFolder])).exitCode, 1, 'nothing is left to restore');
 
-    // An older run logged park actions; restore still takes them back.
+    // An older run logged park actions and sessions that were parked before; restore just restores them.
     sessions.get('alpha-04')!.lifecycle = 'parked';
-    const legacyPark = { sessionId: 'alpha-04', title: 'Title of alpha-04', action: 'park', previousLifecycle: 'closed-unresolved', ok: true, lifecycle: 'parked', worktreeRemoval: null, error: null, skipped: null };
+    const legacyPark = { sessionId: 'alpha-04', title: 'Title of alpha-04', action: 'park', previousLifecycle: 'parked', ok: true, lifecycle: 'parked', worktreeRemoval: null, error: null, skipped: null };
     await writeJson(join(runFolder, 'applied.json'), [...restoredLog, legacyPark]);
     const restoredLegacy = await run(['restore', '--run', runFolder, '--session', 'alpha-04']);
     assert.equal(restoredLegacy.exitCode, 0, restoredLegacy.stderr);
