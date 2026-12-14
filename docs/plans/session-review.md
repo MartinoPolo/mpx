@@ -40,9 +40,10 @@ this file lists what is still to build and is deleted when the last line is done
       reaches (the same queue as in #273).
 - [ ] The shared session launcher:
       [alfred-control-center#275](https://github.com/MartinoPolo/alfred-control-center/issues/275).
-      The core reads five launchers per repository with a pin and the last start, and refuses one
-      a repository does not allow. Still to build: the one menu in every place, usage on each
-      choice (the Pi footer publishes its quota in `pi-usage-<account>.json`; the app has to read
-      it), and Orca launch profiles. Then `retro` and `session-triage` start their sessions
-      through it.
+      Every place that starts a session shows one menu of five launchers per repository, with a
+      pin, the last start and a refusal where a repository does not allow one, and the core reads
+      each subscription's usage (`GET /api/launch-usage`, Pi's from the footer's
+      `pi-usage-<account>.json`) with a rule that suggests a launcher with more room. Still to
+      build: the usage and the suggestion in the menu, and Orca launch profiles with the native
+      Codex work mapping. Then `retro` and `session-triage` start their sessions through it.
 - [ ] A `decision-arena` skill hand-over of the inbox, once #265 ships its contract.
