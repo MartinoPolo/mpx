@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { TuiMouseEvent } from '@earendil-works/pi-tui';
@@ -6,6 +9,7 @@ import { stripTerminalSequences } from '@earendil-works/pi-tui';
 import { createPiFooterComponent } from '../src/pi-footer-runtime.js';
 import { fallbackFooterRepository, type FooterRepository } from '../src/pi-footer-data.js';
 import type { FooterReview } from '../src/pi-footer.js';
+import { piUsageFilePath, publishPiUsage } from '../src/pi-usage-file.js';
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -111,6 +115,55 @@ test('footer refreshes coalesce, retain valid settings on failure, and fence dis
   assert.equal(renders, rendersBeforeDisposal);
   assert.equal(unsubscribed, 1);
   assert.deepEqual(component.render(100), []);
+});
+
+test('footer publishes quota service and response header observations and keeps working when the write fails', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'mpx-pi-footer-usage-'));
+  try {
+    const notADirectory = path.join(directory, 'file');
+    await writeFile(notADirectory, '');
+    let usageDirectory = directory;
+    const serviceObservedAt = Date.now() - 60_000;
+    const writes: Promise<void>[] = [];
+    const context = {
+      cwd: process.cwd(), model: { provider: 'openai-codex', id: 'gpt-6-luna', contextWindow: 100_000 },
+      sessionManager: {
+        getEntries: () => [], getBranch: () => [], getSessionFile: () => undefined,
+        getSessionId: () => 'usage-session', getLeafId: () => null,
+      },
+      getContextUsage: () => undefined,
+    } as unknown as ExtensionContext;
+    const component = createPiFooterComponent(
+      { getSessionName: () => undefined } as unknown as ExtensionAPI,
+      context, { requestRender: () => {} },
+      { fg: (_color, text) => text, bold: text => text },
+      { getGitBranch: () => 'main', getExtensionStatuses: () => new Map(), getAvailableProviderCount: () => 1, onBranchChange: () => () => {} },
+      { MPX_ACCOUNT: 'personal' }, () => [],
+      async cwd => fallbackFooterRepository(cwd), async () => undefined,
+      async () => ({ windows: [{ label: '5h', windowMinutes: 300, usedPercent: 11 }], observedAt: serviceObservedAt }),
+      async () => undefined,
+      observation => { const write = publishPiUsage(observation, usageDirectory); writes.push(write); return write; },
+    );
+    component.setView('summary');
+    await flush();
+    await Promise.all(writes);
+    const readUsage = async () => JSON.parse(await readFile(piUsageFilePath('personal', directory), 'utf8'));
+    assert.deepEqual(await readUsage(), {
+      version: 1, account: 'personal', provider: 'openai-codex', observedAt: Math.floor(serviceObservedAt / 1000), fiveHour: { usedPercent: 11 },
+    });
+
+    component.response({ 'x-codex-secondary-used-percent': '64', 'x-codex-secondary-window-minutes': '10080' }, context);
+    await Promise.all(writes);
+    assert.deepEqual((await readUsage()).sevenDay, { usedPercent: 64 });
+
+    usageDirectory = notADirectory;
+    component.response({ 'x-codex-secondary-used-percent': '65', 'x-codex-secondary-window-minutes': '10080' }, context);
+    await Promise.all(writes);
+    assert.match(stripTerminalSequences(component.render(100).join('\n')), /65%/, 'the footer shows the observation the write failed to publish');
+    component.dispose();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('runtime uses structured glyph targets for independent history and model controls and preserves expansion', () => {

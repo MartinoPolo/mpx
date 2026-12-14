@@ -68,7 +68,9 @@ export function parseFooterQuota(headers: Record<string, string>, now: number): 
       : resetAfter !== undefined ? now + resetAfter * 1000 : undefined;
     const label = !minutes ? name === 'primary' ? '5h' : '7d' : minutes % 1440 === 0 ? `${minutes / 1440}d`
       : minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
-    windows.push({ label, usedPercent, ...(reset === undefined ? {} : { resetAt: reset }) });
+    windows.push({
+      label, ...(minutes ? { windowMinutes: minutes } : {}), usedPercent, ...(reset === undefined ? {} : { resetAt: reset }),
+    });
   }
   return windows.length ? windows : undefined;
 }

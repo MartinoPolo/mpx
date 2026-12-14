@@ -200,6 +200,10 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   merge-request or cost display, or generated editor launchers; locations use native file links.
 - **Use native account quota data without reading credential files.** Bounded selected-account
   requests and response headers may update usage; missing data stays explicit and never blocks work.
+  The Pi footer republishes each `openai-codex` observation for `personal` and `work` as
+  `pi-usage-<account>.json` in the system temp folder (`src/pi-usage-file.ts`), shaped like
+  `status.json` quota so other apps read Pi usage without credentials. It holds only the five-hour and
+  weekly windows and the observation time, never a token, account id, or session content.
 - **Aggregate activity before reporting completion.** A parent waiting for children or follow-up work
   is still working; child completion must not trigger whole-session attention. Orca owns stopped
   notifications, with no separate suppression requirement for manual cancellation.

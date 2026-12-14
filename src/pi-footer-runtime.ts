@@ -7,6 +7,7 @@ import { discoverFooterReview } from './footer-review.js';
 
 import { readFooterCompactionSettings, type FooterCompactionSettings } from './pi-footer-settings.js';
 import { requestFooterQuota } from './pi-footer-quota.js';
+import { publishPiUsage } from './pi-usage-file.js';
 
 type FooterData = Parameters<NonNullable<Parameters<ExtensionContext['ui']['setFooter']>[0]>>[2];
 
@@ -31,6 +32,7 @@ export function createPiFooterComponent(
   loadCompactionSettings = readFooterCompactionSettings,
   loadQuota = requestFooterQuota,
   loadReview: (repository: FooterRepository, branch: string | null) => Promise<FooterReview | undefined> = discoverFooterReview,
+  publishUsage = publishPiUsage,
 ): PiFooterComponent {
   let context = initialContext;
   let disposed = false;
@@ -73,6 +75,7 @@ export function createPiFooterComponent(
       if (!disposed && !controller.signal.aborted && quotaRevision === revision && observed) {
         quota = observed.windows;
         quotaObservedAt = observed.observedAt;
+        void publishUsage({ account: environment.MPX_ACCOUNT, provider, windows: quota, observedAt: quotaObservedAt });
         render();
       }
     }).catch(() => {
@@ -194,7 +197,12 @@ export function createPiFooterComponent(
       if (disposed || next.sessionManager.getSessionId() !== sessionId || provider !== 'openai-codex') return;
       const now = Date.now();
       const observed = parseFooterQuota(headers, now);
-      if (observed) { quotaRevision++; quota = observed; quotaObservedAt = now; render(); }
+      if (!observed) return;
+      quotaRevision++;
+      quota = observed;
+      quotaObservedAt = now;
+      void publishUsage({ account: environment.MPX_ACCOUNT, provider, windows: quota, observedAt: quotaObservedAt });
+      render();
     },
     setView(nextView) {
       if (disposed) return;

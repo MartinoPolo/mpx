@@ -27,13 +27,13 @@ const usage = {
 
 test('parses usage response units, reset values, and defaults', () => {
   assert.deepEqual(parseFooterQuotaResponse(usage, 1_000), [
-    { label: '5h', usedPercent: 12.5, resetAt: 31_000 },
-    { label: '7d', usedPercent: 75, resetAt: 1_800_000_000_000 },
+    { label: '5h', windowMinutes: 300, usedPercent: 12.5, resetAt: 31_000 },
+    { label: '7d', windowMinutes: 10_080, usedPercent: 75, resetAt: 1_800_000_000_000 },
   ]);
   assert.deepEqual(parseFooterQuotaResponse({ rate_limit: {
     primary_window: { used_percent: 1 }, secondary_window: { used_percent: 2 },
   } }, 0), [
-    { label: '5h', usedPercent: 1 }, { label: '7d', usedPercent: 2 },
+    { label: '5h', windowMinutes: 300, usedPercent: 1 }, { label: '7d', windowMinutes: 10_080, usedPercent: 2 },
   ]);
 });
 
@@ -45,7 +45,7 @@ test('ignores invalid windows and unrelated response data', () => {
   assert.deepEqual(parseFooterQuotaResponse({ rate_limit: {
     primary_window: { used_percent: 20, limit_window_seconds: Number.NaN },
     secondary_window: { used_percent: 30, limit_window_seconds: 3600 },
-  } }, 0), [{ label: '1h', usedPercent: 30 }]);
+  } }, 0), [{ label: '1h', windowMinutes: 60, usedPercent: 30 }]);
 });
 
 test('uses native provider getter and exact fixed request', async () => {

@@ -25,6 +25,7 @@ function registerPiUi(pi: ExtensionAPI, options: PiUiOptions = {}): void {
   registerNativePiUi(pi, {
     readCompactionSettings: async () => ({ enabled: true, reserveTokens: 16384 }),
     requestQuota: async () => undefined,
+    publishUsage: async () => {},
     ...options,
   });
 }
