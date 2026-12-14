@@ -29,7 +29,11 @@ this file lists what is still to build and is deleted when the last line is done
       enter the inbox too.
 - [ ] The four session states:
       [alfred-control-center#273](https://github.com/MartinoPolo/alfred-control-center/issues/273).
-      Then `session-triage` drops its handling of parked sessions.
+      The HITL list reads them, archives a resolved session on a clean audit and returns one with a
+      confirmed omission to Closed. Still to build: the audit's queue of resolved sessions that no
+      audit window reaches, Parked's retirement after its points are harvested into the inbox, and
+      the states on the Sessions screen and in the brief. Then `session-triage` drops its handling
+      of parked sessions.
 - [ ] The automatic weekly brief:
       [alfred-control-center#274](https://github.com/MartinoPolo/alfred-control-center/issues/274).
       The skill guards its runs and the Orca automation `Weekly brief` carries the precheck; it
