@@ -93,8 +93,7 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
 - **Look back through a model-free digest and judge only the candidates.** `retro` and
   `forgotten-work` read session history only through the Alfred control center's
   `brief:retro-signals` and `brief:agreed-points`, which own transcript parsing. Explorers list
-  points and their traces; the session's own model judges only what has no certain trace. The
-  weekly brief runs a bounded slice of each.
+  points and their traces; the session's own model judges only what has no certain trace.
 - **Three skills answer three questions about past sessions, and one review inbox holds their
   findings.** `retro` finds recurring friction in the agents' environment. `session-triage`
   (Unfinished work) finds the questions, tasks and promises closed sessions still list.
@@ -104,6 +103,12 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   gaps. Nothing is filed, fixed, resumed or launched before the user decides that finding or
   approves the batch: a retro's repair sessions are fresh, one per owning repository; unfinished
   sessions resume per repository with their original account and harness.
+- **The weekly brief shows the review inbox and writes its decisions back.** At generation the
+  forgotten-work audit runs for the look-back window, then `weekly-brief.mjs` lists the inbox's
+  pending findings in the Agents chapter's three lists without a model. A decision the app has
+  processed for a finding is recorded in the inbox at the next build, so the brief, a voice review
+  and the skills share one state. Only a retro finding the inbox recommends carries a suggested
+  choice.
 - **Resolve a session only on verified completion.** `session-triage` marks a closed session
   resolved only through the Alfred control center's HITL routes, so every mark shows on its page
   and Restore takes it back, and only when every known obligation is verified against the default

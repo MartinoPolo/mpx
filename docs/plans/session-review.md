@@ -20,13 +20,13 @@ this file lists what is still to build and is deleted when the last line is done
 
 ## To build
 
-- [ ] The review inbox in the weekly brief, the Control Center and by voice, with the Agents
-      chapter's three tabs:
+- [ ] The review inbox in the Control Center, owned by the app and answered through Decision Arenas
+      ([#265](https://github.com/MartinoPolo/alfred-control-center/issues/265)):
       [alfred-control-center#272](https://github.com/MartinoPolo/alfred-control-center/issues/272).
-      It reuses Decision Arenas
-      ([#265](https://github.com/MartinoPolo/alfred-control-center/issues/265)) for answering.
-      Then `weekly-brief` writes the three lists and reads the inbox instead of judging what it
-      already holds.
+      The weekly brief already lists the inbox in the Agents chapter's three tabs and writes a
+      processed decision back at its next build. Then an unfinished finding can be approved for a
+      resume in the brief, where it offers only Seen today, and the weekly retro's judged findings
+      enter the inbox too.
 - [ ] The four session states:
       [alfred-control-center#273](https://github.com/MartinoPolo/alfred-control-center/issues/273).
       Then `session-triage` drops its handling of parked sessions.
