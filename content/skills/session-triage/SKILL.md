@@ -49,7 +49,7 @@ node "<skill-dir>/scripts/review-inbox.mjs" list --kind unfinished --status all 
 ```
 
 Give the first a ten-minute timeout. It reads the HITL listing and writes, for every closed
-unresolved or parked session, a trimmed `sessions/<id>.json`; digests their transcripts with the
+unresolved session, a trimmed `sessions/<id>.json`; digests their transcripts with the
 app's `brief:agreed-points` into `agreed-points/`; and writes `batches/<name>.json`, grouped by
 repository and bounded in size. Pass `--scrap-days` only when I named a scrap age: the sessions
 past it then go to `scrap.json` instead. The second lists what the inbox already holds, decided
@@ -84,10 +84,8 @@ node "<skill-dir>/scripts/session-triage.mjs" apply --run "<run folder>"
 
 It marks resolved only the `resolve` verdicts of high confidence that list no point, leaves
 `outstanding` and `uncertain` sessions as they are, and skips a session that went live since the
-collection. It parks nothing: a parked session is reviewed like a closed one and stays parked, and
-its points reach the inbox, so the Parked list can be retired later without losing anything. It
-prints the counts and the worktrees the app offers to remove, those whose every session is now
-resolved. Never remove one here: list in the report those that are linked worktrees of a
+collection. It prints the counts and the worktrees the app offers to remove, those whose every
+session is now resolved. Never remove one here: list in the report those that are linked worktrees of a
 repository, and leave out any other folder.
 
 ```bash

@@ -10,15 +10,13 @@ whether it can be marked resolved. You only read and report: the parent applies 
   or to-dos. Nothing says the user still cares; most are leftovers.
 - **Resolved**: every known obligation of the session is verified complete, or the user dismissed it. This is what
   `resolve` asks for; a session returns from there when it becomes active again.
-- **Parked**: an older "I will resume this session later" list that is being retired. A parked session is reviewed
-  like a closed one and nothing is parked any more.
 
 ## Inputs
 
 The batch file is a JSON array. Per session:
 
 - `detailFile`: what HITL shows: the open items with the agent message that raised each, the latest agent
-  message, FYIs, links, the app's own park or resolve suggestion (`appSuggestion`, a rule's or a cheap model's
+  message, FYIs, links, the app's own resolve suggestion (`appSuggestion`, a rule's or a cheap model's
   guess: a hint only), `ageDays` since the last message, `worktree.exists`, `resumeCommand`.
 - `digestFile` (may be null): a model-free digest of the transcript: the user's messages, each turn's closing
   reply, the compaction summaries and the items open at the end. Read it when the detail does not settle the

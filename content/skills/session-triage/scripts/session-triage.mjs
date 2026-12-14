@@ -8,7 +8,7 @@
 //       scrap.json is empty unless --scrap-days names the age past which a closed session is scrap
 //   apply --run <run folder> [--scrap]
 //       marks scrap.json resolved, or the sessions whose verdict is a high-confidence `resolve`
-//       without harvest points; never parks; logs every outcome in applied.json
+//       without harvest points; logs every outcome in applied.json
 //   harvest --run <run folder>
 //       harvest/<repository>.md, uncertain.md and kept.md (the outstanding sessions) from verdicts/*.json
 //   restore --run <run folder> [--session <id>]
@@ -70,7 +70,6 @@ const WORKTREES_FOLDER_NAME = 'worktrees';
 const PERSONAL_SHARED_BATCH = 'personal-shared';
 const WORK_SHARED_BATCH = 'work-shared';
 
-const LIFECYCLE = { closedUnresolved: 'closed-unresolved', parked: 'parked' };
 const ACTION = { resolve: 'resolve' };
 const ACTION_ROUTE = { [ACTION.resolve]: 'dismiss' };
 const VERDICT = { resolve: 'resolve', outstanding: 'outstanding', uncertain: 'uncertain' };
@@ -495,16 +494,17 @@ async function collect(commandArguments) {
   const project = options.project ?? null;
 
   const listing = await requestApp('GET', '/api/hitl', READ_TIMEOUT_MILLISECONDS);
-  if (!Array.isArray(listing?.closedUnresolved) || !Array.isArray(listing?.parked)) throw new TriageFailure(`${appAddress()}/api/hitl answered no HITL listing.`);
+  if (!Array.isArray(listing?.closedUnresolved)) throw new TriageFailure(`${appAddress()}/api/hitl answered no HITL listing.`);
   await writeJson(join(runFolder, LISTING_FILE), listing);
 
   const now = Date.parse(listing.generatedAt) || Date.now();
-  const listed = [...listing.closedUnresolved.map((summary) => ({ summary, parked: false })), ...listing.parked.map((summary) => ({ summary, parked: true }))];
+  // An app from before the Parked list's retirement also lists `parked` sessions; they read as closed ones.
+  const listed = [...listing.closedUnresolved, ...(Array.isArray(listing.parked) ? listing.parked : [])].map((summary) => ({ summary }));
   const repositories = resolveRepositories(listed.map(({ summary }) => summary.projectPath));
   const targets = listed
     .map((target) => ({ ...target, ageDays: ageInDays(target.summary.lastMessageAt, now), ...repositories.get(target.summary.projectPath) }))
     .filter((target) => project === null || matchesProject(target.summary, target.batchRepository, project));
-  const isScrap = (target) => scrapDays !== null && !target.parked && target.ageDays > scrapDays;
+  const isScrap = (target) => scrapDays !== null && target.ageDays > scrapDays;
   const scrap = targets.filter(isScrap).map(({ summary }) => ({
     sessionId: summary.sessionId,
     title: summary.title,
@@ -704,16 +704,10 @@ async function restore(commandArguments) {
   const changed = log.filter((entry) => entry.ok && !entry.restored && (!options.session || entry.sessionId === options.session));
   if (changed.length === 0) throw new TriageFailure(`${APPLIED_FILE} logs no change${options.session ? ` of ${options.session}` : ''} to restore.`);
   let restored = 0;
-  let parkedAgain = 0;
   const failures = [];
   for (const entry of changed) {
     try {
       await requestApp('POST', `${sessionRoute(entry.sessionId)}/restore`, CHANGE_TIMEOUT_MILLISECONDS);
-      // Restoring a session that was parked before leaves it unparked.
-      if (entry.previousLifecycle === LIFECYCLE.parked) {
-        await requestApp('POST', `${sessionRoute(entry.sessionId)}/park`, CHANGE_TIMEOUT_MILLISECONDS);
-        parkedAgain++;
-      }
       entry.restored = true;
       restored++;
       await writeJson(join(runFolder, APPLIED_FILE), log);
@@ -722,7 +716,7 @@ async function restore(commandArguments) {
       failures.push(`${entry.title} (${entry.sessionId}): ${error.message}`);
     }
   }
-  console.log(`Restored: ${restored}, parked again: ${parkedAgain}.`);
+  console.log(`Restored: ${restored}.`);
   for (const failure of failures) console.log(`Failed: ${failure}`);
   if (failures.length > 0) throw new TriageFailure(`${failures.length} restores failed; run restore again.`);
 }
