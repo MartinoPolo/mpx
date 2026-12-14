@@ -155,6 +155,29 @@ test('audit checkpoints name the sessions still to read, the days no audit cover
   });
 });
 
+test('a session whose finding was done after its audit is audited again, and is clean only after that', async () => {
+  await withInbox(async ({ folder, command }) => {
+    const index = join(folder, 'index.json');
+    const sessionId = 'aaaaaaaa-0000-0000-0000-000000000000';
+    await writeFile(index, JSON.stringify({ window: { start: '2026-11-29', end: '2026-12-05' }, projects: [{ project: 'Demo', folder, sessions: [{ sessionId, title: 'Zero state', endedAt: '2026-12-02T10:00:00Z', bytes: 1000, file: 'demo/aaaaaaaa.md' }] }] }));
+    const report = join(folder, 'forgotten-work.md');
+    await writeFile(report, FORGOTTEN_REPORT);
+    await command(inboxScript, 'add', '--kind', 'forgotten', '--project', 'Demo', '--report', report);
+    await command(inboxScript, 'checkpoint', '--project', 'Demo', '--index', index);
+    assert.match((await command(inboxScript, 'coverage', '--project', 'Demo')).output, /1 sessions audited, 0 clean/, 'a pending finding names it');
+
+    const listed = JSON.parse((await command(inboxScript, 'list', '--project', 'Demo', '--json')).output);
+    const finding = listed[0].items.find((item: { class: string }) => item.class === 'PARTIAL');
+    await command(inboxScript, 'decide', '--project', 'Demo', '--ids', finding.id, '--decision', 'done');
+    assert.match((await command(inboxScript, 'unaudited', '--project', 'Demo', '--index', index)).output, /1 of 1 sessions wait for an audit\./);
+    assert.match((await command(inboxScript, 'coverage', '--project', 'Demo')).output, /1 sessions audited, 0 clean/, 'the audit never saw the repair');
+
+    await command(inboxScript, 'checkpoint', '--project', 'Demo', '--index', index);
+    assert.match((await command(inboxScript, 'unaudited', '--project', 'Demo', '--index', index)).output, /0 of 1 sessions wait for an audit\./);
+    assert.match((await command(inboxScript, 'coverage', '--project', 'Demo')).output, /1 sessions audited, 1 clean/);
+  });
+});
+
 test('the audit plan names the projects one run audits, most waiting sessions first, and the ones it leaves out', async () => {
   await withInbox(async ({ folder, command }) => {
     const sessions = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => ({ sessionId: `${prefix}${index}`, title: `Session ${index}`, endedAt: '2026-12-01T10:00:00Z', bytes: 1000, file: `${prefix}/${index}.md` }));

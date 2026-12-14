@@ -531,7 +531,7 @@ async function collect(commandArguments) {
 // ---------- apply ----------
 
 function listedLifecycles(listing) {
-  const lists = [listing.needsYou, listing.closedUnresolved, listing.parked, listing.dismissed];
+  const lists = [listing.needsYou, listing.closedUnresolved, listing.parked, listing.dismissed, listing.archived];
   return new Map(lists.flatMap((list) => (Array.isArray(list) ? list : [])).map((summary) => [summary.sessionId, summary.lifecycle]));
 }
 

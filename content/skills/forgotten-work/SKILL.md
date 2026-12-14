@@ -59,7 +59,8 @@ node "<skill-dir>/scripts/review-inbox.mjs" unaudited --project <project> --inde
 node "<skill-dir>/scripts/review-inbox.mjs" list --project <project> --status all > "<run folder>/inbox.txt"
 ```
 
-The first names the sessions no audit has read, or that were active since their audit: read only
+The first names the sessions no audit has read, that were active since their audit, or that a
+finding done since their audit names: read only
 those digests. The second lists what the inbox already holds, decided or not. Stop with "nothing
 to audit" when no session waits.
 
