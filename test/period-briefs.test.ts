@@ -206,7 +206,7 @@ test('the weekly look-back window is one week until an earlier weekly brief exis
     await writeJson(join(fixture.retained, 'weekly-brief', '2026-W47', 'weekly-brief.json'), { kind: 'weekly' });
     assert.equal((await runScript(fixture, join(weeklyScripts, 'start.mjs'), ['--done', firstRun.periodDirectory])).exitCode, 0);
     const laterRun = await readJson(join(await startWeek(fixture), 'start.json'));
-    assert.deepEqual(laterRun.lookBackWindow, { start: shiftDay(laterRun.window.start, -1), end: laterRun.window.end }, 'with the day the earlier run saw only in part');
+    assert.deepEqual(laterRun.lookBackWindow, laterRun.window, 'the window starts on the earlier brief\'s last day, so no day before it is needed');
   });
 });
 
@@ -324,7 +324,7 @@ test('the weekly document writes next week\'s calendar, the judged changes the c
     assert.equal(document.kind, 'weekly');
     assert.equal(document.period, '2026-W48');
     assert.deepEqual(document.sources.map((source: { name: string; status: string }) => [source.name, source.status]), [
-      ['Personal calendar', 'read'], ['Work calendar', 'not-read'], ['Agent changes', 'read'], ['Agent transcripts', 'read'], ['Agreed points', 'read'], ['Review inbox', 'read'],
+      ['Personal calendar', 'read'], ['Work calendar', 'not-read'], ['Agent changes', 'read'], ['Agent transcripts', 'read'], ['Agreed points', 'read'], ['Work projects', 'not-read'], ['Review inbox', 'read'],
     ]);
 
     const calendar = document.chapters.calendar;
@@ -478,8 +478,41 @@ test('the weekly document without the core keeps the judged changes and says the
     assert.equal(exitCode, 0, stdout);
     const document = await readJson(join(weekDirectory, 'weekly-brief.json'));
     assert.deepEqual(document.chapters.agents.changes, [{ id: 'skill:commit', overview: 'stages by path', summary: [] }]);
-    assert.deepEqual(document.sources.map((source: { status: string }) => source.status), ['not-read', 'not-read', 'not-read', 'not-read', 'not-read', 'read']);
+    assert.deepEqual(document.sources.map((source: { status: string }) => source.status), ['not-read', 'not-read', 'not-read', 'not-read', 'not-read', 'not-read', 'read']);
     assert.match(stdout, /Changes without a summary[^\n]*\n {2}not read: [^\n]*did not answer/);
+  });
+});
+
+test('the weekly document merges the work session\'s judged failures and keeps the five costliest', async () => {
+  await withFixture(async (fixture) => {
+    const weekDirectory = await startWeek(fixture);
+    const finding = (signature: string, minutesLost: number) => ({ signature, title: `${signature} failed`, minutesLost });
+    await writeJson(join(weekDirectory, 'weekly-brief.judgement.json'), { retro: [finding('personal-a', 30), finding('personal-b', 5), finding('shared', 20)] });
+    await writeJson(join(weekDirectory, 'sources', 'work-projects', 'work.json'), {
+      status: 'ok',
+      data: { retro: [finding('work-a', 60), finding('work-b', 15), finding('shared', 25), finding('work-c', 10)], audited: ['billing'], leftOut: ['portal'], gaps: ['billing: 2026-11-10 to 2026-11-12'], problems: [] },
+    });
+    const { exitCode, stdout } = await runScript(fixture, join(weeklyScripts, 'weekly-brief.mjs'), [weekDirectory]);
+    assert.equal(exitCode, 0, stdout);
+    const document = await readJson(join(weekDirectory, 'weekly-brief.json'));
+    assert.deepEqual(document.chapters.agents.retro.map((item: { title: string }) => item.title), ['work-a failed', 'personal-a failed', 'shared failed', 'work-b failed', 'work-c failed']);
+    assert.deepEqual(document.sources.find((source: { name: string }) => source.name === 'Work projects'), { name: 'Work projects', status: 'read', reason: null });
+    assert.match(stdout, /"shared failed" repeats the signature/);
+    assert.match(stdout, /More than 5 retro findings; left out the least costly: "personal-b failed"/);
+    assert.match(stdout, /Work projects: audited billing; left out portal; gaps: billing: 2026-11-10 to 2026-11-12; problems: none/);
+  });
+});
+
+test('a failed work session leaves the weekly document written with the work projects as a gap', async () => {
+  await withFixture(async (fixture) => {
+    const weekDirectory = await startWeek(fixture);
+    await writeJson(join(weekDirectory, 'weekly-brief.judgement.json'), {});
+    await writeJson(join(weekDirectory, 'sources', 'work-projects', 'work.json'), { status: 'unavailable', reason: 'work gatherer: timed out after 30 minutes' });
+    const { exitCode, stdout } = await runScript(fixture, join(weeklyScripts, 'weekly-brief.mjs'), [weekDirectory]);
+    assert.equal(exitCode, 0, stdout);
+    const document = await readJson(join(weekDirectory, 'weekly-brief.json'));
+    assert.deepEqual(document.sources.find((source: { name: string }) => source.name === 'Work projects'), { name: 'Work projects', status: 'not-read', reason: 'work gatherer: timed out after 30 minutes' });
+    assert.match(stdout, /Work projects: not read \(work gatherer: timed out after 30 minutes\)/);
   });
 });
 

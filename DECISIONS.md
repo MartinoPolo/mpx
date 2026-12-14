@@ -116,6 +116,11 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   latest brief, within the app's longest weekly window. One run audits a bounded number of projects
   and names the rest, and its headless sessions drop API credentials from their environment, so a
   run costs subscription usage only.
+- **Work sessions are judged on the work account.** The weekly brief runs on personal Claude, so
+  `work-projects.mjs` splits its digests and retro excerpts by the launcher rule (a folder under
+  `MPX_WORK` is work) and hands the work part to one headless work Claude session, as the work
+  calendar is read. The personal session reads only that session's judged answer; when it fails,
+  the brief is written and reports the work projects as a gap.
 - **Resolve a session only on verified completion.** `session-triage` marks a closed session
   resolved only through the Alfred control center's HITL routes, so every mark shows on its page
   and Restore takes it back, and only when every known obligation is verified against the default

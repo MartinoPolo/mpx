@@ -99,8 +99,8 @@ export async function precheckCommand(kind) {
  * Asks the app for the next period of `kind` and its window (`brief:next-window`, asked as on `day` when given), creates
  * `$MPX_AI_RETAINED/<kind>-brief/<period>/sources` and keeps the run in the folder's start.json: `calendarDays` are the
  * `calendarDayCount` days after the window's end. With `firstLookBackDays`, `lookBackWindow` is that many days up to the
- * window's end while no earlier period has a document, and later the window with the day before it, which the earlier
- * run saw only in part. Throws with the reason when the app gives no window, and with `oneRunAtATime` when a run of the
+ * window's end while no earlier period has a document, and later the window itself, which starts on the earlier
+ * period's last day. Throws with the reason when the app gives no window, and with `oneRunAtATime` when a run of the
  * period is under way.
  */
 export async function startPeriodBrief(kind, { day, calendarDayCount = 0, firstLookBackDays, oneRunAtATime = false } = {}) {
@@ -129,7 +129,7 @@ export async function startPeriodBrief(kind, { day, calendarDayCount = 0, firstL
     periodDirectory,
     window: { start: window.start, end: window.end },
     calendarDays: daysAfter(window.end, calendarDayCount),
-    ...(firstLookBackDays === undefined ? {} : { lookBackWindow: { start: isFirstPeriod ? shiftDay(window.end, 1 - firstLookBackDays) : shiftDay(window.start, -1), end: window.end } }),
+    ...(firstLookBackDays === undefined ? {} : { lookBackWindow: { start: isFirstPeriod ? shiftDay(window.end, 1 - firstLookBackDays) : window.start, end: window.end } }),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     startedAt: localIso(new Date()),
   };

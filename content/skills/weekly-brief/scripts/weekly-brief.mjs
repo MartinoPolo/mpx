@@ -2,8 +2,9 @@
 // Writes <week>/weekly-brief.json, the document the Alfred control center serves for the week: next week's calendar
 // from the calendar gatherers' sources/personal.json and work.json, and the Agents chapter: the change summaries and the
 // week's repeated failures from weekly-brief.judgement.json, which also assigns the calendars and holds the narration,
-// and the review inbox's pending findings in the chapter's three lists (retro, unfinished, forgotten). A finding decided
-// in an earlier week's brief is first recorded in the inbox, so it does not return. Once the document is written, reads
+// merged with the work session's judged failures (sources/work-projects/work.json), and the review inbox's pending
+// findings in the chapter's three lists (retro, unfinished, forgotten). A finding decided in an earlier week's brief is
+// first recorded in the inbox, so it does not return. Once the document is written, reads
 // the week's agent changes the core counts into sources/served.json, rewrites the document with them and checks it with
 // the app's validator. Prints the changes without a summary, the findings, the problems, the validator's report and a
 // summary line, and keeps the same report in weekly-brief.log. Exit code 2 when the document is invalid or could not be
@@ -13,6 +14,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { importMorningBrief } from './morning-brief.mjs';
 import { reviewInbox } from './review-inbox.mjs';
+import { WORK_RESULT_FILE } from './work-projects.mjs';
 
 const { validateBrief } = await importMorningBrief('alfred-app.mjs');
 const { briefItemId } = await importMorningBrief('brief-id.mjs');
@@ -28,6 +30,7 @@ const SERVED_READS = { 'agent-changes': 'agent-changes' };
 const RETRO_SIGNALS_FILE = join('sources', 'retro-signals.json');
 const AGREED_POINTS_INDEX_FILE = join('sources', 'agreed-points', 'index.json');
 const SHORT_LENGTH = 60;
+const MAX_RETRO_FINDINGS = 5;
 const FIX_ACTION = { kind: 'action', label: 'Run the fix', icon: 'play' };
 const BUILD_ACTION = { kind: 'action', label: 'Build it', icon: 'play' };
 const SEEN = { kind: 'seen' };
@@ -68,6 +71,8 @@ const personal = gathererResult(await readPeriodJson(join(weekDirectory, 'source
 const work = gathererResult(await readPeriodJson(join(weekDirectory, 'sources', 'work.json'), problems), 'Work calendar');
 const retroSignals = await readPeriodJson(join(weekDirectory, RETRO_SIGNALS_FILE), problems);
 const agreedPoints = await readPeriodJson(join(weekDirectory, AGREED_POINTS_INDEX_FILE), problems);
+const workProjects = await readPeriodJson(join(weekDirectory, WORK_RESULT_FILE), problems);
+const workData = workProjects?.status === 'ok' ? (workProjects.data ?? {}) : null;
 const vaultDirectory = process.env.MPX_OBSIDIAN_VAULT;
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
@@ -94,6 +99,13 @@ function retroSource() {
 function agreedPointsSource() {
   const name = 'Agreed points';
   if (!agreedPoints) return { name, status: 'not-read', reason: 'brief:agreed-points wrote no sources/agreed-points/index.json.' };
+  return { name, status: 'read', reason: null };
+}
+
+function workProjectsSource() {
+  const name = 'Work projects';
+  if (!workProjects) return { name, status: 'not-read', reason: 'The work session left no sources/work-projects/work.json.' };
+  if (!workData) return { name, status: 'not-read', reason: workProjects.reason ?? 'The work session failed.' };
   return { name, status: 'read', reason: null };
 }
 
@@ -139,11 +151,16 @@ async function taskOption(task, label, title, chapterProblems) {
   return [{ kind: 'task', title: text(task.title) || title, destination, priority }];
 }
 
-// The week's repeated failures as judged. A failure's signature names it across rebuilds.
+// The week's repeated failures as judged, the work session's merged in, the costliest kept. A failure's signature names it
+// across rebuilds.
 async function judgedRetroOf(chapterProblems) {
   const findings = new Map();
-  for (const finding of Array.isArray(judgement.retro) ? judgement.retro : []) await addFinding(findings, finding, chapterProblems);
-  return [...findings.values()];
+  const judged = [judgement.retro, workData?.retro].flatMap((list) => (Array.isArray(list) ? list : []));
+  for (const finding of judged) await addFinding(findings, finding, chapterProblems);
+  const costliestFirst = [...findings.values()].sort((first, second) => (second.minutesLost ?? 0) - (first.minutesLost ?? 0));
+  const cut = costliestFirst.slice(MAX_RETRO_FINDINGS);
+  if (cut.length) chapterProblems.push(`More than ${MAX_RETRO_FINDINGS} retro findings; left out the least costly: ${cut.map((finding) => `"${finding.title}"`).join(', ')}.`);
+  return costliestFirst.slice(0, MAX_RETRO_FINDINGS);
 }
 
 async function addFinding(findings, finding, chapterProblems) {
@@ -303,6 +320,7 @@ async function documentOf(served, chapterProblems) {
       servedSource('Agent changes', served),
       retroSource(),
       agreedPointsSource(),
+      workProjectsSource(),
       inbox.source,
     ],
     chapters,
@@ -329,11 +347,16 @@ const findingLines = (kind) => document.chapters.agents[kind].map((finding) => `
 const inboxLine = inbox.source.status === 'read'
   ? `${INBOX_LISTS.map((list) => `${inbox.lists[list.kind].length} ${list.kind}`).join(', ')} pending; ${inbox.recorded} decided in earlier briefs recorded`
   : `not read (${inbox.source.reason})`;
+const listOf = (values) => texts(values).join(', ') || 'none';
+const workLine = workData
+  ? `audited ${listOf(workData.audited)}; left out ${listOf(workData.leftOut)}; gaps: ${listOf(workData.gaps)}; problems: ${listOf(workData.problems)}`
+  : `not read (${workProjectsSource().reason})`;
 const report = [
   `Wrote ${documentPath} for ${run.period} (${run.window.start} to ${run.window.end})`,
   `Calendar days: ${run.calendarDays.join(', ')}; ${document.sources.slice(0, 2).map((source) => `${source.name} ${source.status === 'read' ? 'read' : `not read (${source.reason})`}`).join('; ')}`,
   `Retro signals: ${retroSignals ? join(weekDirectory, RETRO_SIGNALS_FILE) : 'none; run brief:retro-signals'}`,
   `Agreed points: ${agreedPoints ? join(weekDirectory, AGREED_POINTS_INDEX_FILE) : 'none; run brief:agreed-points'}`,
+  `Work projects: ${workLine}`,
   `Changes without a summary (the core's rows are in ${join(weekDirectory, SERVED_FILE)}):\n${changeLines.join('\n') || '  none'}`,
   `Review inbox: ${inboxLine}`,
   ...INBOX_LISTS.map((list) => `${list.kind[0].toUpperCase()}${list.kind.slice(1)} findings:\n${findingLines(list.kind).join('\n') || '  none'}`),

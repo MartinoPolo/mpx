@@ -9,9 +9,12 @@ export const GMAIL_READ_TOOLS = ['search_threads', 'get_thread', 'get_message', 
 export const SLACK_READ_TOOLS = ['search_public_and_private', 'search_public', 'search_channels', 'search_users', 'read_channel', 'read_thread',
   'read_user_profile', 'list_user_channels', 'get_reactions'].map((tool) => `mcp__claude_ai_Slack__slack_${tool}`);
 
-/** Runs `account`'s gatherer from `cwd` and resolves `[account, status, detail]` once its source file is written. */
-export async function runGatherer({ account, tools, prompt, cwd, sourcesDirectory, timeoutMilliseconds }) {
-  const outcome = await runHeadless({ account, tools, prompt, cwd, timeoutMilliseconds });
+/**
+ * Runs `account`'s gatherer from `cwd` and resolves `[account, status, detail]` once its source file is written.
+ * `settingsPath` adds a settings file, such as permission rules narrower than whole tools.
+ */
+export async function runGatherer({ account, tools, prompt, cwd, sourcesDirectory, timeoutMilliseconds, settingsPath }) {
+  const outcome = await runHeadless({ account, tools, prompt, cwd, timeoutMilliseconds, settingsPath });
   const { durationMilliseconds } = outcome;
   await writeFile(join(sourcesDirectory, `${account}.log`), sessionLog(outcome));
   let record;
