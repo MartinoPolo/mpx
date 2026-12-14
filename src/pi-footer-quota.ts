@@ -3,7 +3,7 @@ import { parseFooterQuota } from './pi-footer-data.js';
 import type { FooterQuotaWindow } from './pi-footer.js';
 
 const USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
-const PROVIDER = 'openai-codex';
+export const QUOTA_PROVIDER = 'openai-codex';
 const AUTH_CLAIM = 'https://api.openai.com/auth';
 const DEADLINE_MS = 5_000;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -107,7 +107,7 @@ export async function requestFooterQuota(
     else controller.signal.addEventListener('abort', rejectAbort, { once: true });
   });
   try {
-    const token = await Promise.race([context.modelRegistry.getApiKeyForProvider(PROVIDER), aborted]);
+    const token = await Promise.race([context.modelRegistry.getApiKeyForProvider(QUOTA_PROVIDER), aborted]);
     if (controller.signal.aborted || typeof token !== 'string') return undefined;
     const accountId = accountIdFromToken(token);
     if (!accountId || controller.signal.aborted) return undefined;

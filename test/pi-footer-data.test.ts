@@ -17,8 +17,8 @@ test('quota uses response headers only and validates percentages and reset units
     'x-codex-secondary-window-minutes': '10080',
     'x-codex-secondary-reset-at': String(now + 500_000),
   }, now), [
-    { label: '5h', usedPercent: 42.5, resetAt: now + 120_000 },
-    { label: '7d', usedPercent: 18, resetAt: now + 500_000 },
+    { label: '5h', windowMinutes: 300, usedPercent: 42.5, resetAt: now + 120_000 },
+    { label: '7d', windowMinutes: 10_080, usedPercent: 18, resetAt: now + 500_000 },
   ]);
   for (const value of ['', 'NaN', '-1', 'Infinity', '101']) {
     assert.equal(parseFooterQuota({ 'x-codex-primary-used-percent': value }, now), undefined);

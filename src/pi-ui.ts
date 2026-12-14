@@ -48,6 +48,7 @@ export interface PiUiOptions {
   environment?: Readonly<Record<string, string | undefined>>;
   readCompactionSettings?: typeof import('./pi-footer-settings.js').readFooterCompactionSettings;
   requestQuota?: typeof import('./pi-footer-quota.js').requestFooterQuota;
+  publishUsage?: typeof import('./pi-usage-file.js').publishPiUsage;
   loadRepository?: (cwd: string) => Promise<FooterRepository>;
   readPeakInputTokens?: (transcriptUrl: string, signal: AbortSignal) => Promise<number | undefined>;
   liveAgentTiming?: ActivityTiming & { now(): number };
@@ -942,6 +943,7 @@ export function registerPiUi(pi: ExtensionAPI, options: PiUiOptions = {}): void 
       footer = createPiFooterComponent(
         pi, currentContext ?? ctx, tui, theme, footerData,
         options.environment ?? process.env, () => [...finished.values()], options.loadRepository, options.readCompactionSettings, options.requestQuota,
+        undefined, options.publishUsage,
       );
       return footer;
     });

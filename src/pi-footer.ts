@@ -55,6 +55,8 @@ export interface FooterCompaction {
 
 export interface FooterQuotaWindow {
   label: string;
+  /** Absent when the source did not report the window length. */
+  windowMinutes?: number;
   usedPercent: number;
   resetAt?: number;
 }
