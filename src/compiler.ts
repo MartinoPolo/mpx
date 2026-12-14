@@ -686,14 +686,7 @@ export async function projectContent(root: string): Promise<Projection[]> {
     const metadata = skillMetadata(parsed.data, directoryName, `content/${skill.relative}`);
     function addSkill(harness: ContentTarget, skillRoot: string): void {
       const outputPath = `${skillRoot}/SKILL.md`;
-      let body = replacePlaceholders(parsed.body, harness, outputPath);
-      if (harness === 'codex' && directoryName === 'instructions-arena') {
-        body = Buffer.concat([Buffer.from(
-          'Codex can prepare local drafts and review exported proposals. Publishing, votes and live updates require ' +
-          'the owning Claude account and ArtifactData. Hand off a scoped file and the requested action only when ' +
-          'authorized. Keep proposals separate from approved edits.\n\n',
-        ), body]);
-      }
+      const body = replacePlaceholders(parsed.body, harness, outputPath);
       add(outputPath, renderMarkdown(nativeSkill(parsed.data, metadata, harness), body));
       const explicitOnly = harness === 'codex' && skillExposure(metadata) === 'explicit-only';
       const policyPath = 'agents/openai.yaml';

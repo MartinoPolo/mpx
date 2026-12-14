@@ -52,7 +52,6 @@ test('native Codex guidance and skills use their own invocation and evidence sur
   const hitl = files.get('dist/codex/skills/mpx-hitl/SKILL.md')!;
   assert.match(hitl, /thread history/);
   assert.match(hitl, /## ❓ Questions/);
-  assert.match(files.get('dist/codex/skills/mpx-instructions-arena/SKILL.md')!, /owning Claude account and ArtifactData/);
 });
 
 test('native Codex skills exclude Claude-only connectors and foreign model routing', async () => {
