@@ -32,7 +32,8 @@ this file lists what is still to build and is deleted when the last line is done
       Then `session-triage` drops its handling of parked sessions.
 - [ ] The automatic weekly brief:
       [alfred-control-center#274](https://github.com/MartinoPolo/alfred-control-center/issues/274).
-      Waits for the owner's schedule and account.
+      The skill guards its runs and the Orca automation `Weekly brief` carries the precheck; it
+      stays disabled until the owner names the schedule and account.
 - [ ] The shared session launcher:
       [alfred-control-center#275](https://github.com/MartinoPolo/alfred-control-center/issues/275).
       Then `retro` and `session-triage` start their sessions through it.

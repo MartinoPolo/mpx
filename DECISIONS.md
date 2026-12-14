@@ -109,6 +109,13 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   processed for a finding is recorded in the inbox at the next build, so the brief, a voice review
   and the skills share one state. Only a retro finding the inbox recommends carries a suggested
   choice.
+- **A scheduled weekly brief is bounded by the skill, not by the scheduler.** `start.mjs` refuses a
+  second run of a week while one is under way, and the schedule's precheck (`precheck.mjs`) also
+  skips the day a run already wrote its document; a run started by hand is never asked, since it
+  replaces the week's document on purpose. A missed week is not rerun: the next window follows the
+  latest brief, within the app's longest weekly window. One run audits a bounded number of projects
+  and names the rest, and its headless sessions drop API credentials from their environment, so a
+  run costs subscription usage only.
 - **Resolve a session only on verified completion.** `session-triage` marks a closed session
   resolved only through the Alfred control center's HITL routes, so every mark shows on its page
   and Restore takes it back, and only when every known obligation is verified against the default

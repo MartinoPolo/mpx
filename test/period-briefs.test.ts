@@ -7,12 +7,14 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize, resolve } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 const weeklyScripts = resolve('content/skills/weekly-brief/scripts');
 const monthlyScripts = resolve('content/skills/monthly-brief/scripts');
 const idScript = resolve('content/skills/morning-brief/scripts/brief-id.mjs');
+const headlessScript = resolve('content/skills/morning-brief/scripts/headless.mjs');
 const inboxScript = resolve('content/skills/weekly-brief/scripts/review-inbox.mjs');
 const REAL_APP_DIRECTORY = process.env.MPX_PROJECTS ? join(process.env.MPX_PROJECTS, 'alfred-control-center') : '';
 const appSkip = !existsSync(join(REAL_APP_DIRECTORY, 'package.json')) && 'the alfred-control-center repository is not checked out';
@@ -202,9 +204,73 @@ test('the weekly look-back window is one week until an earlier weekly brief exis
     assert.deepEqual(firstRun.lookBackWindow, { start: shiftDay(firstRun.window.end, -6), end: firstRun.window.end });
 
     await writeJson(join(fixture.retained, 'weekly-brief', '2026-W47', 'weekly-brief.json'), { kind: 'weekly' });
+    assert.equal((await runScript(fixture, join(weeklyScripts, 'start.mjs'), ['--done', firstRun.periodDirectory])).exitCode, 0);
     const laterRun = await readJson(join(await startWeek(fixture), 'start.json'));
-    assert.deepEqual(laterRun.lookBackWindow, laterRun.window);
+    assert.deepEqual(laterRun.lookBackWindow, { start: shiftDay(laterRun.window.start, -1), end: laterRun.window.end }, 'with the day the earlier run saw only in part');
   });
+});
+
+test('one weekly run at a time: a second start is refused until the first is done or abandoned', async () => {
+  await withFixture(async (fixture) => {
+    const start = join(weeklyScripts, 'start.mjs');
+    const weekDirectory = await startWeek(fixture);
+    const firstRun = await readJson(join(weekDirectory, 'start.json'));
+
+    const second = await runScript(fixture, start, ['--day', '2026-11-27']);
+    assert.equal(second.exitCode, 3);
+    assert.match(second.stdout, /A weekly brief run for 2026-W48 started at \S+ and has not finished; nothing started\./);
+    assert.deepEqual(await readJson(join(weekDirectory, 'start.json')), firstRun, 'the refused start leaves the run as it was');
+
+    const done = await runScript(fixture, start, ['--done', weekDirectory]);
+    assert.equal(done.exitCode, 0, done.stdout);
+    assert.deepEqual({ ...JSON.parse(done.stdout), finishedAt: undefined }, { ...firstRun, finishedAt: undefined });
+    assert.ok(JSON.parse(done.stdout).finishedAt);
+    const afterDone = await readJson(join(await startWeek(fixture), 'start.json'));
+    assert.equal(afterDone.finishedAt, undefined, 'a new run is under way again');
+
+    await writeJson(join(weekDirectory, 'start.json'), { ...afterDone, startedAt: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString() });
+    await startWeek(fixture);
+
+    assert.equal((await runScript(fixture, start, ['--done', 'relative'])).exitCode, 1, 'the week directory is absolute');
+    assert.equal((await runScript(fixture, join(monthlyScripts, 'start.mjs'))).exitCode, 0);
+    assert.equal((await runScript(fixture, join(monthlyScripts, 'start.mjs'))).exitCode, 0, 'the monthly brief has no such guard');
+  });
+});
+
+test('the weekly schedule is skipped while a run is under way and on the day a run wrote its document', async () => {
+  await withFixture(async (fixture) => {
+    const precheck = join(weeklyScripts, 'precheck.mjs');
+    const start = join(weeklyScripts, 'start.mjs');
+    assert.equal((await runScript(fixture, precheck)).exitCode, 0, 'no run yet');
+
+    const weekDirectory = await startWeek(fixture);
+    const underWay = await runScript(fixture, precheck);
+    assert.equal(underWay.exitCode, 1);
+    assert.match(underWay.stdout, /No scheduled run: the weekly brief run for 2026-W48 started at \S+ has not finished\./);
+
+    assert.equal((await runScript(fixture, start, ['--done', weekDirectory])).exitCode, 0);
+    await writeJson(join(weekDirectory, 'weekly-brief.json'), { kind: 'weekly' });
+    assert.equal((await runScript(fixture, precheck)).exitCode, 0, 'a document of an earlier day does not hold the schedule');
+
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const finished = await readJson(join(weekDirectory, 'start.json'));
+    await writeJson(join(weekDirectory, 'start.json'), { ...finished, window: { start: shiftDay(today, -6), end: today } });
+    const generatedToday = await runScript(fixture, precheck);
+    assert.equal(generatedToday.exitCode, 1);
+    assert.match(generatedToday.stdout, /No scheduled run: the weekly brief for 2026-W48 was already generated today\./);
+
+    await rm(join(weekDirectory, 'weekly-brief.json'));
+    assert.equal((await runScript(fixture, precheck)).exitCode, 0, 'a run that wrote no document is tried again');
+  });
+});
+
+test('a headless session reports to no Orca pane and carries no paid API credential', async () => {
+  const { headlessEnvironment } = await import(pathToFileURL(headlessScript).href);
+  assert.deepEqual(
+    headlessEnvironment({ PATH: '/bin', MPX_AI_RETAINED: '/retained', ORCA_PANE_KEY: 'pane', ANTHROPIC_API_KEY: 'key', ANTHROPIC_AUTH_TOKEN: 'token' }),
+    { PATH: '/bin', MPX_AI_RETAINED: '/retained' },
+  );
 });
 
 test('the weekly document writes next week\'s calendar, the judged changes the core counts and the judged retro findings', async () => {
