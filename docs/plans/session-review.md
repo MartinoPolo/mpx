@@ -34,14 +34,15 @@ this file lists what is still to build and is deleted when the last line is done
       build: the audit's queue of resolved sessions that no audit window reaches, Parked's
       retirement, and the states on the Sessions screen and in the brief. Then `session-triage`
       drops its handling of parked sessions.
-- [ ] The automatic weekly brief:
-      [alfred-control-center#274](https://github.com/MartinoPolo/alfred-control-center/issues/274).
-      The skill guards its runs and the Orca automation `Weekly brief` carries the precheck; it
-      stays disabled until the owner names the schedule and account.
+- [ ] The weekly brief's coverage. The Orca automation `Weekly brief` runs on Mondays on personal
+      Claude. Open: which days a morning run covers, whether a personal run may judge work
+      projects' sessions, and the projects one run leaves out, whose sessions no later window
+      reaches (the same queue as in #273).
 - [ ] The shared session launcher:
       [alfred-control-center#275](https://github.com/MartinoPolo/alfred-control-center/issues/275).
       The core reads five launchers per repository with a pin and the last start, and refuses one
       a repository does not allow. Still to build: the one menu in every place, usage on each
-      choice (the Pi footer has to write its quota to a file first), and Orca launch profiles. Then
-      `retro` and `session-triage` start their sessions through it.
+      choice (the Pi footer publishes its quota in `pi-usage-<account>.json`; the app has to read
+      it), and Orca launch profiles. Then `retro` and `session-triage` start their sessions
+      through it.
 - [ ] A `decision-arena` skill hand-over of the inbox, once #265 ships its contract.
