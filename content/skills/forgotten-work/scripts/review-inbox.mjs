@@ -224,15 +224,33 @@ async function addCommand(commandArguments) {
   for (const item of added) console.log(`${item.id} [${item.class}] ${item.title}`);
 }
 
+/** The findings of one project, or of every project that has any, each project's in the order a list shows them. */
+export async function findingsOf({ project, kind, status = 'pending' } = {}) {
+  return (await storedProjects(project)).map((stored) => ({
+    project: stored.project,
+    items: stored.items.filter((item) => (status === 'all' || item.status === status) && (!kind || item.kind === kind)).sort(listOrder),
+  })).filter((stored) => stored.items.length > 0);
+}
+
+/** Records one decision on findings of a project and answers the project's name as stored and what still waits. */
+export async function decideFindings(project, ids, decision, { action, note } = {}) {
+  const stored = await readProject(project);
+  const unknown = ids.filter((id) => !stored.items.some((item) => item.id === id));
+  if (unknown.length > 0) throw new InboxFailure(`${stored.project} has no finding ${unknown.join(', ')}.`);
+  for (const item of stored.items.filter((candidate) => ids.includes(candidate.id))) {
+    item.status = STATUS_AFTER[decision];
+    item.decision = { decision, at: new Date().toISOString(), ...(action ? { action } : {}), ...(note ? { note } : {}) };
+  }
+  await writeProject(stored);
+  return { project: stored.project, pending: stored.items.filter((item) => item.status === 'pending').length };
+}
+
 async function listCommand(commandArguments) {
   const options = readOptions(commandArguments, ['project', 'kind', 'status'], ['json']);
   const status = options.status ?? 'pending';
   if (status !== 'all' && !STATUSES.includes(status)) throw new UsageError(`--status is ${STATUSES.join(', ')} or all, not "${status}".`);
   if (options.kind && !KIND_LETTER[options.kind]) throw new UsageError(`--kind is retro, unfinished or forgotten, not "${options.kind}".`);
-  const projects = (await storedProjects(options.project)).map((stored) => ({
-    project: stored.project,
-    items: stored.items.filter((item) => (status === 'all' || item.status === status) && (!options.kind || item.kind === options.kind)).sort(listOrder),
-  })).filter((stored) => stored.items.length > 0);
+  const projects = await findingsOf({ project: options.project, kind: options.kind, status });
   if (options.json) {
     console.log(JSON.stringify(projects, null, 1));
     return;
@@ -252,16 +270,9 @@ async function decideCommand(commandArguments) {
   required(options, ['project', 'ids', 'decision']);
   const status = STATUS_AFTER[options.decision];
   if (!status) throw new UsageError(`--decision is approve, dismiss, done or reopen, not "${options.decision}".`);
-  const stored = await readProject(options.project);
   const ids = options.ids.split(',').map((id) => id.trim()).filter(Boolean);
-  const unknown = ids.filter((id) => !stored.items.some((item) => item.id === id));
-  if (unknown.length > 0) throw new InboxFailure(`${stored.project} has no finding ${unknown.join(', ')}.`);
-  for (const item of stored.items.filter((candidate) => ids.includes(candidate.id))) {
-    item.status = status;
-    item.decision = { decision: options.decision, at: new Date().toISOString(), ...(options.action ? { action: options.action } : {}), ...(options.note ? { note: options.note } : {}) };
-  }
-  await writeProject(stored);
-  console.log(`${stored.project}: ${ids.length} ${status}; ${stored.items.filter((item) => item.status === 'pending').length} pending.`);
+  const { project, pending } = await decideFindings(options.project, ids, options.decision, { action: options.action, note: options.note });
+  console.log(`${project}: ${ids.length} ${status}; ${pending} pending.`);
 }
 
 async function readIndexProject(indexFile, project) {

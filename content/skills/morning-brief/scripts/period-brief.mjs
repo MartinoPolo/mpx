@@ -32,9 +32,10 @@ function daysAfter(day, count) {
   return Array.from({ length: count }, (_, index) => shiftDay(day, index + 1));
 }
 
-async function hasEarlierDocument(kindDirectory, kind, period) {
+/** The periods before `period` that have a document of `kind` in `kindDirectory`, oldest first. */
+export async function earlierDocumentPeriods(kindDirectory, kind, period) {
   const names = await readdir(kindDirectory).catch(() => []);
-  return names.some((name) => PERIOD_PATTERN.test(name) && name < period && existsSync(join(kindDirectory, name, documentFileOf(kind))));
+  return names.filter((name) => PERIOD_PATTERN.test(name) && name < period && existsSync(join(kindDirectory, name, documentFileOf(kind)))).sort();
 }
 
 /**
@@ -61,7 +62,7 @@ export async function startPeriodBrief(kind, { day, calendarDayCount = 0, firstL
   const kindDirectory = join(retainedRoot, `${kind}-brief`);
   const periodDirectory = join(kindDirectory, period);
   await mkdir(join(periodDirectory, 'sources'), { recursive: true });
-  const isFirstPeriod = firstLookBackDays !== undefined && !(await hasEarlierDocument(kindDirectory, kind, period));
+  const isFirstPeriod = firstLookBackDays !== undefined && (await earlierDocumentPeriods(kindDirectory, kind, period)).length === 0;
   const run = {
     kind,
     period,
@@ -141,8 +142,16 @@ export async function writePeriodDocument(run, { sources, chapters }) {
   return writeSourceFile(periodDocumentPath(run), document);
 }
 
-function coreAddress() {
-  return `http://127.0.0.1:${process.env.ALFRED_PORT || DEFAULT_CORE_PORT}`;
+/** One answer of the app's core by its path: `read` with the `answer`, or `not-read` with the reason. */
+export async function readCore(path) {
+  const address = `http://127.0.0.1:${process.env.ALFRED_PORT || DEFAULT_CORE_PORT}${path}`;
+  try {
+    const response = await fetch(address, { signal: AbortSignal.timeout(CORE_TIMEOUT_MILLISECONDS) });
+    if (!response.ok) return { status: 'not-read', reason: `${address} answered ${response.status}` };
+    return { status: 'read', answer: await response.json() };
+  } catch (error) {
+    return { status: 'not-read', reason: `${address} did not answer: ${error.cause?.code ?? error.cause?.message ?? error.message}` };
+  }
 }
 
 /**
@@ -150,17 +159,8 @@ function coreAddress() {
  * document's own answer), into sources/served.json: each `read` with its `answer` or `not-read` with its reason.
  */
 export async function readServedChapters(run, reads) {
-  const periodRoute = `${coreAddress()}/api/${run.kind}-brief/${encodeURIComponent(run.period)}`;
-  const answers = await Promise.all(Object.entries(reads).map(async ([name, path]) => {
-    const address = path ? `${periodRoute}/${path}` : periodRoute;
-    try {
-      const response = await fetch(address, { signal: AbortSignal.timeout(CORE_TIMEOUT_MILLISECONDS) });
-      if (!response.ok) return [name, { status: 'not-read', reason: `${address} answered ${response.status}` }];
-      return [name, { status: 'read', answer: await response.json() }];
-    } catch (error) {
-      return [name, { status: 'not-read', reason: `${address} did not answer: ${error.cause?.code ?? error.cause?.message ?? error.message}` }];
-    }
-  }));
+  const periodRoute = `/api/${run.kind}-brief/${encodeURIComponent(run.period)}`;
+  const answers = await Promise.all(Object.entries(reads).map(async ([name, path]) => [name, await readCore(path ? `${periodRoute}/${path}` : periodRoute)]));
   return writeSourceFile(join(run.periodDirectory, SERVED_FILE), { readAt: localIso(new Date()), chapters: Object.fromEntries(answers) });
 }
 

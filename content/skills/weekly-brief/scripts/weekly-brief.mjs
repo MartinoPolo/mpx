@@ -1,23 +1,26 @@
 #!/usr/bin/env node
 // Writes <week>/weekly-brief.json, the document the Alfred control center serves for the week: next week's calendar
-// from the calendar gatherers' sources/personal.json and work.json, and the Agents chapter's change summaries and retro
-// findings, the repeated failures and the forgotten points, from weekly-brief.judgement.json, which also assigns the
-// calendars and holds the narration. Once the document
-// is written, reads the week's agent changes the core counts into sources/served.json, rewrites the document with them
-// and checks it with the app's validator. Prints the changes without a summary, the retro findings, the problems, the
-// validator's report and a summary line, and keeps the same report in weekly-brief.log. Exit code 2 when the document
-// is invalid or could not be validated.
+// from the calendar gatherers' sources/personal.json and work.json, and the Agents chapter: the change summaries and the
+// week's repeated failures from weekly-brief.judgement.json, which also assigns the calendars and holds the narration,
+// and the review inbox's pending findings in the chapter's three lists (retro, unfinished, forgotten). A finding decided
+// in an earlier week's brief is first recorded in the inbox, so it does not return. Once the document is written, reads
+// the week's agent changes the core counts into sources/served.json, rewrites the document with them and checks it with
+// the app's validator. Prints the changes without a summary, the findings, the problems, the validator's report and a
+// summary line, and keeps the same report in weekly-brief.log. Exit code 2 when the document is invalid or could not be
+// validated.
 // Usage: weekly-brief.mjs <absolute week directory>
 import { readFile, writeFile } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { importMorningBrief } from './morning-brief.mjs';
+import { reviewInbox } from './review-inbox.mjs';
 
 const { validateBrief } = await importMorningBrief('alfred-app.mjs');
 const { briefItemId } = await importMorningBrief('brief-id.mjs');
 const { calendarSchedule } = await importMorningBrief('calendar-schedule.mjs');
 const { readNote } = await importMorningBrief('note-lines.mjs');
 const {
-  judgementFileOf, periodDocumentPath, periodNarration, readPeriodJson, readPeriodStart, readServedChapters, SERVED_FILE, servedSource, writePeriodDocument,
+  earlierDocumentPeriods, judgementFileOf, periodDocumentPath, periodNarration, readCore, readPeriodJson, readPeriodStart, readServedChapters, SERVED_FILE, servedSource,
+  writePeriodDocument,
 } = await importMorningBrief('period-brief.mjs');
 
 const KIND = 'weekly';
@@ -29,6 +32,22 @@ const FIX_ACTION = { kind: 'action', label: 'Run the fix', icon: 'play' };
 const BUILD_ACTION = { kind: 'action', label: 'Build it', icon: 'play' };
 const SEEN = { kind: 'seen' };
 const NARRATED_CHAPTERS = ['calendar', 'agents'];
+const LOG_TAIL_LINES = 6;
+// A finding decided in a brief is recorded in the inbox at the next build; a missed week is caught up this far back.
+const DECISION_WEEKS = 4;
+// A decision the core carried out or handed to its session can no longer be undone in the brief.
+const SETTLED_STATES = ['done', 'handed-over'];
+const INBOX_DECISION_OF = { seen: 'dismiss', action: 'approve', task: 'approve' };
+// The Agents chapter's lists of the review inbox's pending findings. An unfinished point offers no session here: it is
+// resumed in its own session, account and harness, which the unfinished-work skill does on an approved batch.
+const INBOX_LISTS = [
+  { kind: 'retro', becauseFields: ['Change'], logFields: ['Evidence', 'Cost'], sessionOf: retroSession, titleOf: (project, finding) => finding.title },
+  { kind: 'unfinished', becauseFields: ['Evidence'], logFields: ['Session', 'Agreed'], sessionOf: () => null, titleOf: projectTitle },
+  {
+    kind: 'forgotten', becauseFields: ['Why it looks unbuilt', 'Why it looks partial', 'Why it looks unclear', 'Missing part'], logFields: ['Session', 'Agreed'],
+    sessionOf: forgottenSession, titleOf: projectTitle,
+  },
+];
 
 const [weekDirectory, ...extraArguments] = process.argv.slice(2);
 if (!weekDirectory || !isAbsolute(weekDirectory) || extraArguments.length > 0) {
@@ -78,27 +97,6 @@ function agreedPointsSource() {
   return { name, status: 'read', reason: null };
 }
 
-// The retro tab's two kinds of finding. A failure's signature names it across rebuilds; a forgotten point is named by
-// its project and point, and its session builds the point in that project.
-const FINDING_KINDS = [
-  {
-    label: 'Retro finding',
-    naming: 'title or signature',
-    entries: () => judgement.retro,
-    signatureOf: (finding) => text(finding?.signature),
-    fixProjectOf: (finding) => text(finding.fix?.projectName),
-    action: FIX_ACTION,
-  },
-  {
-    label: 'Forgotten point',
-    naming: 'title, project or point',
-    entries: () => judgement.forgotten,
-    signatureOf: (finding) => (text(finding?.project) && text(finding?.point) ? `forgotten ${text(finding.project)}: ${text(finding.point)}` : ''),
-    fixProjectOf: (finding) => text(finding.fix?.projectName) || text(finding.project),
-    action: BUILD_ACTION,
-  },
-];
-
 // The judged summary of each change the core counts; without the core's changes, every judged one is kept.
 function changesOf(changeRows, chapterProblems) {
   const summaries = judgement.changes ?? {};
@@ -141,20 +139,19 @@ async function taskOption(task, label, title, chapterProblems) {
   return [{ kind: 'task', title: text(task.title) || title, destination, priority }];
 }
 
-async function retroOf(chapterProblems) {
+// The week's repeated failures as judged. A failure's signature names it across rebuilds.
+async function judgedRetroOf(chapterProblems) {
   const findings = new Map();
-  for (const findingKind of FINDING_KINDS) {
-    const entries = findingKind.entries();
-    for (const finding of Array.isArray(entries) ? entries : []) await addFinding(findings, findingKind, finding, chapterProblems);
-  }
+  for (const finding of Array.isArray(judgement.retro) ? judgement.retro : []) await addFinding(findings, finding, chapterProblems);
   return [...findings.values()];
 }
 
-async function addFinding(findings, { label, naming, signatureOf, fixProjectOf, action }, finding, chapterProblems) {
+async function addFinding(findings, finding, chapterProblems) {
+  const label = 'Retro finding';
   const title = text(finding?.title);
-  const signature = signatureOf(finding);
+  const signature = text(finding?.signature);
   if (!title || !signature) {
-    chapterProblems.push(`A ${label.toLowerCase()} has no ${naming}; left out: ${JSON.stringify(finding)?.slice(0, SHORT_LENGTH)}.`);
+    chapterProblems.push(`A retro finding has no title or signature; left out: ${JSON.stringify(finding)?.slice(0, SHORT_LENGTH)}.`);
     return;
   }
   const id = briefItemId('retro', signature);
@@ -162,11 +159,11 @@ async function addFinding(findings, { label, naming, signatureOf, fixProjectOf, 
     chapterProblems.push(`${label} "${title}" repeats the signature of "${findings.get(id).title}"; left out.`);
     return;
   }
-  const fixProject = fixProjectOf(finding);
+  const fixProject = text(finding.fix?.projectName);
   const fixPrompt = text(finding.fix?.prompt);
   if (finding.fix && (!fixProject || !fixPrompt)) chapterProblems.push(`${label} "${title}" has a fix without a projectName and prompt; the fix is left out.`);
   const options = [
-    ...(fixProject && fixPrompt ? [{ ...action, execution: { kind: 'session', projectName: fixProject, prompt: fixPrompt } }] : []),
+    ...(fixProject && fixPrompt ? [{ ...FIX_ACTION, execution: { kind: 'session', projectName: fixProject, prompt: fixPrompt } }] : []),
     ...(await taskOption(finding.task, label, title, chapterProblems)),
     SEEN,
   ];
@@ -184,10 +181,99 @@ async function addFinding(findings, { label, naming, signatureOf, fixProjectOf, 
   });
 }
 
+const fieldOf = (finding, name) => text(finding.fields?.[name]);
+const oneLine = (value) => value.replace(/\s+/g, ' ').trim();
+
+function projectTitle(project, finding) {
+  return `${project}: ${finding.title}`;
+}
+
+// A retro finding names the project that repairs it; without one, no session can be offered.
+function retroSession(project, finding) {
+  const owner = fieldOf(finding, 'Owner');
+  const change = fieldOf(finding, 'Change');
+  if (!owner || !change) return null;
+  const verify = fieldOf(finding, 'Verify');
+  const prompt = [
+    `Repair a recurring failure the retro found (review inbox ${finding.id}): ${finding.title}.`,
+    `Change: ${oneLine(change)}`,
+    ...(verify ? [`Verify: ${oneLine(verify)}`] : []),
+    'Check first that it still happens.',
+  ].join('\n');
+  return { ...FIX_ACTION, execution: { kind: 'session', projectName: owner, prompt } };
+}
+
+function forgottenSession(project, finding) {
+  const prompt = [
+    `Build what was agreed and never delivered (review inbox ${finding.id}): ${finding.title}.`,
+    ...['Session', 'Agreed'].filter((name) => fieldOf(finding, name)).map((name) => `${name}: ${oneLine(fieldOf(finding, name))}`),
+    'Check the default branch first: it may be built since.',
+  ].join('\n');
+  return { ...BUILD_ACTION, execution: { kind: 'session', projectName: project, prompt } };
+}
+
+const inboxItemId = (project, finding) => briefItemId(finding.kind, project.toLowerCase(), finding.id);
+
+// The app suggests a choice only for a retro finding the inbox recommends; every other finding waits for its own decision.
+function inboxItem(list, project, finding) {
+  const because = list.becauseFields.map((name) => fieldOf(finding, name)).find(Boolean);
+  const session = list.sessionOf(project, finding);
+  return {
+    id: inboxItemId(project, finding),
+    short: shorten(finding.title),
+    link: null,
+    title: list.titleOf(project, finding),
+    because: because ? oneLine(because) : null,
+    minutesLost: null,
+    file: null,
+    logTail: list.logFields.flatMap((name) => fieldOf(finding, name).split('\n')).map((line) => line.trim()).filter(Boolean).slice(0, LOG_TAIL_LINES),
+    ...(list.kind === 'retro' && finding.recommended !== true ? { recommended: false } : {}),
+    options: [...(session ? [session] : []), SEEN],
+  };
+}
+
+// Records in the inbox what earlier weeks' briefs decided: Seen dismisses a finding, a session or a task approves it.
+async function recordBriefDecisions(pendingByItemId, inboxProblems) {
+  let recorded = 0;
+  const weeks = (await earlierDocumentPeriods(dirname(weekDirectory), KIND, run.period)).slice(-DECISION_WEEKS);
+  for (const week of pendingByItemId.size > 0 ? weeks : []) {
+    const read = await readCore(`/api/${KIND}-brief/${encodeURIComponent(week)}/decisions`);
+    if (read.status !== 'read') {
+      inboxProblems.push(`The decisions of ${week} were not read (${read.reason}); a finding decided there shows again.`);
+      continue;
+    }
+    for (const decision of Array.isArray(read.answer?.decisions) ? read.answer.decisions : []) {
+      const pending = pendingByItemId.get(decision.itemId);
+      const inboxDecision = INBOX_DECISION_OF[decision.choice?.kind];
+      if (!pending || !inboxDecision || !SETTLED_STATES.includes(decision.processedState)) continue;
+      await reviewInbox.decideFindings(pending.project, [pending.finding.id], inboxDecision, { action: `${decision.choice.kind} in the weekly brief ${week}` });
+      pendingByItemId.delete(decision.itemId);
+      recorded += 1;
+    }
+  }
+  return recorded;
+}
+
+// The inbox's pending findings by list, what blocks work first, after the earlier briefs' decisions are recorded.
+async function inboxFindings(inboxProblems) {
+  const lists = Object.fromEntries(INBOX_LISTS.map((list) => [list.kind, []]));
+  try {
+    const pendingByItemId = new Map((await reviewInbox.findingsOf()).flatMap(({ project, items }) => items.map((finding) => [inboxItemId(project, finding), { project, finding }])));
+    const recorded = await recordBriefDecisions(pendingByItemId, inboxProblems);
+    for (const { project, finding } of [...pendingByItemId.values()].sort((first, second) => reviewInbox.listOrder(first.finding, second.finding))) {
+      const list = INBOX_LISTS.find((candidate) => candidate.kind === finding.kind);
+      if (list) lists[list.kind].push(inboxItem(list, project, finding));
+    }
+    return { lists, recorded, source: { name: 'Review inbox', status: 'read', reason: null } };
+  } catch (error) {
+    return { lists, recorded: 0, source: { name: 'Review inbox', status: 'not-read', reason: error.message } };
+  }
+}
+
 function checkNarrationTargets(chapters, chapterProblems) {
   const targets = {
     calendar: new Set(chapters.calendar.days.map((calendarDay) => calendarDay.date)),
-    agents: new Set([...chapters.agents.changes.map((change) => change.id), ...chapters.agents.retro.map((finding) => finding.id)]),
+    agents: new Set([...chapters.agents.changes.map((change) => change.id), ...INBOX_LISTS.flatMap((list) => chapters.agents[list.kind]).map((finding) => finding.id)]),
   };
   for (const chapterName of NARRATED_CHAPTERS) {
     const unknown = chapters[chapterName].narration.flatMap((sentence) => sentence.targets ?? []).filter((target) => !targets[chapterName].has(target));
@@ -203,7 +289,12 @@ async function documentOf(served, chapterProblems) {
   });
   const chapters = {
     calendar: { narration: periodNarration(judgement, 'calendar', chapterProblems), ...schedule },
-    agents: { narration: periodNarration(judgement, 'agents', chapterProblems), changes: changesOf(servedChanges(served), chapterProblems), retro: await retroOf(chapterProblems) },
+    agents: {
+      narration: periodNarration(judgement, 'agents', chapterProblems),
+      changes: changesOf(servedChanges(served), chapterProblems),
+      ...inbox.lists,
+      retro: [...(await judgedRetroOf(chapterProblems)), ...inbox.lists.retro],
+    },
   };
   checkNarrationTargets(chapters, chapterProblems);
   return {
@@ -212,10 +303,13 @@ async function documentOf(served, chapterProblems) {
       servedSource('Agent changes', served),
       retroSource(),
       agreedPointsSource(),
+      inbox.source,
     ],
     chapters,
   };
 }
+
+const inbox = await inboxFindings(problems);
 
 // The core may serve the week's changes only once its document exists, so the document is written before the read and
 // again after it.
@@ -231,14 +325,18 @@ const unsummarised = (changeRows ?? []).filter((change) => !summarisedIds.has(ch
 const changeLines = changeRows
   ? unsummarised.map((change) => `  ${change.id}  ${change.name}, ${change.state}, +${change.linesAdded} -${change.linesRemoved}`)
   : [`  not read: ${served.chapters['agent-changes'].reason ?? 'the core answered without them'}`];
-const retroLines = document.chapters.agents.retro.map((finding) => `  ${finding.id}  ${finding.title}  [${finding.options.map((option) => option.kind).join(', ')}]`);
+const findingLines = (kind) => document.chapters.agents[kind].map((finding) => `  ${finding.id}  ${finding.title}  [${finding.options.map((option) => option.kind).join(', ')}]`);
+const inboxLine = inbox.source.status === 'read'
+  ? `${INBOX_LISTS.map((list) => `${inbox.lists[list.kind].length} ${list.kind}`).join(', ')} pending; ${inbox.recorded} decided in earlier briefs recorded`
+  : `not read (${inbox.source.reason})`;
 const report = [
   `Wrote ${documentPath} for ${run.period} (${run.window.start} to ${run.window.end})`,
   `Calendar days: ${run.calendarDays.join(', ')}; ${document.sources.slice(0, 2).map((source) => `${source.name} ${source.status === 'read' ? 'read' : `not read (${source.reason})`}`).join('; ')}`,
   `Retro signals: ${retroSignals ? join(weekDirectory, RETRO_SIGNALS_FILE) : 'none; run brief:retro-signals'}`,
   `Agreed points: ${agreedPoints ? join(weekDirectory, AGREED_POINTS_INDEX_FILE) : 'none; run brief:agreed-points'}`,
   `Changes without a summary (the core's rows are in ${join(weekDirectory, SERVED_FILE)}):\n${changeLines.join('\n') || '  none'}`,
-  `Retro findings:\n${retroLines.join('\n') || '  none'}`,
+  `Review inbox: ${inboxLine}`,
+  ...INBOX_LISTS.map((list) => `${list.kind[0].toUpperCase()}${list.kind.slice(1)} findings:\n${findingLines(list.kind).join('\n') || '  none'}`),
   `Problems:\n${problems.map((problem) => `  ${problem}`).join('\n') || '  none'}`,
   validation.report,
   `Summary: ${unsummarised.length} change${unsummarised.length === 1 ? '' : 's'} without a summary; the document is ${validation.valid ? 'valid' : 'not valid'}.`,

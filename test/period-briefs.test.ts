@@ -13,6 +13,7 @@ const exec = promisify(execFile);
 const weeklyScripts = resolve('content/skills/weekly-brief/scripts');
 const monthlyScripts = resolve('content/skills/monthly-brief/scripts');
 const idScript = resolve('content/skills/morning-brief/scripts/brief-id.mjs');
+const inboxScript = resolve('content/skills/weekly-brief/scripts/review-inbox.mjs');
 const REAL_APP_DIRECTORY = process.env.MPX_PROJECTS ? join(process.env.MPX_PROJECTS, 'alfred-control-center') : '';
 const appSkip = !existsSync(join(REAL_APP_DIRECTORY, 'package.json')) && 'the alfred-control-center repository is not checked out';
 
@@ -182,8 +183,8 @@ function calendarSource(calendars: unknown[], events: unknown[]) {
   return { status: 'ok', data: { account: 'me@example.com', calendars, events } };
 }
 
-async function idOf(kind: string, reference: string): Promise<string> {
-  return (await exec(process.execPath, [idScript, kind, reference], { timeout: 20_000 })).stdout.trim();
+async function idOf(kind: string, ...referenceParts: string[]): Promise<string> {
+  return (await exec(process.execPath, [idScript, kind, ...referenceParts], { timeout: 20_000 })).stdout.trim();
 }
 
 test('the weekly start names next week: the seven days after the window', async () => {
@@ -206,7 +207,7 @@ test('the weekly look-back window is one week until an earlier weekly brief exis
   });
 });
 
-test('the weekly document writes next week\'s calendar, the judged changes the core counts and the retro findings', async () => {
+test('the weekly document writes next week\'s calendar, the judged changes the core counts and the judged retro findings', async () => {
   await withFixture(async (fixture) => {
     const weekDirectory = await startWeek(fixture);
     await writeJson(join(weekDirectory, 'sources', 'personal.json'), calendarSource(
@@ -243,16 +244,6 @@ test('the weekly document writes next week\'s calendar, the judged changes the c
         },
         { signature: guardSignature, title: 'The same failure again' },
       ],
-      forgotten: [
-        {
-          project: 'shop', point: 'undo in the cart', title: 'shop: undo in the cart', because: 'No undo handler on the default branch',
-          logTail: ['Cart polish, 2026-11-24', 'add undo to the cart too'],
-          fix: { prompt: 'Build undo in the cart, agreed in the session "Cart polish".' },
-          task: { title: 'Undo in the cart', destination: { notePath: '_Projekty/mpx/mpx.md', heading: 'Tasks' } },
-        },
-        { project: 'shop', title: 'shop: a point without its name' },
-        { project: 'shop', point: 'undo in the cart', title: 'The same point again' },
-      ],
       narration: { agents: [{ text: 'A blocked shell pattern cost the most time.', targets: ['unknown-target'] }] },
     });
     const changeRows = [
@@ -267,7 +258,7 @@ test('the weekly document writes next week\'s calendar, the judged changes the c
     assert.equal(document.kind, 'weekly');
     assert.equal(document.period, '2026-W48');
     assert.deepEqual(document.sources.map((source: { name: string; status: string }) => [source.name, source.status]), [
-      ['Personal calendar', 'read'], ['Work calendar', 'not-read'], ['Agent changes', 'read'], ['Agent transcripts', 'read'], ['Agreed points', 'read'],
+      ['Personal calendar', 'read'], ['Work calendar', 'not-read'], ['Agent changes', 'read'], ['Agent transcripts', 'read'], ['Agreed points', 'read'], ['Review inbox', 'read'],
     ]);
 
     const calendar = document.chapters.calendar;
@@ -281,8 +272,9 @@ test('the weekly document writes next week\'s calendar, the judged changes the c
     assert.match(stdout, /summarises changes the core does not count this week: skill:gone; left out/);
     assert.match(stdout, /Changes without a summary[^\n]*\n {2}default-context {2}Default context, changed, \+2 -0/);
 
-    const [guard, playwright, forgotten] = agents.retro;
-    assert.equal(agents.retro.length, 3, 'the forgotten points follow the failures');
+    const [guard, playwright] = agents.retro;
+    assert.equal(agents.retro.length, 2);
+    assert.deepEqual([agents.unfinished, agents.forgotten], [[], []], 'an empty inbox leaves its lists empty');
     assert.equal(guard.id, await idOf('retro', guardSignature), 'a finding is named by its signature, so a rebuild keeps its decisions');
     assert.deepEqual(guard.options, [
       { kind: 'action', label: 'Run the fix', icon: 'play', execution: { kind: 'session', projectName: 'mpx', prompt: 'Let the Bash guard allow shell arithmetic.' } },
@@ -295,19 +287,120 @@ test('the weekly document writes next week\'s calendar, the judged changes the c
     assert.equal(playwright.minutesLost, null);
     assert.match(stdout, /_Projekty\/mpx\/mpx\.md has no heading "Backlog"; the task is left out/);
     assert.match(stdout, /"The same failure again" repeats the signature/);
-    assert.equal(forgotten.id, await idOf('retro', 'forgotten shop: undo in the cart'), 'a forgotten point is named by its project and point');
-    assert.deepEqual(forgotten.options, [
-      { kind: 'action', label: 'Build it', icon: 'play', execution: { kind: 'session', projectName: 'shop', prompt: 'Build undo in the cart, agreed in the session "Cart polish".' } },
-      { kind: 'task', title: 'Undo in the cart', destination: { notePath: '_Projekty/mpx/mpx.md', heading: 'Tasks' }, priority: null },
-      { kind: 'seen' },
-    ]);
-    assert.equal(forgotten.minutesLost, null);
-    assert.deepEqual(forgotten.logTail, ['Cart polish, 2026-11-24', 'add undo to the cart too']);
-    assert.match(stdout, /A forgotten point has no title, project or point; left out/);
-    assert.match(stdout, /Forgotten point "The same point again" repeats the signature/);
     assert.match(stdout, /agents narration targets nothing on the page: unknown-target/);
     assert.match(stdout, /Summary: 1 change without a summary; the document is valid\.\n?$/);
     assert.deepEqual((await validatorCalls(fixture)).at(-1), ['--kind', 'weekly', documentPath]);
+  });
+});
+
+const INBOX_RETRO_REPORT = `# Retro: shop
+
+### Fix the tool: the guard blocks cleanup, in 3 sessions
+- Evidence: Cart polish (11111111), 11-24: blocked
+- Cost: ten minutes each
+- Owner: mpx
+- Change: allow cleanup under the scratch folder
+- Recommended: yes
+- Verify: the cleanup runs
+
+### Pointer: agents hunt for the port, in 2 sessions
+- Evidence: Cart polish (11111111), 11-25
+- Owner: shop
+- Change: name the port in the instructions
+- Recommended: no, the cost is seconds
+`;
+
+const INBOX_FORGOTTEN_REPORT = `# Forgotten work: shop
+
+### UNBUILT: Undo in the cart
+- Session: Cart polish (11111111, personal), 2026-11-24
+- Agreed: "add undo to the cart too"
+- Why it looks unbuilt: no undo handler on the default branch
+
+### WAITING: Which colour the badge has
+- Session: Cart polish (11111111, personal), 2026-11-25
+- Agreed: "1. Colour" (A. red; B. grey). No answer.
+
+### PARTIAL: The badge hides at zero
+- Session: Zero state (aaaaaaaa, personal), 2026-11-26
+- Agreed: "hide it at zero"
+- Missing part: the phone layout
+`;
+
+const INBOX_UNFINISHED_REPORT = `# Unfinished work: shop
+
+### UNBUILT: Ship the coupon field
+- Session: Coupons (bbbbbbbb, work), 2026-11-20
+- Agreed: "ship it this week"
+- Evidence: the branch has no pull request
+- Resume: \`ccw --resume bbbbbbbb\`
+`;
+
+async function addToInbox(fixture: Fixture, kind: string, report: string): Promise<void> {
+  const reportFile = join(fixture.root, `${kind}.md`);
+  await writeFile(reportFile, report);
+  const added = await runScript(fixture, inboxScript, ['add', '--kind', kind, '--project', 'shop', '--report', reportFile]);
+  assert.equal(added.exitCode, 0, added.stdout);
+}
+
+test('the weekly document lists the review inbox by kind and records what an earlier brief decided', async () => {
+  await withFixture(async (fixture) => {
+    const weekDirectory = await startWeek(fixture);
+    await addToInbox(fixture, 'retro', INBOX_RETRO_REPORT);
+    await addToInbox(fixture, 'forgotten', INBOX_FORGOTTEN_REPORT);
+    await addToInbox(fixture, 'unfinished', INBOX_UNFINISHED_REPORT);
+    const pending: { id: string; title: string }[] = JSON.parse((await runScript(fixture, inboxScript, ['list', '--json'])).stdout)[0].items;
+    const inboxId = (title: string) => pending.find((finding) => finding.title === title)?.id ?? '';
+    const itemId = (kind: string, title: string) => idOf(kind, 'shop', inboxId(title));
+    const settled = { processedState: 'done' };
+
+    await writeJson(join(fixture.retained, 'weekly-brief', '2026-W47', 'weekly-brief.json'), { kind: 'weekly' });
+    await writeJson(join(weekDirectory, 'weekly-brief.judgement.json'), {});
+    const answers = {
+      '/api/weekly-brief/2026-W47/decisions': {
+        decisions: [
+          { itemId: await itemId('forgotten', 'The badge hides at zero'), choice: { kind: 'seen' }, ...settled },
+          { itemId: await itemId('forgotten', 'Undo in the cart'), choice: { kind: 'action' }, processedState: 'not-processed' },
+          { itemId: await itemId('retro', 'agents hunt for the port, in 2 sessions'), choice: { kind: 'task' }, ...settled },
+          { itemId: 'mail-0123456789ab', choice: { kind: 'seen' }, ...settled },
+        ],
+      },
+    };
+    const { exitCode, stdout } = await withCore(answers, (port) => runScript(fixture, join(weeklyScripts, 'weekly-brief.mjs'), [weekDirectory], { ALFRED_PORT: port }));
+    assert.equal(exitCode, 0, stdout);
+    const agents = (await readJson(join(weekDirectory, 'weekly-brief.json'))).chapters.agents;
+
+    assert.deepEqual(agents.forgotten.map((finding: { title: string }) => finding.title), ['shop: Which colour the badge has', 'shop: Undo in the cart'], 'what blocks work comes first; a decision not yet processed leaves its finding');
+    const undo = agents.forgotten[1];
+    assert.equal(undo.id, await itemId('forgotten', 'Undo in the cart'), 'a finding keeps its id across rebuilds');
+    assert.equal(undo.because, 'no undo handler on the default branch');
+    assert.deepEqual(undo.logTail, ['Cart polish (11111111, personal), 2026-11-24', '"add undo to the cart too"']);
+    assert.deepEqual(undo.options.map((option: { kind: string }) => option.kind), ['action', 'seen']);
+    assert.equal(undo.options[0].execution.projectName, 'shop');
+    assert.ok(undo.options[0].execution.prompt.startsWith(`Build what was agreed and never delivered (review inbox ${inboxId('Undo in the cart')}): Undo in the cart.\nSession: Cart polish`), undo.options[0].execution.prompt);
+
+    assert.deepEqual(agents.unfinished.map((finding: { title: string; options: unknown[] }) => [finding.title, finding.options]), [['shop: Ship the coupon field', [{ kind: 'seen' }]]], 'an unfinished point is resumed in its own session, never from the brief');
+
+    assert.equal(agents.retro.length, 1);
+    assert.equal(agents.retro[0].options[0].execution.projectName, 'mpx', 'the owner repairs a retro finding');
+    assert.equal('recommended' in agents.retro[0], false);
+
+    assert.match(stdout, /Review inbox: 1 retro, 1 unfinished, 2 forgotten pending; 2 decided in earlier briefs recorded/);
+    const decided = (await runScript(fixture, inboxScript, ['list', '--status', 'all'])).stdout;
+    assert.match(decided, /The badge hides at zero \(first seen [^)]*, dismissed: seen in the weekly brief 2026-W47\)/);
+    assert.match(decided, /agents hunt for the port, in 2 sessions \(first seen [^)]*, approved: task in the weekly brief 2026-W47\)/);
+  });
+});
+
+test('accept all is kept from a retro finding the inbox does not recommend', async () => {
+  await withFixture(async (fixture) => {
+    const weekDirectory = await startWeek(fixture);
+    await addToInbox(fixture, 'retro', INBOX_RETRO_REPORT);
+    await writeJson(join(weekDirectory, 'weekly-brief.judgement.json'), {});
+    const { exitCode, stdout } = await runScript(fixture, join(weeklyScripts, 'weekly-brief.mjs'), [weekDirectory]);
+    assert.equal(exitCode, 0, stdout);
+    const { retro } = (await readJson(join(weekDirectory, 'weekly-brief.json'))).chapters.agents;
+    assert.deepEqual(retro.map((finding: { recommended?: boolean }) => finding.recommended), [undefined, false]);
   });
 });
 
@@ -319,7 +412,7 @@ test('the weekly document without the core keeps the judged changes and says the
     assert.equal(exitCode, 0, stdout);
     const document = await readJson(join(weekDirectory, 'weekly-brief.json'));
     assert.deepEqual(document.chapters.agents.changes, [{ id: 'skill:commit', overview: 'stages by path', summary: [] }]);
-    assert.deepEqual(document.sources.map((source: { status: string }) => source.status), ['not-read', 'not-read', 'not-read', 'not-read', 'not-read']);
+    assert.deepEqual(document.sources.map((source: { status: string }) => source.status), ['not-read', 'not-read', 'not-read', 'not-read', 'not-read', 'read']);
     assert.match(stdout, /Changes without a summary[^\n]*\n {2}not read: [^\n]*did not answer/);
   });
 });
