@@ -264,7 +264,7 @@ test('collect without a scrap age scraps nothing, reviews every session in bound
     assert.ok(detail.latestAgentMessage.text.endsWith('[cut 500 characters]'));
 
     const oldestReviewed = Date.now() - 70 * DAY_MILLISECONDS - 60_000;
-    assert.deepEqual(await digestCalls(), [['--start', localDay(oldestReviewed), '--end', localDay(Date.now()), '--out', join(runFolder, 'agreed-points')]]);
+    assert.deepEqual(await digestCalls(), [['--start', localDay(oldestReviewed), '--end', localDay(Date.now()), '--out', slashed(join(runFolder, 'agreed-points'))]]);
     assert.match(collected.stdout, /^alpha-1\t12 sessions\t\d+ KB\talpha$/m);
     assert.match(collected.stdout, /^Scrap: none, as no --scrap-days was given \(scrap\.json\)\.$/m);
   });

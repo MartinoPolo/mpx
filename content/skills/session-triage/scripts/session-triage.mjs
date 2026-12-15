@@ -366,7 +366,7 @@ async function digestSessions(runFolder, reviewed, project) {
   const oldest = Math.min(Date.now(), ...reviewed.map((target) => Date.parse(target.summary.lastMessageAt)).filter(Number.isFinite));
   // The digest command names projects as the app does; a project matched only by its repository's folder may differ.
   const appNamesProject = project !== null && reviewed.every((target) => String(target.summary.projectName ?? '').toLowerCase() === project.toLowerCase());
-  const digestArguments = ['--start', localDay(oldest), '--end', localDay(Date.now()), '--out', digestFolder, ...(appNamesProject ? ['--project', project] : [])];
+  const digestArguments = ['--start', localDay(oldest), '--end', localDay(Date.now()), '--out', forwardSlashes(digestFolder), ...(appNamesProject ? ['--project', project] : [])];
   const digestRun = runAppScript('brief:agreed-points', digestArguments, DIGEST_TIMEOUT_MILLISECONDS);
   if (!digestRun.ok) {
     console.log(`Digests skipped: ${digestRun.report}`);
