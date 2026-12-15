@@ -15,6 +15,7 @@ const definitions = new Map<string, { matcher?: string; timeout: number }>([
   ['PostToolUse', { matcher: '^(Write|Edit|MultiEdit|NotebookEdit|apply_patch)$', timeout: 6 }],
   ['SessionStart', { matcher: '^(startup|resume|clear|compact)$', timeout: 15 }],
   ['UserPromptSubmit', { timeout: 15 }],
+  ['Stop', { timeout: 15 }],
 ]);
 
 export async function statIfPresent(file: string) {

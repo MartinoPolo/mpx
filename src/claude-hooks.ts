@@ -13,7 +13,7 @@ export interface ClaudeHookInput extends ClaudeRunEvent { hook_event_name: strin
 export interface ClaudeHookResult { code: number; stdout: string; stderr: string }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Counters the native post-summary footer that says to continue without asking, which would skip open questions.
-export const POST_COMPACTION_RESTART = 'Context was just compacted. Before continuing, re-read the plan, state, and critical files the summary names, and check in-flight work by its IDs. If the summary lists open questions or pending approvals, wait for the user instead of continuing past them.';
+export const POST_COMPACTION_RESTART = 'Context was just compacted. Before continuing, re-read the plan, state, and critical files the summary names, and check in-flight work by its IDs. Continue independent work. Wait only where the user\'s answer or approval is required.';
 /** Claude native context/tool transport. Claude appends PreCompact stdout to the summarizer instructions, after any `/compact` arguments. */
 export async function handleClaudeHook(event: ClaudeHookInput, contentRoot = root, env = process.env, ledgerDirectory = HITL_LEDGER_DIRECTORY, limitResumeDirectory = LIMIT_RESUME_DIRECTORY): Promise<ClaudeHookResult> {
   const result: ClaudeHookResult = { code: 0, stdout: '', stderr: '' };

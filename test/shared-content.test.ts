@@ -46,6 +46,7 @@ test('shared instruction, provider, rule, output-style, and helper closure is ca
     'shared/PROJECT_DOC_TEMPLATES.md',
     'shared/PROJECT_INBOX.md',
     'shared/PROVIDER_ROUTING.md',
+    'shared/RESPONSE.md',
     'shared/RESULT_LINE.md',
     'shared/WRITING_FOR_AGENTS.md',
     'shared/detect-check-scripts.mjs',
@@ -73,6 +74,16 @@ test('shared instruction, provider, rule, output-style, and helper closure is ca
     'projects/sveltekit-paths.md',
   ]);
   assert.deepEqual(await filesBelow(path.join(content, 'output-styles')), ['mpx-terse.md']);
+});
+
+test('Claude and Pi embed the shared response policy once', async () => {
+  const policy = (await readFile(path.join(content, 'instructions/shared/RESPONSE.md'), 'utf8')).trim();
+  const projections = await projectContent(root);
+  for (const target of ['dist/claude/output-styles/mpx-terse.md', 'dist/pi/instructions/pi/APPEND_SYSTEM.md']) {
+    const text = projections.find(projection => projection.path === target)!.content.toString();
+    assert.equal(text.split(policy).length, 2, target);
+    assert.doesNotMatch(text, /## ⏳ Still open|## ℹ️ FYI/);
+  }
 });
 
 test('projections exclude the retired reporting dependency', async () => {

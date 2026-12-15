@@ -48,11 +48,11 @@ test('a wake-up message may stay silent about open items but keeps their session
 test('the message that ends a run accounts for open items by title and closes only what it names', () => withLedger(async directory => {
   await stop(directory, FIRST_SECTION, { inFlight: true });
   assert.equal(await stop(directory, `All done.\n\n${FIRST_SECTION}`), undefined, 'a full restatement stays valid');
-  assert.equal(await stop(directory, 'All done.\n\n# HITL\n\n## ⏳ Still open\n\n1. 🛑 **Scope** (question)\n2. **Name** (question)\n3. **Sign in** (to do)'), undefined);
+  assert.match(await stop(directory, 'All done.\n\n# HITL\n\n## ⏳ Still open\n\n1. 🛑 **Scope** (question)\n2. **Name** (question)\n3. **Sign in** (to do)') ?? '', /in full/);
 
   const dropped = await stop(directory, 'Applied your answers.\n\n# HITL\n\n## ⏳ Still open\n\n2. **Name** (question)\n\nClosed: 1 (A, see PR #3)');
-  assert.match(dropped ?? '', /Not accounted for: 3 "Sign in" \(to do\)\. List each one under Still open/);
-  assert.equal(await stop(directory, '# HITL\n\n## ⏳ Still open\n\n2. **Name** (question)\n\nClosed: 1 (A, see PR #3), 3 (signed in)'), undefined);
+  assert.match(dropped ?? '', /Not accounted for: 3 "Sign in" \(to do\)/);
+  assert.equal(await stop(directory, '# HITL\n\n## ❓ Questions\n\n2. **Name** Which one?\n\nClosed: 1 (A, see PR #3), 3 (signed in)'), undefined);
   assert.match(await promptContext(directory, 'next'), /Open HITL items: 2 "Name" \(question\)\./);
 
   const reused = await stop(directory, '# HITL\n\n## ❓ Questions\n\n1. **Colour:** which one?\n\n2. **Name:** which one?');
@@ -62,25 +62,33 @@ test('the message that ends a run accounts for open items by title and closes on
   assert.equal(await stop(directory, 'Nothing needs you.'), undefined);
 }));
 
-test('the user is shown every open item in full without the agent restating it', () => withLedger(async directory => {
+test('Claude retains the full notice as fallback after a correction attempt', () => withLedger(async directory => {
   const questionsFile = questionsFilePath(transcriptPath(directory));
   assert.deepEqual(await stopOutput(directory, `Two decisions.\n\n${FIRST_SECTION}`), {}, 'items the message writes in full are not shown twice');
   assert.equal(countWaitingItems(transcriptPath(directory)), 3);
 
-  const carried = await stopOutput(directory, 'Scope kept.\n\n# HITL\n\n## ❓ Questions\n\n4. **Voice:** which one?\n\n## ⏳ Still open\n\n2. **Name** (question)\n3. **Sign in** (to do)\n\nClosed: 1 (A)');
+  const carried = await stopOutput(directory, 'Scope kept.\n\n# HITL\n\n## ❓ Questions\n\n4. **Voice:** which one?\n\n## ⏳ Still open\n\n2. **Name** (question)\n3. **Sign in** (to do)\n\nClosed: 1 (A)', { continued: true });
   assert.equal(carried.reason, undefined);
   assert.match(carried.systemMessage ?? '', /^Still waiting for you \(file:\/\/\/.*questions\.md\):\n\n## ❓ Questions\n\n2\. \*\*Name:\*\* which one\?\n\n## 🛠️ To do\n\n3\. \*\*Sign in:\*\* open the page\.$/);
   assert.equal(await readFile(questionsFile, 'utf8'), '# Waiting for you\n\n## ❓ Questions\n\n2. **Name:** which one?\n\n<!-- -->\n\n4. **Voice:** which one?\n\n## 🛠️ To do\n\n3. **Sign in:** open the page.\n');
 
-  const reworded = await stopOutput(directory, '# HITL\n\n## ❓ Questions\n\n2. **Name:** Alfred or Jarvis?\n\n   - **A.** Alfred.\n\n## ⏳ Still open\n\n3. **Sign in** (to do)\n4. **Voice** (question)');
+  const reworded = await stopOutput(directory, '# HITL\n\n## ❓ Questions\n\n2. **Name:** Alfred or Jarvis?\n\n   - **A.** Alfred.\n\n## ⏳ Still open\n\n3. **Sign in** (to do)\n4. **Voice** (question)', { continued: true });
   assert.match(reworded.systemMessage ?? '', /4\. \*\*Voice:\*\* which one\?\n\n## 🛠️ To do\n\n3\. \*\*Sign in:\*\*/);
   assert.doesNotMatch(reworded.systemMessage ?? '', /Alfred/);
   assert.match(await readFile(questionsFile, 'utf8'), /2\. \*\*Name:\*\* Alfred or Jarvis\?\n\n   - \*\*A\.\*\* Alfred\.\n\n<!-- -->\n\n4\./);
-  assert.match(await promptContext(directory, 'next'), /restate one only when its wording changes\. Their full wording is in .*questions\.md\. New HITL items take numbers from 5 up\./);
+  assert.match(await promptContext(directory, 'next'), /Include every outstanding item in full in the final response\. Their full wording is in .*questions\.md\. New HITL items take numbers from 5 up\./);
 
   assert.deepEqual(await stopOutput(directory, 'All answered.\n\n# HITL\n\nClosed: 2 (Alfred), 3 (signed in), 4 (calm)'), {});
   assert.equal(countWaitingItems(transcriptPath(directory)), 0);
   await assert.rejects(readFile(questionsFile, 'utf8'), /ENOENT/);
+}));
+
+test('completion requires no open work and ignores quoted examples', () => withLedger(async directory => {
+  const completion = '🎉🎉🎉 Session complete: nothing waits for you.';
+  assert.match(await stop(directory, completion, { inFlight: true }) ?? '', /nothing remains in flight/);
+  assert.match(await stop(directory, FIRST_SECTION + '\n\n' + completion) ?? '', /nothing requires the user/);
+  assert.equal(await stop(directory, '```\n' + completion + '\n```\n' + FIRST_SECTION), undefined);
+  assert.equal(await stop(directory, '# HITL\n\nClosed: 1 (yes), 2 (chosen), 3 (done)\n\n' + completion), undefined);
 }));
 
 test('a continued stop is never refused twice and keeps unaccounted items open', () => withLedger(async directory => {

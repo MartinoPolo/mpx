@@ -52,8 +52,7 @@ Every decision that depends on how something looks gets a picture or clip. For a
 results to check (for example many fixes of one kind), show a few representative examples, the
 worst case included, and state how many they stand for; never produce one capture per item.
 
-- Link every unreviewed video, image, artifact and mockup the session offered from each open item
-  it informs; one that informs none becomes a review to-do.
+- Link evidence from each item it informs. Put optional previews under 👀 If you want to try.
 - Confirm each file exists and shows the current state. When options compare visually and no single
   comparison exists, compose one, stacked and labelled with the option letters.
 - Make evidence readable on a phone. Embed images or clips in the current chat where supported.
@@ -85,7 +84,7 @@ earlier rounds reused a number, the later item takes the next unused one. Each i
   instead of listing the options.
 - Evidence icons mark only evidence links: 🖼️ image, 🎬 video, 📄 document, 🔶 Claude artifact,
   🎨 mockup; one evidence line per item, no other new icons.
-- Decisions the agent already made go in To do as "check", with the evidence.
+- Recap consequential autonomous decisions under 🧭 Decisions made.
 - Name items dropped as resolved in the `Closed:` line with the answer that closed each.
 
 Done means every candidate is presented or listed as dropped with evidence, every option is written

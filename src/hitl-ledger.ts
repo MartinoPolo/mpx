@@ -28,21 +28,26 @@ const NOTICE_CHARACTER_LIMIT = 9000;
 const normaliseTitle = (title: string) => title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const describe = (item: HitlItem) => `${item.number} "${item.title}" (${item.kind})`;
 
-/** Reads the last `# HITL` section outside code fences, so a quoted example of the format is never taken for the real one. */
-export function parseHitlSection(message: string): HitlSection | undefined {
+function responseLines(message: string): string[] {
   let insideFence = false;
-  let lines: string[] | undefined;
-  for (const line of message.split(/\r?\n/)) {
-    if (FENCE.test(line)) { insideFence = !insideFence; continue; }
-    if (insideFence) continue;
-    if (HITL_HEADING.test(line)) lines = []; else lines?.push(line);
-  }
-  if (!lines) return undefined;
+  return message.split(/\r?\n/).filter(line => {
+    if (FENCE.test(line)) { insideFence = !insideFence; return false; }
+    return !insideFence;
+  });
+}
+
+export function parseHitlSection(message: string): HitlSection | undefined {
+  return parseSection(responseLines(message));
+}
+
+function parseSection(lines: string[]): HitlSection | undefined {
+  const headingIndex = lines.findLastIndex(line => HITL_HEADING.test(line));
+  if (headingIndex < 0) return undefined;
   const section: HitlSection = { fullItems: [], stillOpenItems: [], closedNumbers: [], highestNumber: 0 };
   let kind: HitlItemKind | undefined = HITL_ITEM_KIND.question;
   let isStillOpenPart = false;
   let fullItem: HitlItem | undefined;
-  for (const line of lines) {
+  for (const line of lines.slice(headingIndex + 1)) {
     const heading = PART_HEADING.exec(line);
     if (heading) {
       const name = heading[1] ?? '';
@@ -87,7 +92,10 @@ export function hitlViolations(ledger: HitlLedger, section: HitlSection | undefi
     seen.add(item.number);
   }
   const missing = nothingInFlight ? ledger.openItems.filter(item => !seen.has(item.number) && !closed.has(item.number)) : [];
-  if (missing.length) violations.push(`Not accounted for: ${missing.map(describe).join(', ')}. List each one under Still open, or name it in the \`Closed:\` line with what closed it.`);
+  if (missing.length) violations.push(`Not accounted for: ${missing.map(describe).join(', ')}. Include every outstanding item in full in the final response, or name it in the \`Closed:\` line with what closed it.`);
+  if (nothingInFlight && section?.stillOpenItems.length) {
+    violations.push(`Include every outstanding item in full in the final response. ${section.stillOpenItems.map(describe).join(', ')}.`);
+  }
   return violations;
 }
 
@@ -157,17 +165,22 @@ export async function checkClaudeStop(event: ClaudeRunEvent, directory = HITL_LE
   const file = ledgerFile(event, directory);
   if (!file || typeof event.last_assistant_message !== 'string') return {};
   const ledger = await readLedger(file);
-  const section = parseHitlSection(event.last_assistant_message);
+  const lines = responseLines(event.last_assistant_message);
+  const section = parseSection(lines);
   const nothingInFlight = (event.background_tasks ?? []).length === 0;
+  const updated = applyHitlSection(ledger, section);
   if (!event.stop_hook_active) {
     const violations = hitlViolations(ledger, section, nothingInFlight);
+    const completion = '🎉🎉🎉 Session complete: nothing waits for you.';
+    if ((!nothingInFlight || updated.openItems.length) && lines.some(line => line.trim() === completion)) {
+      violations.push(`When the requested work is verified and complete, nothing remains in flight and nothing requires the user, end with this exact line:\n\n${completion}`);
+    }
     if (violations.length) return { reason: [
       'The `# HITL` section of the message that ends a run must account for every open item of this session. Resend the whole message with a corrected `# HITL` section, because the user may see only the final message.',
       ...violations.map(violation => `- ${violation}`),
-      'Parts in order: `## ❓ Questions` and `## 🛠️ To do` hold new or reworded items in full; `## ⏳ Still open` holds one line per unchanged earlier item, `N. **Title** (question)` or `(to do)`; `Closed: N (what closed it), …` names the items closed since the previous section.',
+      'Parts in order: `## ❓ Questions` and `## 🛠️ To do` hold all outstanding items in full; `Closed: N (what closed it), …` names the items closed since the previous section.',
     ].join('\n') };
   }
-  const updated = applyHitlSection(ledger, section);
   if (updated !== ledger) { await mkdir(directory, { recursive: true }); await writeFile(file, JSON.stringify(updated)); }
   const questionsFileUrl = await syncQuestionsFile(event, updated);
   return nothingInFlight ? { notice: openItemsNotice(updated, section, questionsFileUrl) } : {};
@@ -182,5 +195,5 @@ export async function claudeLedgerContext(event: ClaudeRunEvent, directory = HIT
   const fromNext = `New HITL items take numbers from ${ledger.nextNumber} up.`;
   if (!ledger.openItems.length) return fromNext;
   const fullWording = event.transcript_path ? ` Their full wording is in ${questionsFilePath(event.transcript_path)}.` : '';
-  return `Open HITL items: ${ledger.openItems.map(describe).join('; ')}. Each keeps its number and title; the user is shown them in full, so restate one only when its wording changes.${fullWording} ${fromNext}`;
+  return `Open HITL items: ${ledger.openItems.map(describe).join('; ')}. Keep each number and title. Include every outstanding item in full in the final response.${fullWording} ${fromNext}`;
 }

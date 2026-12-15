@@ -39,25 +39,28 @@ export function normalizeCodexHook(event: ClaudeHookInput): ClaudeHookInput {
 export async function handleCodexHook(event: ClaudeHookInput, contentRoot = root, env = process.env): Promise<ClaudeHookResult> {
   if (event.hook_event_name === 'UserPromptSubmit') {
     const { claudeLedgerContext } = await import('./hitl-ledger.js');
-    const ledger = await claudeLedgerContext(event);
+    const ledger = await claudeLedgerContext({ session_id: event.session_id });
     const additionalContext = [STYLE_REINFORCEMENT, ledger].filter(Boolean).join('\n\n');
     const stdout = JSON.stringify({ hookSpecificOutput: { hookEventName: event.hook_event_name, additionalContext } });
     return { code: 0, stdout, stderr: '' };
   }
   if (event.hook_event_name !== 'SessionStart') {
     const { handleClaudeHook } = await import('./claude-hooks.js');
-    return handleClaudeHook(normalizeCodexHook(event), contentRoot, env);
+    // The questions file beside a native transcript belongs to Claude's status line.
+    const input = event.hook_event_name === 'Stop' ? { ...event, transcript_path: undefined } : normalizeCodexHook(event);
+    return handleClaudeHook(input, contentRoot, env);
   }
   const result: ClaudeHookResult = { code: 0, stdout: '', stderr: '' };
-  const context: string[] = [
-    'For project decisions still needing the user at the end of a turn, finish with `# HITL`, then `## Questions` and a line per decision like `1. **Title** Context, question and recommendation.` Keep numbers unique across the thread. Carry unanswered items under `## Still open` as `1. **Title** (question)`. In that HITL section record resolutions as `Closed: 1 (reason)`. Omit empty sections. Exclude native approvals, casual follow-ups and questions you are presenting from another session.',
-  ];
+  const context: string[] = [];
+  try {
+    context.push((await readFile(path.join(contentRoot, 'content/instructions/shared/RESPONSE.md'), 'utf8')).trim());
+  } catch { result.stderr = 'MPX response guidance unavailable.\n'; }
   const shell = windowsShellContext(env);
   if (shell) context.push(shell);
   try {
     const compact = await readFile(path.join(contentRoot, 'content/instructions/shared/COMPACT.md'), 'utf8');
     context.push(`Conversation compaction only: apply this guidance during native manual or automatic compaction. User-supplied compaction instructions take precedence; preserve native summary behavior. These instructions do not request a summary during ordinary work.\n\n${compact}`);
-  } catch { result.stderr = 'MPX compaction guidance unavailable; continuing with native compaction.\n'; }
+  } catch { result.stderr += 'MPX compaction guidance unavailable; continuing with native compaction.\n'; }
   const roots = machineRootContext(env);
   if (roots) context.push(roots);
   if (context.length) result.stdout = JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context.join('\n\n') } });

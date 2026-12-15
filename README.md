@@ -139,6 +139,13 @@ Launch arguments skip MSYS path conversion, so `ccw "/mpx-skill"` keeps its slas
 Use `mpx launch-preview pi personal` to inspect without launching, or `pi --verbose` for expanded
 startup details.
 
+## Responses
+
+Claude, Pi and Codex share [response guidance](content/instructions/shared/RESPONSE.md).
+Look for 🧭 decisions, ⚠️ limitations and 👀 optional previews. The final `# HITL` section
+lists outstanding questions and required actions in full. Reply by number. Claude and Codex
+check the list at the end of a turn and can request one correction.
+
 ## Native Codex
 
 Run from the permanent MPX checkout. The installed links depend on this checkout.
@@ -171,8 +178,7 @@ when another chat uses automatic review. For a single CLI launch, use
 `codex --sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer=auto_review`
 from the actual checkout. See [permission modes](https://learn.chatgpt.com/docs/permission-modes).
 
-The MPX startup hook asks Codex to record pending project decisions in numbered
-`# HITL` sections that Alfred Control Center already collects. Use `$mpx-hitl` for
+Alfred Control Center collects numbered HITL items. Use `$mpx-hitl` for
 unstructured questions in a named thread. Run `node src/voice-inbox.ts mpx videoLab`
 for a read-only [walking review](docs/plans/voice-inbox.md) across personal checkouts.
 For an independent
