@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { handleCodexHook, normalizeCodexHook, windowsShellContext } from '../src/codex-hooks.js';
@@ -79,9 +79,11 @@ test('Codex context uses canonical compaction guidance and current response styl
   const result = await handleCodexHook({ hook_event_name: 'SessionStart' }, resolve('.'), { MPX_PROJECTS: 'C:/fixture' });
   const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
   assert.match(context, /Key Decisions/);
-  assert.match(context, /# HITL.*## Questions.*## Still open.*Closed: 1/);
+  const policy = (await readFile('content/instructions/shared/RESPONSE.md', 'utf8')).trim();
+  assert.equal(context.split(policy).length, 2);
+  assert.doesNotMatch(context, /## Still open/);
   assert.match(context, /C:\/fixture/);
   assert.doesNotMatch(context, /draft PR|Tool preference/);
   const style = await handleCodexHook({ hook_event_name: 'UserPromptSubmit' });
-  assert.match(style.stdout, /concise/);
+  assert.equal(JSON.parse(style.stdout).hookSpecificOutput.additionalContext, 'Response style: answer first, concise, structured.');
 });

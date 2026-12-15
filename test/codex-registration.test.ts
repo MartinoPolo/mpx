@@ -27,14 +27,15 @@ test('fresh hook registration previews without writes, then runs the installed t
   assert.deepEqual(result.entries.map(entry => entry.status), ['installed', 'installed']);
   assert.match(result.entries[1]!.diagnostic!, /\/hooks/);
   const { hooks } = JSON.parse(await readFile(registration, 'utf8'));
-  assert.deepEqual(Object.keys(hooks), ['PreToolUse', 'PostToolUse', 'SessionStart', 'UserPromptSubmit']);
+  assert.deepEqual(Object.keys(hooks), ['PreToolUse', 'PostToolUse', 'SessionStart', 'UserPromptSubmit', 'Stop']);
   for (const event of Object.keys(hooks)) {
     const handler = hooks[event][0].hooks[0];
     assert.equal(handler.command, 'node "' + script.replaceAll('\\', '/') + '" ' + event);
     if (process.platform === 'win32') assert.match(handler.commandWindows, /node\.exe"? ".*mpx-runtime\.mjs"/i);
   }
   function run(event: string, input: string) {
-    return spawnSync(process.execPath, [script, event], { input, encoding: 'utf8', cwd: directory, timeout: 30_000 });
+    const env = { ...process.env, TMPDIR: directory, TEMP: directory, TMP: directory };
+    return spawnSync(process.execPath, [script, event], { input, encoding: 'utf8', cwd: directory, env, timeout: 30_000 });
   }
   const startup = run('SessionStart', '{"hook_event_name":"SessionStart"}');
   assert.equal(startup.status, 0, startup.stderr);
@@ -42,6 +43,15 @@ test('fresh hook registration previews without writes, then runs the installed t
   const prompt = run('UserPromptSubmit', '{"hook_event_name":"UserPromptSubmit"}');
   assert.equal(prompt.status, 0, prompt.stderr);
   assert.match(JSON.parse(prompt.stdout).hookSpecificOutput.additionalContext, /Response style/);
+  const session = { session_id: 'codex-test', transcript_path: path.join(directory, 'native.jsonl') };
+  const stop = (last_assistant_message: string) => run('Stop', JSON.stringify({ ...session, hook_event_name: 'Stop', last_assistant_message }));
+  const question = '# HITL\n\n## ❓ Questions\n\n6. **Playback** Which speed?';
+  assert.equal(stop(question).stdout, '');
+  const reminder = run('UserPromptSubmit', JSON.stringify({ ...session, hook_event_name: 'UserPromptSubmit' }));
+  assert.match(JSON.parse(reminder.stdout).hookSpecificOutput.additionalContext, /6 "Playback"/);
+  assert.equal(JSON.parse(stop('Finished.').stdout).decision, 'block');
+  assert.equal(stop('# HITL\n\nClosed: 6 (normal)').stdout, '');
+  await assert.rejects(readFile(path.join(directory, 'native/questions.md')), { code: 'ENOENT' });
   const patch = run('PreToolUse', JSON.stringify({
     hook_event_name: 'PreToolUse',
     tool_name: 'apply_patch',
@@ -65,7 +75,7 @@ test('legacy Windows Node and file URLs remain byte-identical with custom Stop h
     handler.commandWindows = handler.command.replace(/^node /, 'C:/previous/node.exe ');
     handler.timeout = 5;
   }
-  settings.hooks.Stop = [{ hooks: [{ type: 'command', command: 'my-notification' }] }];
+  settings.hooks.Stop.unshift({ hooks: [{ type: 'command', command: 'my-notification' }] });
   const trusted = JSON.stringify(settings);
   await writeFile(registration, trusted);
   const result = await syncCodexHooks(root, home, false);
@@ -89,6 +99,7 @@ test('partial registration adds only missing hooks while retaining unrelated set
   const merged = JSON.parse(await readFile(registration, 'utf8'));
   assert.equal(merged.hooks.PostToolUse.length, 2);
   assert.match(merged.hooks.PostToolUse.pop().hooks[0].command, /mpx-runtime\.mjs" PostToolUse$/);
+  assert.match(merged.hooks.Stop.pop().hooks[0].command, /mpx-runtime\.mjs" Stop$/);
   assert.deepEqual(merged, settings);
 });
 

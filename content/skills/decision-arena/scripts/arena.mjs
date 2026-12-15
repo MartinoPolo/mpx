@@ -168,7 +168,7 @@ function appFolder() {
 
 function validate(folder, arenaFile) {
   // Run from the app's folder: corepack picks the pnpm version of the working directory's package.json.
-  const run = spawnSync(`pnpm --dir "${folder}" arena:validate "${arenaFile}"`, { cwd: folder, shell: true, encoding: 'utf8', timeout: VALIDATOR_TIMEOUT_MILLISECONDS, windowsHide: true });
+  const run = spawnSync(`pnpm --silent --dir "${folder}" run arena:validate "${arenaFile}"`, { cwd: folder, shell: true, encoding: 'utf8', timeout: VALIDATOR_TIMEOUT_MILLISECONDS, windowsHide: true });
   if (run.error?.code === 'ETIMEDOUT') return { valid: false, report: `pnpm arena:validate timed out after ${VALIDATOR_TIMEOUT_MILLISECONDS / 1000} s` };
   // pnpm echoes each script it runs with a leading '$' or '>'; the validator's own lines are the ones worth reading.
   const linesOf = (text) => (text ?? '').split(/\r?\n/).filter((line) => line.trim() !== '' && !/^[$>] /.test(line));
