@@ -14,7 +14,6 @@ const skills = {
   'clean-pc': ['personal', 'explicit-only'],
   'code-clean': ['development', 'explicit-only'],
   'components-audit': ['development', 'explicit-only'],
-  'decision-arena': ['development', 'normal'],
   'fallow-fix': ['development', 'explicit-only'],
   hitl: ['development', 'name-only'],
   'init-github-repo': ['development', 'explicit-only'],
