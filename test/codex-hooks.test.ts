@@ -47,6 +47,8 @@ test('Codex honors explicit PowerShell shells without guessing the dialect of dy
     const inspect = (cmd: string, shell?: string, tool_name = 'exec_command') =>
       handleCodexHook({ hook_event_name: 'PreToolUse', tool_name, tool_input: { cmd, shell }, cwd });
     const assignments = [
+      '$result.result.terminals[0].PSObject.Properties.Name',
+      '$window.Current.Name',
       '$env:Path = "$env:MPX_APPS\\Git\\bin;$env:Path"\npnpm.cmd test',
       "$target = Join-Path $env:MPX_APPS 'codex-cli'",
       "$file = Join-Path $env:USERPROFILE '.codex/config.toml'\nGet-Content -LiteralPath $file",
@@ -64,6 +66,10 @@ test('Codex honors explicit PowerShell shells without guessing the dialect of dy
     for (const command of [
       "$target = Join-Path $env:MPX_APPS 'codex-cli'; & $target",
       '$target = & $env:TOOL',
+      '& $window.Current.Name',
+      '. $window.Current.Name',
+      '$window.Delete()',
+      '$window.Current.Name; git clean -fd',
       '$target = $(Remove-Item -Recurse -Force src)',
       '$env:Path = Remove-Item -Recurse -Force src',
       '$env:Path = "$env:MPX_APPS\\Git\\bin;$env:Path"\ngit clean -fd',
@@ -75,15 +81,15 @@ test('Codex honors explicit PowerShell shells without guessing the dialect of dy
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-test('Codex context uses canonical compaction guidance and current response style', async () => {
+test('Codex keeps concise handoff and response guidance out of ordinary prompt reminders', async () => {
   const result = await handleCodexHook({ hook_event_name: 'SessionStart' }, resolve('.'), { MPX_PROJECTS: 'C:/fixture' });
   const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
-  assert.match(context, /Key Decisions/);
+  assert.match(context, /key decisions/);
   const policy = (await readFile('content/instructions/shared/RESPONSE.md', 'utf8')).trim();
   assert.equal(context.split(policy).length, 2);
   assert.doesNotMatch(context, /## Still open/);
   assert.match(context, /C:\/fixture/);
   assert.doesNotMatch(context, /draft PR|Tool preference/);
   const style = await handleCodexHook({ hook_event_name: 'UserPromptSubmit' });
-  assert.equal(JSON.parse(style.stdout).hookSpecificOutput.additionalContext, 'Response style: answer first, concise, structured.');
+  assert.equal(style.stdout, '');
 });

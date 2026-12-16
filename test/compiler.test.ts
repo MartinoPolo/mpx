@@ -224,7 +224,7 @@ test('Codex projects a single portable bundle per skill, including explicit invo
   const review = 'dist/codex/skills/mpx-review';
   const skill = projected.get(`${review}/SKILL.md`)!;
   assert.equal(frontmatter(skill).name, 'mpx-review');
-  assert.match(markdownBody(skill).toString(), /Use \$mpx-review and mpx-explorer\./);
+  assert.match(markdownBody(skill).toString(), /Use \$mpx-review and an explorer\./);
   assert.deepEqual(projected.get(`${review}/assets/pixel.bin`), Buffer.from([0, 255, 1, 2, 3]));
   assert.equal(projected.get(`${review}/references/instructions/shared/base.md`)?.toString(), '# Shared\n');
   assert.ok(!projected.has(`${review}/agents/openai.yaml`));
@@ -367,7 +367,7 @@ test('archiving an agent removes all harness outputs without validating archived
   assert.deepEqual(await readFile(archivedPath), authoredContent);
 
   const result = await build(root);
-  const generatedAgents = ['dist/claude/agents/mpx-explorer.md', 'dist/codex/agents/mpx-explorer.toml', 'dist/pi/agents/mpx-explorer.md'];
+  const generatedAgents = ['dist/claude/agents/mpx-explorer.md', 'dist/pi/agents/mpx-explorer.md'];
   assert.deepEqual(result.changed, generatedAgents);
   for (const generatedAgent of generatedAgents) {
     await assert.rejects(stat(path.join(root, generatedAgent)), { code: 'ENOENT' });

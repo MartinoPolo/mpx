@@ -48,21 +48,25 @@ test('a managed Pi adapter migrates to native Codex once and leaves settings int
   assert.equal(await readlink(skill), join(output, 'skills/mpx-hitl'));
   assert.equal(await readFile(join(legacySkill, 'SKILL.md'), 'utf8'), 'previous skill');
   await assert.rejects(readlink(retired), { code: 'ENOENT' });
-  assert.equal(await readFile(agent, 'utf8'), 'native agent');
+  await assert.rejects(readFile(agent), { code: 'ENOENT' });
+  await symlink(join(output, 'agents/mpx-executor.toml'), agent);
+  assert.ok((await syncCodex(root, undefined, false, user)).ok);
+  await assert.rejects(readlink(agent), { code: 'ENOENT' });
+  assert.equal(await readFile(join(output, 'agents/mpx-executor.toml'), 'utf8'), 'native agent');
   assert.equal(await readFile(join(home, 'AGENTS.md'), 'utf8'), 'native');
   assert.equal(await readFile(join(home, 'config.toml'), 'utf8'), 'model = "user"');
   assert.ok((await syncCodex(root, undefined, true, user)).entries.every(entry => entry.status === 'unchanged'));
 });
 
-test('a foreign agent blocks all writes before any skill or hook changes', async t => {
+test('foreign agents survive retirement and do not block unrelated resources', async t => {
   const { root, user, home, agent, skill, file } = await fixture(t);
   await file(agent, 'custom');
   assert.equal(await codexEnrolled(root, undefined, user), false);
   const result = await syncCodex(root, undefined, false, user);
-  assert.equal(result.ok, false);
+  assert.equal(result.ok, true);
   assert.equal(await readFile(agent, 'utf8'), 'custom');
-  await assert.rejects(readlink(skill), { code: 'ENOENT' });
-  await assert.rejects(readFile(join(home, 'hooks.json')), { code: 'ENOENT' });
+  assert.ok(await readlink(skill));
+  assert.match(await readFile(join(home, 'hooks.json'), 'utf8'), /mpx-runtime/);
 });
 
 test('explicit Codex account roots remain independent', async t => {
