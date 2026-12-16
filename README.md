@@ -143,8 +143,9 @@ startup details.
 
 Claude, Pi and Codex share [response guidance](content/instructions/shared/RESPONSE.md).
 Look for 🧭 decisions, ⚠️ limitations and 👀 optional previews. The final `# HITL` section
-lists outstanding questions and required actions in full. Reply by number. Claude and Codex
-check the list at the end of a turn and can request one correction.
+lists outstanding questions and required actions in full; an update sent while background work
+runs lists only what changed. Reply by number. Claude and Codex check the list at the end of a
+turn and can request one correction.
 
 ## Native Codex
 
