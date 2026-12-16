@@ -406,9 +406,11 @@ function interpreterFamily(name: string): 'node' | 'python' | undefined {
 const POWERSHELL_AUTOMATIC_VARIABLES = new Set(['_', 'psitem', 'this', 'args', 'input', 'matches', 'true', 'false', 'null', 'pwd', 'home', 'pid', 'psscriptroot', 'pscommandpath', 'lastexitcode', 'error', 'host', 'psversiontable']);
 const POWERSHELL_SAFE_METHODS = new Set(['substring', 'replace', 'split', 'trim', 'trimstart', 'trimend', 'tostring', 'tolower', 'toupper', 'tolowerinvariant', 'toupperinvariant', 'contains', 'startswith', 'endswith', 'indexof', 'lastindexof', 'padleft', 'padright', 'equals', 'compareto', 'gettype']);
 
-// A PowerShell statement that starts with a variable is an expression, not a command call. Automatic
-// variables such as `$_` only yield values; a method call on them runs only when its name is known safe.
-function powerShellAutomaticExpression(value: string, terminator: string | undefined): boolean {
+// A standalone PowerShell property read cannot invoke the value. Keep call operators and methods separate.
+function powerShellValueExpression(segment: Segment): boolean {
+  const { words, terminator } = segment;
+  const value = words[0]!.value;
+  if (words.length === 1 && terminator !== '(' && /^\$[A-Za-z_]\w*(?:\.\w+|\[\d+\])*$/u.test(value)) return true;
   // A subexpression's commands were inspected on their own; at a statement start it only yields a value.
   if (value.startsWith(SUBSTITUTION_PLACEHOLDER)) return terminator !== '(';
   const match = /^\$(?:([A-Za-z_]\w*)|env:\w+)((?:\.\w+|\[[^\]]*\])*)(.*)$/su.exec(value);
@@ -1116,7 +1118,7 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
     });
     const words = unwrap(rawWords);
     if (words.length === 0) continue;
-    if (dialect === 'powershell' && words[0]?.dynamic && !invoked.has(segment.words[0]!) && powerShellAutomaticExpression(words[0].value, segment.terminator)) continue;
+    if (dialect === 'powershell' && words[0]?.dynamic && words[0] === segment.words[0] && !invoked.has(words[0]) && powerShellValueExpression(segment)) continue;
     if (words[0]?.dynamic || (dialect === 'powershell' && words[0]?.value === '.' && words[1]?.dynamic)) {
       blocks.push(block('the executable is dynamic and cannot be inspected; call it by its literal name or path'));
       continue;

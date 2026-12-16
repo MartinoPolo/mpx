@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ClaudeHookInput, ClaudeHookResult } from './claude-hooks.js';
-import { machineRootContext, STYLE_REINFORCEMENT } from './context.js';
+import { machineRootContext } from './context.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -12,7 +12,7 @@ export function windowsShellContext(env: NodeJS.ProcessEnv, platform = process.p
   const shell = path.win32.join(env.SystemRoot, 'System32', 'cmd.exe');
   const cache = env.USERPROFILE && path.win32.join(env.USERPROFILE, 'AppData', 'Local', 'node', 'corepack');
   return [
-    `Windows Codex sandbox: exec_command with shell=${JSON.stringify(shell)}, login=false works without PowerShell's registry initialization. Prefer this for Git, Node and local tools. If PowerShell fails at startup with exit 70 or error 1920, retry the same scoped task with this shell inside the sandbox before requesting host access.`,
+    `Windows: use exec_command with shell=${JSON.stringify(shell)}, login=false for Git, Node and local tools or after PowerShell registry errors. Specify shell="pwsh" explicitly for PowerShell so safeguards parse assignments correctly.`,
     cache && !env.COREPACK_HOME && existsSync(path.join(cache, 'v1', 'pnpm'))
       ? 'The existing pnpm cache is available to cmd.exe via set "COREPACK_HOME=%USERPROFILE%\\AppData\\Local\\node\\corepack" && pnpm.cmd run <script>.'
       : '',
@@ -40,7 +40,8 @@ export async function handleCodexHook(event: ClaudeHookInput, contentRoot = root
   if (event.hook_event_name === 'UserPromptSubmit') {
     const { claudeLedgerContext } = await import('./hitl-ledger.js');
     const ledger = await claudeLedgerContext({ session_id: event.session_id });
-    const additionalContext = [STYLE_REINFORCEMENT, ledger].filter(Boolean).join('\n\n');
+    if (!ledger) return { code: 0, stdout: '', stderr: '' };
+    const additionalContext = ledger;
     const stdout = JSON.stringify({ hookSpecificOutput: { hookEventName: event.hook_event_name, additionalContext } });
     return { code: 0, stdout, stderr: '' };
   }
@@ -57,10 +58,7 @@ export async function handleCodexHook(event: ClaudeHookInput, contentRoot = root
   } catch { result.stderr = 'MPX response guidance unavailable.\n'; }
   const shell = windowsShellContext(env);
   if (shell) context.push(shell);
-  try {
-    const compact = await readFile(path.join(contentRoot, 'content/instructions/shared/COMPACT.md'), 'utf8');
-    context.push(`Conversation compaction only: apply this guidance during native manual or automatic compaction. User-supplied compaction instructions take precedence; preserve native summary behavior. These instructions do not request a summary during ordinary work.\n\n${compact}`);
-  } catch { result.stderr += 'MPX compaction guidance unavailable; continuing with native compaction.\n'; }
+  context.push('During native compaction preserve active instructions, unresolved numbered questions verbatim, pending jobs and handles, key decisions and reasons, failed approaches, critical files and verified next steps. Follow user compaction instructions first.');
   const roots = machineRootContext(env);
   if (roots) context.push(roots);
   if (context.length) result.stdout = JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context.join('\n\n') } });

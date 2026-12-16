@@ -33,6 +33,7 @@ async function inspect(root: string, destination: string, source?: string): Prom
   if (existing.isSymbolicLink()) {
     const target = path.resolve(path.dirname(destination), await readlink(destination));
     if (source && samePath(target, source)) return { ...entry, status: 'unchanged' };
+    if (!source && name.endsWith('.toml') && samePath(target, path.join(root, 'dist/codex/agents', name))) return entry;
     const legacy = name === 'AGENTS.md'
       ? [path.join(root, 'dist/pi/instructions/shared/AGENTS.md')]
       : ['development', 'personal'].map(pack => path.join(root, 'dist/packs', pack, 'pi/skills', name));
@@ -79,7 +80,7 @@ export async function syncCodex(
   }
   const entries: Entry[] = [];
   async function add(directory: string, sourceFolder: string, names: string[], obsolete: string[]) {
-    await checkDirectory(path.join(output, sourceFolder));
+    if (names.length) await checkDirectory(path.join(output, sourceFolder));
     await checkDirectory(directory);
     for (const name of names) {
       const source = path.join(output, sourceFolder, name);
@@ -99,12 +100,16 @@ export async function syncCodex(
   }
   await checkDirectory(output);
   const skillNames = (await readdir(path.join(output, 'skills'))).filter(name => /^mpx-[a-z0-9-]+$/.test(name));
-  const agentNames = (await readdir(path.join(output, 'agents'))).filter(name => /^mpx-[a-z0-9-]+\.toml$/.test(name));
-  if (!skillNames.length || !agentNames.length) throw new Error('incomplete Codex build');
+  if (!skillNames.length) throw new Error('incomplete Codex build');
   await add(skills, 'skills', skillNames, ['mpx-board-setup', 'mpx-handoff']);
   for (const home of homes) {
     await add(home, 'instructions/shared', ['AGENTS.md'], []);
-    await add(path.join(home, 'agents'), 'agents', agentNames, ['mpx-context7-docs-fetcher.toml']);
+    const agents = path.join(home, 'agents');
+    await checkDirectory(agents);
+    if (await statIfPresent(agents)) {
+      const retired = (await readdir(agents)).filter(name => /^mpx-[a-z0-9-]+\.toml$/.test(name));
+      await add(agents, 'agents', [], retired);
+    }
   }
   const hooks = await Promise.all([...homes].map(home => syncCodexHooks(root, home, true)));
   const ok = entries.every(entry => entry.status !== 'conflict');

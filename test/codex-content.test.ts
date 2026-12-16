@@ -7,34 +7,31 @@ import { projectContent } from '../src/compiler.js';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const projections = projectContent(root).then(files => new Map(files.map(file => [file.path, file.content.toString()])));
 
-test('native Codex specialists pin Astra and select reasoning by responsibility', async () => {
+test('Codex skills describe the task without installing named agents', async () => {
   const files = await projections;
+  const roles = [...files.keys()].filter(file => file.startsWith('dist/pi/agents/mpx-')).map(file => file.split('/').pop()!.slice(0, -3));
+  assert.ok(roles.length);
   for (const [file, content] of files) {
-    if (!file.startsWith('dist/codex/agents/') || !file.endsWith('.toml')) continue;
-    const fields = Object.fromEntries(content.trimEnd().split('\n').filter(line => !line.startsWith('#')).map(line => {
-      const separator = line.indexOf(' = ');
-      assert.ok(separator > 0, file);
-      return [line.slice(0, separator), JSON.parse(line.slice(separator + 3))];
-    }));
-    assert.equal(file, `dist/codex/agents/${fields.name}.toml`);
-    assert.equal(fields.model, 'gpt-6.3-astra');
-    assert.match(fields.model_reasoning_effort, /^(high|medium)$/);
-    assert.ok(fields.description && fields.developer_instructions);
-    assert.doesNotMatch(fields.developer_instructions, /\{\{(?:MPX_|include:)|\/skill:mpx-/);
+    assert.ok(!file.startsWith('dist/codex/agents/mpx-'), file);
+    if (file.startsWith('dist/codex/skills/') && file.endsWith('.md')) {
+      for (const role of roles) assert.ok(!content.includes(role), file + ': ' + role);
+    }
   }
-  for (const name of ['ui-variant-generator', 'visual-verifier', 'reviewer-code-quality']) {
-    assert.match(files.get(`dist/codex/agents/mpx-${name}.toml`)!, /model_reasoning_effort = "high"/);
+  assert.match(files.get('dist/codex/skills/mpx-execute/SKILL.md')!, /Dispatch a worker/);
+  for (const skill of ['execute', 'review']) {
+    const body = files.get(`dist/codex/skills/mpx-${skill}/SKILL.md`)!;
+    assert.match(body, /one independent review/);
+    assert.doesNotMatch(body, /reviewers in parallel|specialist reviewers/);
+    assert.match(body, /security/);
   }
-  assert.match(files.get('dist/codex/agents/mpx-executor.toml')!, /model_reasoning_effort = "medium"/);
-  assert.match(files.get('dist/codex/agents/mpx-checker.toml')!, /\.\.\/instructions\/shared\/detect-check-scripts\.mjs/);
-  assert.ok(files.has('dist/codex/instructions/shared/detect-check-scripts.mjs'));
+  assert.match(files.get('dist/packs/development/claude/.claude/skills/mpx-execute/SKILL.md')!, /mpx-executor/);
 });
 
 test('native Codex guidance and skills use their own invocation and evidence surfaces', async () => {
   const files = await projections;
   const instructions = files.get('dist/codex/instructions/shared/AGENTS.md')!;
   assert.match(instructions, /\$mpx-<name>/);
-  assert.match(instructions, /GPT-6\.3 Astra at high effort/);
+  assert.match(instructions, /Keep ownership and verification with the parent/);
   assert.doesNotMatch(instructions, /medium effort or lower|\/skill:mpx-/);
   for (const name of ['hitl', 'grill', 'mockup', 'ship', 'ui-motion']) {
     assert.ok(files.has(`dist/codex/skills/mpx-${name}/SKILL.md`));

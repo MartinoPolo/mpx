@@ -64,7 +64,9 @@ rebase their patches using the same maintenance steps as core. Restart Pi after 
 
 ## Development
 
-Requirements: Node 22.20 or newer, pnpm, and Git Bash on Windows. From this repository:
+Requirements: Node 22.20 or newer, pnpm, and Git Bash on Windows. Run checks from Git Bash
+or put its `bin` first on the test process's PATH. Windows' WSL `bash.exe` loses native paths
+and environment variables in the launcher tests. From this repository:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -83,7 +85,7 @@ pnpm status
 - Agent metadata selects a semantic model class; `content/runtime-profiles.json` maps classes to
   harness models and capabilities to tools. Its `mcpServers` map gives Claude agents with a capability their own
   inline MCP servers, which start only while the agent runs (the `browser` capability carries Chrome DevTools).
-  Pi and Codex specialists pin GPT-6.3 Astra. Direction, architecture and criticism use high effort,
+  Pi specialists target GPT-6.3 Astra. Direction, architecture and criticism use high effort,
   routine execution uses medium. See `src/codex-content.ts` for the role mapping.
 - Keep retired content in its `archived/` directory and incomplete skills in `content/skills/drafts/`;
   these are excluded from the build.
@@ -158,7 +160,11 @@ mpx sync --codex-only
 mpx status
 ```
 
-MPX links native skills into `~/.agents/skills` and specialists and guidance into `~/.codex`.
+MPX shares skills through `~/.agents/skills` and installs guidance and hooks per enrolled home.
+Codex skills describe tasks for native agents. Execution and review use one independent
+review across the selected areas. Sync retires MPX specialist links
+and preserves local roles. Each profile keeps its own settings, plugins, credentials and memories.
+Continue updating Codex and other desktop apps through their normal installers.
 Use `$mpx-grill`, `$mpx-hitl` or `$mpx-mockup` in Codex. Project skills stay in the project.
 Review new registrations in `/hooks` and start a fresh task. Ordinary `mpx sync` includes enrolled
 Codex installations. The adapter preserves unrelated hooks and refuses conflicting files.

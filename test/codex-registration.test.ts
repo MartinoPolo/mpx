@@ -39,10 +39,10 @@ test('fresh hook registration previews without writes, then runs the installed t
   }
   const startup = run('SessionStart', '{"hook_event_name":"SessionStart"}');
   assert.equal(startup.status, 0, startup.stderr);
-  assert.match(JSON.parse(startup.stdout).hookSpecificOutput.additionalContext, /Conversation compaction/);
+  assert.match(JSON.parse(startup.stdout).hookSpecificOutput.additionalContext, /native compaction/);
   const prompt = run('UserPromptSubmit', '{"hook_event_name":"UserPromptSubmit"}');
   assert.equal(prompt.status, 0, prompt.stderr);
-  assert.match(JSON.parse(prompt.stdout).hookSpecificOutput.additionalContext, /Response style/);
+  assert.equal(prompt.stdout, '');
   const session = { session_id: 'codex-test', transcript_path: path.join(directory, 'native.jsonl') };
   const stop = (last_assistant_message: string) => run('Stop', JSON.stringify({ ...session, hook_event_name: 'Stop', last_assistant_message }));
   const question = '# HITL\n\n## ❓ Questions\n\n6. **Playback** Which speed?';

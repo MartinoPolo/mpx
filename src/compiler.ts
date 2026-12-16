@@ -14,7 +14,7 @@ import type {
   Thinking,
 } from './contracts.js';
 import { LUNA_ALLOWED_THINKING, piFamilyReference } from './pi-model-routing.js';
-import { astraEffort, CODEX_MODEL, codexAgent, codexInstructions, codexSkillPolicy } from './codex-content.js';
+import { astraEffort, CODEX_MODEL, codexSkillBody, codexInstructions, codexSkillPolicy } from './codex-content.js';
 
 const HARNESSES: readonly Harness[] = ['pi', 'claude'];
 type ContentTarget = Harness | 'codex';
@@ -687,7 +687,7 @@ export async function projectContent(root: string): Promise<Projection[]> {
     function addSkill(harness: ContentTarget, skillRoot: string): void {
       const outputPath = `${skillRoot}/SKILL.md`;
       const body = replacePlaceholders(parsed.body, harness, outputPath);
-      add(outputPath, renderMarkdown(nativeSkill(parsed.data, metadata, harness), body));
+      add(outputPath, renderMarkdown(nativeSkill(parsed.data, metadata, harness), harness === 'codex' ? codexSkillBody(body) : body));
       const explicitOnly = harness === 'codex' && skillExposure(metadata) === 'explicit-only';
       const policyPath = 'agents/openai.yaml';
       for (const file of bundled.support) {
@@ -724,10 +724,6 @@ export async function projectContent(root: string): Promise<Projection[]> {
       const body = replacePlaceholders(parsed.body, harness, destination);
       add(destination, renderMarkdown(nativeAgent(parsed.data, metadata, profiles, harness, allowedSubagents), body));
     }
-    const name = `${MPX_PREFIX}${filename}`;
-    const destination = `dist/codex/agents/${name}.toml`;
-    const body = replacePlaceholders(parsed.body, 'codex', destination);
-    add(destination, codexAgent(name, String(parsed.data.description), metadata, body.toString('utf8')));
   }
 
   const mirrors: Array<{ prefix: string; harnesses: readonly ContentTarget[]; destination: string }> = [
