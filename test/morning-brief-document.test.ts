@@ -201,6 +201,8 @@ test('the document maps gathered data to the contract before any judgement', asy
     const [alert, ...moreAlerts] = mailbox(document, 'work').items;
     assert.deepEqual([alert.id, alert.from, alert.subject, alert.receivedAt, alert.messageId, alert.alert, alert.options], [await idOf('mail', 'alert-1'), 'Pipeline', 'Build failed on main', '2026-11-18T03:11:08+01:00', null, { kind: 'pipeline', project: 'web' }, [{ kind: 'seen' }]]);
     assert.deepEqual(moreAlerts, [], 'work Sentry mail is never an alert');
+    assert.equal(alert.link, 'https://mail.google.com/mail/?authuser=me@work.example#all/alert-1', 'a pipeline its forge cannot be asked about links the mail');
+    assert.match(stdout, /Pipeline alert "Build failed on main" was not checked with its forge: no readable sources\/repos\.json; it links the mail\./);
     assert.deepEqual(mailbox(document, 'work').quiet.map((message: { from: string; subject: string }) => [message.from, message.subject]), [['Sentry', 'TypeError in checkout']]);
 
     const slack = document.chapters.slack;

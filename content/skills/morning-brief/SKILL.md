@@ -132,7 +132,12 @@ News from `news.json` with the digest's lead and stories and their summaries (wi
 Wife from `wife.json` with each request's default suggestion and the wishlists of `wishlists.json`
 (also the capture wishlists unless the judgement lists them), the
 sources, dead news sources as problems, and every item id, a hash of the item's source reference
-(`brief-id.mjs`; a news item's link). Without `news.json` the
+(`brief-id.mjs`; a news item's link). An unresolved pipeline alert is asked of its forge
+(`glab api` or `gh api`, bounded): the repository is the `repos.json` remote whose `fullName` the
+alert's project names, the merge request (`!N`) or branch (`for <branch>`) comes from its title.
+Still failing, it is an item linking the failed pipeline, else the merge request; passed, running,
+merged or closed, it is quiet with that state; when the forge cannot be asked, it links the mail
+and the reason is a problem. Without `news.json` the
 document has no news chapter, and without `wife.json` no wife chapter. From the app's latest outcome it leaves out the `dismissed` items,
 unless a mail's newest message arrived after the dismissal (a Slack message never changes, so it
 stays out), and the kept lines; brings back what it marks snoozed or

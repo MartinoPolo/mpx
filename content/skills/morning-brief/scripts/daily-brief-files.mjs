@@ -4,6 +4,7 @@ import { join } from 'node:path';
 export const JUDGEMENT_FILE = 'daily-brief.judgement.json';
 export const NEWS_FILE = join('sources', 'news.json');
 export const NEWS_DIGEST_FILE = join('sources', 'news-digest.json');
+export const REPOS_FILE = join('sources', 'repos.json');
 export const TRIAGE_FILE = join('sources', 'triage.json');
 export const WIFE_FILE = join('sources', 'wife.json');
 export const WISHLISTS_FILE = join('sources', 'wishlists.json');

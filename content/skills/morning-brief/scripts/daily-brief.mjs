@@ -21,11 +21,12 @@ import { briefItemId } from './brief-id.mjs';
 import { dismissalsOf, idsIn, latestOutcome } from './brief-outcome.mjs';
 import { calendarSchedule } from './calendar-schedule.mjs';
 import {
-  JUDGEMENT_FILE, NEWS_DIGEST_FILE, NEWS_FILE, NEWS_STORY_LIMIT, TRIAGE_FILE, TRIAGE_JUDGEMENT_FILE, WIFE_FILE,
+  JUDGEMENT_FILE, NEWS_DIGEST_FILE, NEWS_FILE, NEWS_STORY_LIMIT, REPOS_FILE, TRIAGE_FILE, TRIAGE_JUDGEMENT_FILE, WIFE_FILE,
   WISHLISTS_FILE,
 } from './daily-brief-files.mjs';
 import { isInstant, localIso } from './local-time.mjs';
 import { readNote } from './note-lines.mjs';
+import { pipelineAlertState } from './pipeline-state.mjs';
 import { plainText } from './wife-found.mjs';
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -96,6 +97,7 @@ const news = await readJson(join(dayDirectory, NEWS_FILE));
 const newsDigest = await readJson(join(dayDirectory, NEWS_DIGEST_FILE));
 const wifeSource = await readJson(join(dayDirectory, WIFE_FILE));
 const wishlistsSource = await readJson(join(dayDirectory, WISHLISTS_FILE));
+const repositories = (await readJson(join(dayDirectory, REPOS_FILE)))?.repositories;
 const offeredWishlists = wishlistsSource?.status === 'read' && Array.isArray(wishlistsSource.wishlists) ? wishlistsSource.wishlists : [];
 const vaultDirectory = process.env.MPX_OBSIDIAN_VAULT;
 const noteLineCache = new Map();
@@ -262,7 +264,8 @@ function alertOf(alert) {
   return Object.hasOwn(ALERT_SENDERS, alert.kind) && project ? { kind: alert.kind, project } : null;
 }
 
-function connectorMailbox(id, label, result, quietAlertKinds = []) {
+// A failed-pipeline alert shows only while its forge still reports the failure, linking the failed pipeline.
+async function connectorMailbox(id, label, result, quietAlertKinds = []) {
   const data = result.data ?? {};
   const primaryCalendar = (data.calendars ?? []).find((calendar) => calendar.primary)?.id;
   const items = [];
@@ -279,16 +282,28 @@ function connectorMailbox(id, label, result, quietAlertKinds = []) {
     if (item) mailPeopleByItemId.set(item.id, mailPeople(mail));
     items.push(item);
   }
-  for (const alert of data.alerts ?? []) {
+  const alerts = await Promise.all((data.alerts ?? []).map(async (alert) => {
+    const isShown = !alert.resolved && !quietAlertKinds.includes(alert.kind);
+    return { alert, isShown, pipeline: isShown && alert.kind === 'pipeline' ? await pipelineAlertState(alert, repositories) : null };
+  }));
+  for (const { alert, isShown, pipeline } of alerts) {
     const from = ALERT_SENDERS[alert.kind] ?? 'Alert';
     const subject = text(alert.title) || 'Alert';
     const receivedAt = text(alert.last) || text(alert.first);
-    if (alert.resolved || quietAlertKinds.includes(alert.kind)) {
+    if (!isShown) {
       quiet.push(quietMail({ from, received: receivedAt, subject }));
       continue;
     }
-    const snippet = [text(alert.project), alert.count > 1 ? `${alert.count} times` : ''].filter(Boolean).join(', ') || subject;
-    items.push(mailMessage(alert, { from, receivedAt, subject, snippet, alert: alertOf(alert), options: [SEEN] }));
+    if (pipeline?.outcome === 'passing') {
+      quiet.push(quietMail({ from, received: receivedAt, subject: `${subject} (now ${pipeline.state})` }));
+      continue;
+    }
+    if (pipeline?.outcome === 'unchecked') problems.push(`Pipeline alert "${shorten(subject)}" was not checked with its forge: ${pipeline.reason}; it links the mail.`);
+    const isStillFailing = pipeline?.outcome === 'failing';
+    const snippet = [text(alert.project), alert.count > 1 ? `${alert.count} times` : '', isStillFailing ? 'still failing' : ''].filter(Boolean).join(', ') || subject;
+    const item = mailMessage(alert, { from, receivedAt, subject, snippet, alert: alertOf(alert), options: [SEEN] });
+    if (item && isStillFailing) item.link = link(pipeline.link) ?? item.link;
+    items.push(item);
   }
   quiet.push(...(data.quiet ?? []).map(quietMail));
   return {
@@ -320,8 +335,10 @@ function imapMailbox(mailbox) {
   };
 }
 
-function mailChapter(imapMailboxes) {
-  const mailboxes = [connectorMailbox('personal', 'Personal', personal), connectorMailbox('work', 'Work', work, QUIET_WORK_ALERT_KINDS), ...imapMailboxes];
+async function mailChapter(imapMailboxes) {
+  const mailboxes = [
+    await connectorMailbox('personal', 'Personal', personal), await connectorMailbox('work', 'Work', work, QUIET_WORK_ALERT_KINDS), ...imapMailboxes,
+  ];
   return { narration: [], mailboxes };
 }
 
@@ -704,7 +721,7 @@ const document = {
   chapters: {
     calendar: calendarChapter(),
     ...(wifeSource ? { wife: wifeChapter() } : {}),
-    mail: mailChapter(imapMailboxes),
+    mail: await mailChapter(imapMailboxes),
     slack: slackChapter(),
     capture: await captureChapter(),
     projects: { narration: [] },
