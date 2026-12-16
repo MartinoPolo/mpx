@@ -51,9 +51,11 @@ Unfinished comments remain on the device where you created them.
 Closed: 1 (approved), 3 (resolved)
 ```
 
-In every final response, include all outstanding questions and required actions in full.
-Keep their numbers and titles throughout the session. Never reuse numbers. Mark blockers 🛑.
-Reserve To do for required actions you genuinely cannot perform yourself.
+Include all outstanding questions and required actions in full in every final response.
+Exception: in interim updates while awaiting background tasks or sub-agents, include only items
+added, changed or closed since your last response. Keep numbers and titles throughout the session.
+Never reuse numbers. Mark blockers 🛑. Reserve To do for required actions you genuinely cannot
+perform yourself.
 
 When the requested work is verified and complete, nothing remains in flight and nothing
 requires the user, end with this exact line:

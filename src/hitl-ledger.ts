@@ -195,5 +195,5 @@ export async function claudeLedgerContext(event: ClaudeRunEvent, directory = HIT
   const fromNext = `New HITL items take numbers from ${ledger.nextNumber} up.`;
   if (!ledger.openItems.length) return fromNext;
   const fullWording = event.transcript_path ? ` Their full wording is in ${questionsFilePath(event.transcript_path)}.` : '';
-  return `Open HITL items: ${ledger.openItems.map(describe).join('; ')}. Keep each number and title. Include every outstanding item in full in the final response.${fullWording} ${fromNext}`;
+  return `Open HITL items: ${ledger.openItems.map(describe).join('; ')}. Keep each number and title. Include all open items in full in the final response. In interim updates while awaiting background tasks or sub-agents, report only changes since your last response.${fullWording} ${fromNext}`;
 }

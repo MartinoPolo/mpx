@@ -76,7 +76,7 @@ test('Claude retains the full notice as fallback after a correction attempt', ()
   assert.match(reworded.systemMessage ?? '', /4\. \*\*Voice:\*\* which one\?\n\n## 🛠️ To do\n\n3\. \*\*Sign in:\*\*/);
   assert.doesNotMatch(reworded.systemMessage ?? '', /Alfred/);
   assert.match(await readFile(questionsFile, 'utf8'), /2\. \*\*Name:\*\* Alfred or Jarvis\?\n\n   - \*\*A\.\*\* Alfred\.\n\n<!-- -->\n\n4\./);
-  assert.match(await promptContext(directory, 'next'), /Include every outstanding item in full in the final response\. Their full wording is in .*questions\.md\. New HITL items take numbers from 5 up\./);
+  assert.match(await promptContext(directory, 'next'), /Include all open items in full in the final response\. In interim updates while awaiting background tasks or sub-agents, report only changes since your last response\. Their full wording is in .*questions\.md\. New HITL items take numbers from 5 up\./);
 
   assert.deepEqual(await stopOutput(directory, 'All answered.\n\n# HITL\n\nClosed: 2 (Alfred), 3 (signed in), 4 (calm)'), {});
   assert.equal(countWaitingItems(transcriptPath(directory)), 0);
