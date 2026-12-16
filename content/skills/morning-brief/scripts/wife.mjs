@@ -8,6 +8,7 @@
 // Usage: wife.mjs <day-directory>
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { briefItemId } from './brief-id.mjs';
 import { appDataDirectory, dismissalsOf, latestOutcome } from './brief-outcome.mjs';
@@ -29,6 +30,9 @@ const BEEPER_START_SECONDS = 90;
 const BEEPER_START_TIMEOUT_MILLISECONDS = 150_000;
 const TOKEN_TIMEOUT_MILLISECONDS = 180_000;
 const BEEPER_TIMEOUTS = { connectMilliseconds: 10_000, totalMilliseconds: 60_000 };
+// Beeper's search index is not ready right after it starts, so an empty chat search is repeated for a minute in all.
+const CHAT_SEARCH_RETRY_MILLISECONDS = 10_000;
+const CHAT_SEARCH_RETRY_LIMIT_MILLISECONDS = 60_000;
 const WEB_TIMEOUTS = { connectMilliseconds: 15_000, totalMilliseconds: 30_000 };
 const DOWNLOAD_TIMEOUTS = { connectMilliseconds: 15_000, totalMilliseconds: 120_000 };
 const REACTION_TYPE = 'REACTION';
@@ -140,10 +144,10 @@ function modelLinkOf(links) {
   return undefined;
 }
 
-// Reads the wife's chats and writes <day>/sources/wife.json; returns what it wrote. `fetchFunction` and `runProgram`
-// stand in for fetch and runCommand in tests.
+// Reads the wife's chats and writes <day>/sources/wife.json; returns what it wrote. `fetchFunction`, `runProgram` and
+// `sleep` stand in for fetch, runCommand and a timed wait in tests.
 export async function writeWifeSource({
-  dayDirectory, retainedRoot, vaultDirectory, dataDirectory = appDataDirectory(), fetchFunction = fetch, runProgram = runCommand, now = new Date(),
+  dayDirectory, retainedRoot, vaultDirectory, dataDirectory = appDataDirectory(), fetchFunction = fetch, runProgram = runCommand, sleep = delay, now = new Date(),
 }) {
   const start = JSON.parse((await readFile(join(dayDirectory, 'start.json'), 'utf8')).replace(/^﻿/, ''));
   if (!isInstant(start.until)) throw new Error(`${dayDirectory}/start.json has no until instant.`);
@@ -168,7 +172,7 @@ export async function writeWifeSource({
   const beeper = beeperClient(fetchFunction, token);
   let chats;
   try {
-    chats = await findChats(beeper, settings.participants, failures);
+    chats = await findChats(beeper, settings.participants, failures, sleep);
     for (const chat of chats) chat.messages = await chatMessages(beeper, chat.id, Date.parse(window.since));
   } catch (error) {
     return notRead(`Beeper's API failed: ${error.message}.`);
@@ -190,12 +194,22 @@ export async function writeWifeSource({
   return save({ status: 'read', reason: null, readAt: localIso(now), window, requests, failures });
 }
 
-// Her one-to-one chats on every network, once each; a participant without one is a failure.
-async function findChats(beeper, participants, failures) {
+async function searchChats(beeper, participant) {
+  const answer = await beeper.get('/v1/chats/search', { query: participant, scope: 'participants', type: 'single' });
+  return (Array.isArray(answer?.items) ? answer.items : []).filter((chat) => typeof chat?.id === 'string');
+}
+
+// Her one-to-one chats on every network, once each; a participant without one, after the retries, is a failure.
+async function findChats(beeper, participants, failures, sleep) {
   const chatsById = new Map();
+  let waitedMilliseconds = 0;
   for (const participant of participants) {
-    const answer = await beeper.get('/v1/chats/search', { query: participant, scope: 'participants', type: 'single' });
-    const found = (Array.isArray(answer?.items) ? answer.items : []).filter((chat) => typeof chat?.id === 'string');
+    let found = await searchChats(beeper, participant);
+    while (found.length === 0 && waitedMilliseconds < CHAT_SEARCH_RETRY_LIMIT_MILLISECONDS) {
+      await sleep(CHAT_SEARCH_RETRY_MILLISECONDS);
+      waitedMilliseconds += CHAT_SEARCH_RETRY_MILLISECONDS;
+      found = await searchChats(beeper, participant);
+    }
     if (found.length === 0) failures.push(`Beeper found no one-to-one chat with ${participant}.`);
     for (const chat of found) chatsById.set(chat.id, { id: chat.id, network: text(chat.network) || text(chat.accountID) || 'Beeper' });
   }

@@ -16,7 +16,8 @@ Window: %SINCE% to %UNTIL%. Today is %TODAY%; use the calendar's own time zone f
    - `alert`: an error or failure in one of my own apps: a Sentry issue, a failed pipeline or job,
      or a monitoring alert that asks me to act. Group repeats of the same issue or pipeline; note
      its project (the Sentry project slug, or the repository) and whether a later mail shows it
-     fixed. Weekly reports and digests are notifications.
+     fixed. A pipeline's title keeps its branch as `for <branch>` and its merge request as `!N`.
+     Weekly reports and digests are notifications.
    - `notification`: automated mail that needs nothing; count it by sender and list it in `quiet`.
    Read a thread only when its subject and snippet do not decide the class, and read every `act`
    thread: from its newest message not sent by me take `messageId`, `received`, the sender's

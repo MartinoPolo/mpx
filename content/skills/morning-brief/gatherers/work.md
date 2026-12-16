@@ -22,7 +22,8 @@ Window: %SINCE% to %UNTIL%. Today is %TODAY%.
 2. Work mail. Search inbox threads received in the window and classify them:
    - `act`: a person asks something of me, a review request, a deadline.
    - `alert`: a failed pipeline or job, or a monitoring alert. Group repeats of the same pipeline or
-     alert; note its project or repository and whether a later mail shows it fixed.
+     alert; note its project or repository and whether a later mail shows it fixed. A pipeline's
+     title keeps its branch as `for <branch>` and its merge request as `!N`.
    - `notification`: everything else automated, Sentry mail included; count it by sender and list it
      in `quiet`.
    Read every `act` thread: from its newest message not sent by me take `messageId`, `received`, the

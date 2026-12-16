@@ -261,6 +261,52 @@ test('a failed token read leaves the chats not read without starting Beeper', as
   });
 });
 
+// Beeper's search index answers empty for the first `emptySearches` searches after it starts.
+function slowIndexFetch(fixture: Fixture, emptySearches: number, searches: string[]) {
+  const ready = fakeFetch(fixture, []);
+  return async (url: string, init: RequestInit = {}): Promise<Response> => {
+    if (new URL(url).pathname !== '/v1/chats/search') return ready(url, init);
+    searches.push(url);
+    if (searches.length <= emptySearches) return new Response(JSON.stringify({ items: [], hasMore: false }), { status: 200 });
+    return ready(url, init);
+  };
+}
+
+test('an empty chat search right after Beeper starts is repeated until its index answers', async () => {
+  await withFixture(async (fixture) => {
+    await writeSettings(fixture);
+    await writeFile(join(fixture.media, 'form.pdf'), '%PDF');
+    const searches: string[] = [];
+    const sleeps: number[] = [];
+    const record = await writeWifeSource({
+      dayDirectory: fixture.dayDirectory, retainedRoot: fixture.retainedRoot, vaultDirectory: fixture.vault, dataDirectory: fixture.data,
+      fetchFunction: slowIndexFetch(fixture, 2, searches), runProgram: fakeProgram([]), sleep: async (milliseconds: number) => { sleeps.push(milliseconds); },
+    });
+    assert.equal(searches.length, 3);
+    assert.equal(sleeps.length, 2);
+    assert.ok(sleeps.every((milliseconds) => milliseconds > 0), 'each retry waits');
+    assert.equal(record.status, 'read');
+    assert.ok(record.requests.length > 0 && record.requests.every((request: Json) => request.chatId === CHAT_ID), 'her chat is read once the index answers');
+    assert.ok(!record.failures.some((failure: string) => failure.includes('found no one-to-one chat')));
+  });
+});
+
+test('a chat search that stays empty is a failure after about a minute of retries', async () => {
+  await withFixture(async (fixture) => {
+    await writeSettings(fixture);
+    const searches: string[] = [];
+    const sleeps: number[] = [];
+    const record = await writeWifeSource({
+      dayDirectory: fixture.dayDirectory, retainedRoot: fixture.retainedRoot, vaultDirectory: fixture.vault, dataDirectory: fixture.data,
+      fetchFunction: slowIndexFetch(fixture, Infinity, searches), runProgram: fakeProgram([]), sleep: async (milliseconds: number) => { sleeps.push(milliseconds); },
+    });
+    const waitedMilliseconds = sleeps.reduce((total, milliseconds) => total + milliseconds, 0);
+    assert.ok(sleeps.length > 1 && waitedMilliseconds <= 60_000, `waited ${waitedMilliseconds} ms over ${sleeps.length} retries`);
+    assert.equal(searches.length, sleeps.length + 1);
+    assert.deepEqual([record.status, record.requests, record.failures], ['read', [], [`Beeper found no one-to-one chat with ${PARTICIPANT}.`]]);
+  });
+});
+
 const listedWishlists = [
   { id: 'w1', shortId: 'abc123', title: 'Christmas list', recipientDisplayName: 'Anna Example', status: 'active', kind: 'occasion', occasion: 'christmas', eventDate: '2026-12-24T00:00:00.000Z', role: 'recipient' },
   { id: 'w2', shortId: 'def456', title: 'Ongoing wishes', recipientDisplayName: 'Ema Example', status: 'draft', kind: 'permanent', occasion: 'permanent', eventDate: null, role: 'moderator' },
