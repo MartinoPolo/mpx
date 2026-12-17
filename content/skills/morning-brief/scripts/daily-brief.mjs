@@ -577,7 +577,7 @@ function dropRepeatedItems(document) {
 async function isStillCurrent(listName, item) {
   if (listName === 'capture notes') return isNoteLineOpen(item.notePath, item.lineText);
   if (listName === 'capture bookmarks') return capturedBookmarkIds.has(item.bookmarkId);
-  // wife.mjs reads her requests of the last fourteen days again, so a snoozed one returns with today's files.
+  // wife.mjs reads her snoozed and undecided requests again, so one returns with today's files.
   if (listName === 'wife') return false;
   return true;
 }
@@ -753,6 +753,13 @@ async function recordLastBrief() {
   await writeFile(statePath, `${JSON.stringify({ lastSuccess: start.until, lastBrief: dayDirectory }, null, 2)}\n`);
 }
 
+// The wife chats' conversation that sorting left out and what the sorting cost, for the brief's report.
+function wifeSortingReport() {
+  const sorting = wifeSource.sorting ?? {};
+  const cost = typeof sorting.costUsd === 'number' ? `, $${sorting.costUsd}` : '';
+  return `Wife chats: ${plural(wifeSource.leftOutConversations ?? 0, 'conversation group')} left out (sorting ${sorting.status ?? 'not run'}${cost}).`;
+}
+
 function itemLabel(item) {
   if (!item.lineText) return item.short ?? item.bookmarkId;
   const heading = item.heading?.length ? `  [under ${item.heading.join(' > ')}]` : '';
@@ -789,6 +796,7 @@ const episodeLines = episodePaths.map((notePath) => `  ${notePath}${hintedPaths.
 const report = [
   `Wrote ${documentPath}`,
   outcomeReport,
+  ...(wifeStatus() === 'read' ? [wifeSortingReport()] : []),
   `Items:\n${itemLines.join('\n') || '  none'}`,
   `Capture groups (one row in the app, its captures in order):\n${groupLines.join('\n') || '  none'}`,
   ...(document.chapters.news ? [`News:\n${document.chapters.news.items.map((item) => `  ${item.id}  ${item.kind}: ${item.title} (${item.source})`).join('\n') || '  none'}`] : []),

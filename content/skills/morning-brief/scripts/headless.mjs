@@ -1,4 +1,4 @@
-// The headless cheap-model recipe shared by gatherer.mjs, apply.mjs, news-digest.mjs and mailboxes.mjs: one Claude session per
+// The headless cheap-model recipe shared by gatherer.mjs, apply.mjs, news-digest.mjs, mailboxes.mjs and wife.mjs: one Claude session per
 // account, launched through mpx in print mode with only the listed tools allowed.
 import { spawn, spawnSync } from 'node:child_process';
 import { isAbsolute, join } from 'node:path';
@@ -35,6 +35,8 @@ export function extractJson(text) {
   return JSON.parse(text.slice(start, end + 1));
 }
 
+// A refused answer is asked for once more.
+const JSON_ANSWER_ATTEMPTS = 2;
 const PAID_API_VARIABLES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
 
 /**
@@ -53,6 +55,7 @@ export function headlessEnvironment(environment) {
  * the default system prompt.
  */
 export async function runHeadless({ account, model = HEADLESS_MODEL, tools, prompt, cwd, timeoutMilliseconds, settingsPath, systemPrompt }) {
+  if (!contentRoot()) return { error: 'MPX_ACTIVE_CONTENT_ROOT is not set; launch through cc or ccw', stdout: '', stderr: '', durationMilliseconds: 0 };
   const toolArguments = tools.length > 0
     ? ['--connectors', '--allowedTools', ['ToolSearch', ...tools].join(',')]
     : ['--tools', '', '--strict-mcp-config'];
@@ -93,4 +96,44 @@ export function readEnvelope(outcome, timeoutMilliseconds) {
 /** The session's error output and answer, kept beside its results. */
 export function sessionLog(outcome) {
   return `${outcome.stderr}\n--- stdout ---\n${outcome.stdout}`;
+}
+
+/**
+ * Asks one session without tools for a JSON object that `refusalOf` accepts by answering null, and once more with the
+ * reason when it refuses the first. Resolves `{ answer, reason, measured, log }`: `answer` is null and `reason` says why
+ * when the session failed or both answers were refused; `measured` holds the attempts and the last one's input tokens,
+ * cost and duration. `runSession` stands in for runHeadless in tests.
+ */
+export async function askForJson({ account, model, systemPrompt, prompt, cwd, timeoutMilliseconds, refusalOf, runSession = runHeadless }) {
+  const logs = [];
+  const log = () => logs.join('\n');
+  let attemptPrompt = prompt;
+  for (let attempt = 1; attempt <= JSON_ANSWER_ATTEMPTS; attempt++) {
+    const outcome = await runSession({ account, model, tools: [], systemPrompt, prompt: attemptPrompt, cwd, timeoutMilliseconds });
+    logs.push(`--- attempt ${attempt} ---\n${sessionLog(outcome)}`);
+    let envelope;
+    try {
+      envelope = readEnvelope(outcome, timeoutMilliseconds);
+    } catch (error) {
+      return { answer: null, reason: `the session failed: ${error.message}`, measured: { attempts: attempt }, log: log() };
+    }
+    const usage = envelope.usage ?? {};
+    const measured = {
+      attempts: attempt,
+      inputTokens: (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0),
+      costUsd: envelope.total_cost_usd ?? null,
+      durationMilliseconds: outcome.durationMilliseconds,
+    };
+    let answer;
+    let refusal;
+    try {
+      answer = extractJson(String(envelope.result ?? ''));
+      refusal = refusalOf(answer);
+    } catch (error) {
+      refusal = `the answer is not JSON: ${error.message}`;
+    }
+    if (!refusal) return { answer, reason: null, measured, log: log() };
+    if (attempt === JSON_ANSWER_ATTEMPTS) return { answer: null, reason: `the answer was refused twice, last because ${refusal}`, measured, log: log() };
+    attemptPrompt = `${prompt}\n\nYour previous answer was refused because ${refusal}. Answer again with the JSON object only.`;
+  }
 }

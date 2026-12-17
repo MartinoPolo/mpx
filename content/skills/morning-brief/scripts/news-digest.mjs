@@ -9,7 +9,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { NEWS_DIGEST_FILE, NEWS_FILE, NEWS_STORY_LIMIT } from './daily-brief-files.mjs';
-import { ACCOUNT_LAUNCHERS, contentRoot, extractJson, readEnvelope, runHeadless, sessionLog } from './headless.mjs';
+import { ACCOUNT_LAUNCHERS, askForJson, contentRoot } from './headless.mjs';
 
 // Picking from a short list needs little reasoning, so the cheapest tier does it.
 const DIGEST_MODEL = 'haiku';
@@ -85,38 +85,13 @@ if (!contentRoot()) {
   process.exit(2);
 }
 
-const logs = [];
-let prompt = input;
-let digest;
-for (let attempt = 1; attempt <= 2 && !digest; attempt++) {
-  const outcome = await runHeadless({ account: values.account, model: values.model, tools: [], systemPrompt: SYSTEM_PROMPT, prompt, cwd: dayDirectory, timeoutMilliseconds: TIMEOUT_MILLISECONDS });
-  logs.push(`--- attempt ${attempt} ---\n${sessionLog(outcome)}`);
-  let envelope;
-  try {
-    envelope = readEnvelope(outcome, TIMEOUT_MILLISECONDS);
-  } catch (error) {
-    digest = { status: 'failed', reason: `the session failed: ${error.message}`, ...run, attempts: attempt };
-    break;
-  }
-  const usage = envelope.usage ?? {};
-  const measured = { ...run, attempts: attempt, inputTokens: (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0), costUsd: envelope.total_cost_usd ?? null, durationMilliseconds: outcome.durationMilliseconds };
-  let answer;
-  let refusal;
-  try {
-    answer = extractJson(String(envelope.result ?? ''));
-    refusal = refusalOf(answer);
-  } catch (error) {
-    refusal = `the answer is not JSON: ${error.message}`;
-  }
-  if (!refusal) {
-    digest = { status: 'ok', reason: null, ...measured, lead: answer.lead ?? null, stories: answer.stories ?? [] };
-  } else if (attempt === 2) {
-    digest = { status: 'failed', reason: `the answer was refused twice, last because ${refusal}`, ...measured };
-  } else {
-    prompt = `${input}\n\nYour previous answer was refused because ${refusal}. Answer again with the JSON object only.`;
-  }
-}
-await writeFile(join(dayDirectory, 'sources', 'news-digest.log'), logs.join('\n'));
+const asked = await askForJson({
+  account: values.account, model: values.model, systemPrompt: SYSTEM_PROMPT, prompt: input, cwd: dayDirectory, timeoutMilliseconds: TIMEOUT_MILLISECONDS, refusalOf,
+});
+const digest = asked.answer
+  ? { status: 'ok', reason: null, ...run, ...asked.measured, lead: asked.answer.lead ?? null, stories: asked.answer.stories ?? [] }
+  : { status: 'failed', reason: asked.reason, ...run, ...asked.measured };
+await writeFile(join(dayDirectory, 'sources', 'news-digest.log'), asked.log);
 await writeDigest(digest);
 console.log(digest.status === 'ok'
   ? `News digest: ${digest.lead ? 1 : 0} lead, ${digest.stories.length} stories; ${digest.inputCharacters} input characters, ${digest.inputTokens} input tokens, ${digest.attempts} attempt(s).`
