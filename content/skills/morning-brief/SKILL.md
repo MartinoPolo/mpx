@@ -77,12 +77,16 @@ wait, never by ending the turn.
      `sources/news-digest.json`. Exit code 2 from either:
      continue.
    - `node "<skill-dir>/scripts/wife.mjs" <dayDirectory>` starts Beeper (Alfred's
-     `scripts/beeper.ps1 -Wait`) and reads, without a model, the wife's one-to-one chats that
-     `$MPX_AI_RETAINED/morning-brief/wife.json` names (`participants`; `people` maps a wishlist's
-     recipient to a person) into `sources/wife.json`: her requests of the last fourteen days not yet in
-     the wife note or dismissed, each with its files and a 3D model's cover under
-     `<dayDirectory>/wife/<request id>/` and the amount, account, variable symbol, copies and due day
-     it names. Without `wife.json` the chapter is not read.
+     `scripts/beeper.ps1 -Wait`) and reads the wife's one-to-one chats on every network under each
+     name `$MPX_AI_RETAINED/morning-brief/wife.json` lists (`participants`; `people` maps a wishlist's
+     recipient to a person) into `sources/wife.json`: her message groups of the window not yet in the
+     wife note or dismissed. One run of the cheapest tier without tools (`--model`, default `haiku`)
+     treats her text as data and keeps only the actionable groups (something to do, buy, pay, print
+     or arrange, a gift idea, a deadline, a link to act on) as requests; the rest is counted as
+     `leftOutConversations`, and a failed run keeps every group and is a failure. Requests the app
+     left snoozed or undecided return for fourteen days. Each request comes with its files and a 3D
+     model's cover under `<dayDirectory>/wife/<request id>/` and the amount, account, variable symbol,
+     copies and due day it names. Without `wife.json` the chapter is not read.
    - `node "<skill-dir>/scripts/wishlists.mjs" <dayDirectory>` lists the Přejeme si wishlists a gift
      can go to into `sources/wishlists.json`. Exit code 2 from either: continue.
 3. Launch one subagent for the [triage](#triage). Give it the window, the day folder, its input
@@ -242,6 +246,7 @@ every mailbox was read.
 
 ## Deliver
 
-Report the sources that were unavailable and why, and the gatherer and digest cost. Then the document's result: each chapter the validator calls invalid with its reason,
+Report the sources that were unavailable and why, the gatherer, digest and wife sorting cost, and
+how many wife conversation groups were left out (`daily-brief.mjs` prints both). Then the document's result: each chapter the validator calls invalid with its reason,
 the problems `daily-brief.mjs` printed, and its last summary line. End with the
 [result line]({{MPX_SHARED_INSTRUCTIONS}}/RESULT_LINE.md) linking `daily-brief.json`.
