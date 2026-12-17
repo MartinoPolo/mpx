@@ -1,20 +1,20 @@
 #!/usr/bin/env node
 // Reads the wife's requests from her one-to-one chats on every Beeper network through Beeper Desktop's API into
-// <day>/sources/wife.json: her messages of the run's window in <day>/start.json, grouped, without those whose block id
-// the vault's wife note already holds or the app's latest outcome lists as dismissed. One session of the cheapest tier
-// without tools sorts the window's groups into actionable ones, which become requests, and conversation, which is only
-// counted; when it fails, every group stays a request. A request the latest outcome lists as snoozed or undecided
-// returns for fourteen days without being sorted again. Each request's attachments and a 3D model link's cover go into
-// <day>/wife/<request id>/, and the amount, account, variable symbol, copies and due day it names are found. Starts
-// Beeper through Alfred's beeper.ps1 and leaves it running: the brief's last step stops it. Exit code 2 when the chats
-// were not read, the sorting failed or a download failed.
+// <day>/sources/wife.json: her messages of the run's window in <day>/start.json, grouped as the latest earlier document
+// grouped them and otherwise in bursts, without those whose block id the vault's wife note already holds or the app's
+// latest outcome lists as dismissed, nor any message of such a request. Each request keeps its messages. One session of
+// the cheapest tier without tools sorts the window's groups into actionable ones, which become requests, and
+// conversation, which is only counted; when it fails, every group stays a request. A request the latest outcome lists
+// as snoozed or undecided returns for fourteen days without being sorted again. Each request's attachments and a 3D
+// model link's cover go into <day>/wife/<request id>/, and the amount, account, variable symbol, copies and due day it
+// names are found. Starts Beeper through Alfred's beeper.ps1 and leaves it running: the brief's last step stops it.
+// Exit code 2 when the chats were not read, the sorting failed or a download failed.
 // Usage: wife.mjs <day-directory> [--model <model>] [--account personal|work]
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { briefItemId } from './brief-id.mjs';
 import { appDataDirectory, dismissalsOf, idsIn, latestOutcome } from './brief-outcome.mjs';
 import { WIFE_FILE } from './daily-brief-files.mjs';
 import { ACCOUNT_LAUNCHERS, askForJson, runHeadless } from './headless.mjs';
@@ -22,6 +22,9 @@ import { isInstant, localDate, localIso } from './local-time.mjs';
 import { failureOf, runCommand } from './run-command.mjs';
 import { writeSourceFile } from './source-file.mjs';
 import { findValues } from './wife-found.mjs';
+import {
+  earlierWifeRequests, messageKey, regroupMessageIds, REQUEST_FILES_FOLDER, requestFilePath, uniqueFileName, wifeRequestId,
+} from './wife-groups.mjs';
 import { readWifeSettings } from './wife-settings.mjs';
 
 const BEEPER_API = 'http://localhost:23373';
@@ -42,7 +45,6 @@ const CHAT_SEARCH_RETRY_LIMIT_MILLISECONDS = 60_000;
 const WEB_TIMEOUTS = { connectMilliseconds: 15_000, totalMilliseconds: 30_000 };
 const DOWNLOAD_TIMEOUTS = { connectMilliseconds: 15_000, totalMilliseconds: 120_000 };
 const REACTION_TYPE = 'REACTION';
-const REQUEST_FILES_FOLDER = 'wife';
 const SORTING_LOG_FILE = join('sources', 'wife-sorting.log');
 const NOTE_PATH = join('_Projekty', 'wife', 'wife.md');
 const NOTE_BLOCK_ID = /\^(wife-[0-9a-f]{12})(?![0-9a-z-])/g;
@@ -72,6 +74,21 @@ const SORTING_SYSTEM_PROMPT = `You sort the messages a wife sent her husband in 
 - When in doubt, ${ACTIONABLE}.`;
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
+
+const HTML_ENTITY = /&(?:(amp|lt|gt|quot|apos|#39)|#(\d{1,7})|#x([0-9a-f]{1,6}));/gi;
+const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" };
+
+// Beeper gives some networks' message text with HTML character entities, so a link's `&` arrives as `&amp;`.
+export function decodeHtmlEntities(value) {
+  return value.replace(HTML_ENTITY, (entity, name, decimal, hexadecimal) => {
+    if (name) return NAMED_ENTITIES[name.toLowerCase()];
+    const codePoint = Number.parseInt(decimal ?? hexadecimal, decimal ? 10 : 16);
+    const isCharacter = codePoint > 0 && codePoint <= 0x10ffff && !(codePoint >= 0xd800 && codePoint <= 0xdfff);
+    return isCharacter ? String.fromCodePoint(codePoint) : entity;
+  });
+}
+
+const messageTextOf = (message) => decodeHtmlEntities(text(message.text));
 
 // The answer of one request, read by `readAnswer`; it fails when no answer starts within the connection timeout or
 // none completes within the total one.
@@ -109,7 +126,7 @@ function beeperClient(fetchFunction, token) {
 // A message holds something when it has an attachment, or text that is more than emoji.
 function holdsSomething(message) {
   if (Array.isArray(message.attachments) && message.attachments.length > 0) return true;
-  const messageText = text(message.text);
+  const messageText = messageTextOf(message);
   return Boolean(messageText) && !(EMOJI.test(messageText) && EMOJI_ONLY.test(messageText));
 }
 
@@ -142,15 +159,6 @@ export function safeFileName(name) {
   if (cleaned.length <= MAXIMUM_FILE_NAME_LENGTH) return cleaned;
   const extension = extname(cleaned).slice(0, 16);
   return `${cleaned.slice(0, MAXIMUM_FILE_NAME_LENGTH - extension.length)}${extension}`;
-}
-
-function uniqueFileName(name, usedNames) {
-  let candidate = name;
-  for (let number = 2; usedNames.has(candidate.toLowerCase()); number++) {
-    candidate = `${basename(name, extname(name))} (${number})${extname(name)}`;
-  }
-  usedNames.add(candidate.toLowerCase());
-  return candidate;
 }
 
 function modelLinkOf(links) {
@@ -201,11 +209,16 @@ export async function writeWifeSource({
   }
 
   const { leftOutIds, returningIds } = await outcomeRequestIds({ day: basename(dayDirectory), vaultDirectory, dataDirectory });
+  const earlierRequests = await earlierWifeRequests(dayDirectory);
+  const leftOutMessageKeys = new Set(earlierRequests.filter((request) => leftOutIds.has(request.id))
+    .flatMap((request) => request.messageIds.map((messageId) => messageKey(request.chatId, messageId))));
   const candidates = [];
   for (const chat of chats) {
-    for (const group of groupRequests(chat.messages)) {
+    for (const carriedOverGroup of carriedOverGroups(chat, earlierRequests)) {
+      const group = carriedOverGroup.filter((message) => !leftOutMessageKeys.has(messageKey(chat.id, message.id)));
+      if (group.length === 0) continue;
       const sentAt = Date.parse(group[0].timestamp);
-      const id = briefItemId('wife', chat.id, group[0].id);
+      const id = wifeRequestId(chat.id, group[0].id);
       if (sentAt > until || leftOutIds.has(id)) continue;
       const isReturning = returningIds.has(id);
       if (sentAt >= (isReturning ? carryOverStart : since)) candidates.push({ id, chat, group, isReturning });
@@ -245,6 +258,19 @@ function sortingRefusal(answer, keys) {
   if (missingKeys.length > 0) return `groups ${missingKeys.join(', ')} have no answer`;
   const invalidKey = keys.find((key) => answer[key] !== ACTIONABLE && answer[key] !== CONVERSATION);
   return invalidKey === undefined ? null : `the answer for ${invalidKey} is neither "${ACTIONABLE}" nor "${CONVERSATION}"`;
+}
+
+// A chat's bursts regrouped as the earlier document's requests grouped its messages, each group's messages in the bursts'
+// order: oldest first, messages of one time as Beeper listed them, so the first message and the request id match
+// wife-groups.mjs's.
+function carriedOverGroups(chat, earlierRequests) {
+  const groups = groupRequests(chat.messages);
+  const orderedMessages = groups.flat();
+  const messagesById = new Map(orderedMessages.map((message) => [message.id, message]));
+  const orderOf = new Map(orderedMessages.map((message, index) => [message.id, index]));
+  const earlierGroups = earlierRequests.filter((request) => request.chatId === chat.id).map(({ messageIds }) => ({ chatId: chat.id, messageIds }));
+  return regroupMessageIds(groups.map((group) => ({ chatId: chat.id, messageIds: group.map((message) => message.id) })), earlierGroups)
+    .map(({ messageIds }) => messageIds.map((messageId) => messagesById.get(messageId)).sort((left, right) => orderOf.get(left.id) - orderOf.get(right.id)));
 }
 
 // Sorts `groups` in one session of the cheapest tier: `{ conversationIds, record, failure }`. Without groups no model
@@ -320,13 +346,13 @@ async function outcomeRequestIds({ day, vaultDirectory, dataDirectory }) {
   return { leftOutIds, returningIds: new Set([...idsIn(latest.outcome.snoozed), ...idsIn(latest.outcome.undecided)]) };
 }
 
-const textOf = (group) => group.map((message) => text(message.text)).filter(Boolean).join('\n');
+const textOf = (group) => group.map(messageTextOf).filter(Boolean).join('\n');
 const attachmentsOf = (group) => group.flatMap((message) => (Array.isArray(message.attachments) ? message.attachments : []));
 
 function linksOf(group, groupText) {
   return [...new Set([
     ...(groupText.match(LINK) ?? []),
-    ...group.flatMap((message) => (Array.isArray(message.links) ? message.links : []).map((preview) => text(preview?.url))),
+    ...group.flatMap((message) => (Array.isArray(message.links) ? message.links : []).map((preview) => decodeHtmlEntities(text(preview?.url)))),
   ])].filter((url) => URL.canParse(url));
 }
 
@@ -337,13 +363,20 @@ async function requestOf({ id, chat, group, beeper, fetchFunction, requestsDirec
   const requestDirectory = join(requestsDirectory, id);
   const usedNames = new Set();
   const files = [];
-  for (const attachment of attachmentsOf(group)) {
-    const name = uniqueFileName(safeFileName(attachment.fileName || basename(text(attachment.srcURL).split('?')[0]) || 'attachment'), usedNames);
-    try {
-      files.push(await saveAttachment({ attachment, name, id, requestDirectory, beeper, fetchFunction }));
-    } catch (error) {
-      failures.push(`Request ${id}: the attachment ${name} was not downloaded: ${error.message}.`);
+  const messages = [];
+  for (const message of group) {
+    const fileNames = [];
+    for (const attachment of attachmentsOf([message])) {
+      const name = uniqueFileName(safeFileName(attachment.fileName || basename(text(attachment.srcURL).split('?')[0]) || 'attachment'), usedNames);
+      try {
+        files.push(await saveAttachment({ attachment, name, id, requestDirectory, beeper, fetchFunction }));
+        fileNames.push(name);
+      } catch (error) {
+        failures.push(`Request ${id}: the attachment ${name} was not downloaded: ${error.message}.`);
+      }
     }
+    const messageText = messageTextOf(message);
+    messages.push({ id: message.id, sentAt: localIso(new Date(message.timestamp)), text: messageText, links: linksOf([message], messageText), files: fileNames });
   }
   const modelLink = modelLinkOf(links);
   const model = modelLink ? await modelOf({ modelLink, id, requestDirectory, usedNames, fetchFunction, failures }) : null;
@@ -358,10 +391,9 @@ async function requestOf({ id, chat, group, beeper, fetchFunction, requestsDirec
     files,
     model,
     found: findValues(requestText, localDate(new Date(group[0].timestamp))),
+    messages,
   };
 }
-
-const relativePath = (id, name) => `${REQUEST_FILES_FOLDER}/${id}/${name}`;
 
 async function saveAttachment({ attachment, name, id, requestDirectory, beeper, fetchFunction }) {
   const answer = await beeper.post('/v1/assets/download', { url: text(attachment.id) || text(attachment.srcURL) });
@@ -378,7 +410,7 @@ async function saveAttachment({ attachment, name, id, requestDirectory, beeper, 
   }
   const { size } = await stat(target);
   const mimeType = text(attachment.mimeType) || MIME_TYPES[extname(name).toLowerCase()] || 'application/octet-stream';
-  return { name, path: relativePath(id, name), mimeType, size };
+  return { name, path: requestFilePath(id, name), mimeType, size };
 }
 
 async function readModelDetails(modelLink, fetchFunction) {
@@ -423,7 +455,7 @@ async function modelOf({ modelLink, id, requestDirectory, usedNames, fetchFuncti
     const name = uniqueFileName(`cover.${coverExtension(details.coverUrl, contentType)}`, usedNames);
     await mkdir(requestDirectory, { recursive: true });
     await writeFile(join(requestDirectory, name), bytes);
-    model.image = relativePath(id, name);
+    model.image = requestFilePath(id, name);
   } catch (error) {
     failures.push(`Request ${id}: the cover of ${modelLink.url} was not downloaded: ${error.message}.`);
   }
