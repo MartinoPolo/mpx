@@ -3,8 +3,9 @@
 // validator. Calendar, mail and Slack come from the gatherers' sources, the capture lines and move destinations from
 // sources/triage.json, bookmarks from the bookmarks bridge, AI
 // news from sources/news.json with the picks and summaries of sources/news-digest.json, the wife's requests from
-// sources/wife.json with the wishlists of sources/wishlists.json, each request with a default suggestion until the
-// judgement's `wife` key words it; sources/triage-judgement.json
+// sources/wife.json, regrouped by the judgement's `wifeGroups`, with the wishlists of sources/wishlists.json, each request
+// with a default suggestion (a gifts one with a gift per link she sent) until the judgement's `wife` key words it;
+// sources/triage-judgement.json
 // and <day>/daily-brief.judgement.json add the judgement, with the groups of neighbouring captures the app shows as one row; the brief is read, not narrated, so every chapter's narration
 // is empty. The
 // latest outcome the app wrote leaves out dismissed items and kept lines and brings back snoozed and undecided ones. Prints the items with their ids, every item and bookmark still
@@ -20,6 +21,7 @@ import { validateBrief } from './alfred-app.mjs';
 import { briefItemId } from './brief-id.mjs';
 import { dismissalsOf, idsIn, latestOutcome } from './brief-outcome.mjs';
 import { calendarSchedule } from './calendar-schedule.mjs';
+import { giftTitleOf, normalizedLink } from './gift-links.mjs';
 import {
   JUDGEMENT_FILE, NEWS_DIGEST_FILE, NEWS_FILE, NEWS_STORY_LIMIT, REPOS_FILE, TRIAGE_FILE, TRIAGE_JUDGEMENT_FILE, WIFE_FILE,
   WISHLISTS_FILE,
@@ -28,6 +30,7 @@ import { isInstant, localIso } from './local-time.mjs';
 import { readNote } from './note-lines.mjs';
 import { pipelineAlertState } from './pipeline-state.mjs';
 import { plainText } from './wife-found.mjs';
+import { regroupRequests } from './wife-groups.mjs';
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MAIL_ADDRESS_PATTERN = /^[^\s@<>,]+@[^\s@<>,]+$/;
@@ -480,6 +483,8 @@ function wishlistsSourceListing() {
 
 const firstLineOf = (request) => request.text.split('\n')[0].trim() || request.files[0]?.name || 'Attachment';
 const isModelLink = (url) => /^https?:\/\/(?:www\.)?(?:makerworld|printables)\.com\//i.test(url);
+// The links she sent that can be gifts: every valid link but a 3D model's.
+const shopLinksOf = (links) => links.filter((url) => URL.canParse(url) && !isModelLink(url));
 
 function isShopLink(url) {
   const { hostname, pathname } = new URL(url);
@@ -493,20 +498,81 @@ function defaultWifeCategory(request) {
   const printable = request.files.some((file) => file.mimeType === 'application/pdf' || file.mimeType.startsWith('image/'));
   if (printable && (PRINT_WORDS.test(plain) || request.found.copies)) return 'print';
   if (request.found.amount || request.found.account) return 'payment';
-  const links = request.links.filter((url) => URL.canParse(url) && !isModelLink(url));
+  const links = shopLinksOf(request.links);
   if (links.some(isShopLink) || (links.length > 0 && GIFT_WORDS.test(plain))) return 'wishlist';
   return 'other';
 }
 
 // A payment, print or 3D print goes to the checklist, a shop or gift link to the wishlists, the rest is seen.
-function defaultWifeSuggestion(request) {
+function defaultWifeSuggestion(request, wishlistIds) {
   const category = defaultWifeCategory(request);
   const action = category === 'wishlist' ? 'gifts' : category === 'other' ? 'seen' : 'checklist';
-  return { action, wording: firstLineOf(request), category, priority: DEFAULT_WIFE_PRIORITY, due: request.found.due ?? null, wishlistIds: [], together: 'each' };
+  const suggestion = { action, wording: firstLineOf(request), category, priority: DEFAULT_WIFE_PRIORITY, due: request.found.due ?? null, wishlistIds: [], together: 'each' };
+  return withGifts(request.id, suggestion, undefined, wishlistIds, request.links);
+}
+
+// The chapter's wishlists whose gifts already hold `url`.
+function wishlistsHolding(url) {
+  const normalized = normalizedLink(url);
+  return offeredWishlists.filter((wishlist) => Array.isArray(wishlist.giftLinks) && wishlist.giftLinks.some((giftLink) => normalizedLink(giftLink) === normalized))
+    .map((wishlist) => wishlist.id);
+}
+
+// The links of a request that can be gifts, once each.
+function giftLinksOf(requestLinks) {
+  const links = shopLinksOf(requestLinks);
+  return links.filter((url, index) => links.findIndex((other) => normalizedLink(other) === normalizedLink(url)) === index);
+}
+
+// The judgement's gifts by their link's normalized form, or null when there are none or they are invalid (reported).
+function judgedGiftsByLink(requestId, judgedGifts, links, wishlistIds) {
+  if (judgedGifts === undefined) return null;
+  const refuse = (reason) => {
+    problems.push(`The wife judgement of ${requestId} has invalid gifts: ${reason}; the default gifts stand.`);
+    return null;
+  };
+  if (!Array.isArray(judgedGifts)) return refuse('they are not a list');
+  const giftsByLink = new Map();
+  for (const gift of judgedGifts) {
+    if (typeof gift !== 'object' || gift === null || Array.isArray(gift)) return refuse(`${JSON.stringify(gift)} is not an object`);
+    const url = typeof gift.url === 'string' ? links.find((link) => normalizedLink(link) === normalizedLink(gift.url)) : undefined;
+    if (url === undefined) return refuse(`${JSON.stringify(gift.url)} is not a gift link of the request`);
+    if (giftsByLink.has(normalizedLink(url))) return refuse(`${url} has two entries`);
+    if (gift.title !== undefined && text(gift.title) === '') return refuse(`the title of ${url} is empty`);
+    if (!Array.isArray(gift.wishlistIds) || !gift.wishlistIds.every((id) => wishlistIds.has(id))) {
+      return refuse(`the wishlistIds of ${url} ${JSON.stringify(gift.wishlistIds)} are not the chapter's wishlists`);
+    }
+    if (gift.together !== undefined && !WIFE_TOGETHER.includes(gift.together)) return refuse(`the together of ${url} is ${JSON.stringify(gift.together)}`);
+    giftsByLink.set(normalizedLink(url), { title: text(gift.title) || undefined, wishlistIds: [...new Set(gift.wishlistIds)], together: gift.together });
+  }
+  return giftsByLink;
+}
+
+// A gifts suggestion gets one gift per link she sent, each with the lists the judgement gives it (else the
+// suggestion's), never one that already holds it, and its wishlistIds become theirs; another action has no gifts.
+function withGifts(requestId, { gifts: _formerGifts, ...suggestion }, judgedGifts, wishlistIds, requestLinks) {
+  if (suggestion.action !== 'gifts') {
+    if (judgedGifts !== undefined) problems.push(`The wife judgement of ${requestId} gives gifts to a ${suggestion.action} suggestion; they are left out.`);
+    return suggestion;
+  }
+  const links = giftLinksOf(requestLinks);
+  const giftsByLink = judgedGiftsByLink(requestId, judgedGifts, links, wishlistIds);
+  const gifts = links.map((url) => {
+    const judged = giftsByLink?.get(normalizedLink(url));
+    if (giftsByLink && !judged) problems.push(`The wife judgement of ${requestId} gives no gift for ${url}; it goes to no list.`);
+    const already = wishlistsHolding(url);
+    const chosenIds = judged ? judged.wishlistIds : giftsByLink ? [] : suggestion.wishlistIds;
+    const heldIds = chosenIds.filter((id) => already.includes(id));
+    if (heldIds.length > 0) problems.push(`Wife request ${requestId}: ${url} is already on ${heldIds.join(', ')}; dropped from its gift's lists.`);
+    return { url, title: judged?.title ?? giftTitleOf(url), wishlistIds: chosenIds.filter((id) => !already.includes(id)), together: judged?.together ?? suggestion.together, already };
+  });
+  // A gift idea without a link keeps the suggestion's lists.
+  if (gifts.length === 0) return { ...suggestion, gifts };
+  return { ...suggestion, wishlistIds: [...new Set(gifts.flatMap((gift) => gift.wishlistIds))], gifts };
 }
 
 // The judgement's fields over the default suggestion; an invalid field keeps the default and is reported.
-function judgedWifeSuggestion(request, judged, wishlistIds) {
+function judgedWifeSuggestion(request, judged, wishlistIds, requestLinks) {
   if (judged === undefined || judged === ACCEPT_DEFAULT) return request.suggestion;
   if (typeof judged !== 'object' || judged === null || Array.isArray(judged)) {
     problems.push(`The wife judgement of ${request.id} is neither an object nor "${ACCEPT_DEFAULT}"; its default stands.`);
@@ -527,25 +593,38 @@ function judgedWifeSuggestion(request, judged, wishlistIds) {
     if (isValid(judged[field])) suggestion[field] = typeof judged[field] === 'string' ? judged[field].trim() : judged[field];
     else problems.push(`The wife judgement of ${request.id} has an invalid ${field} ${JSON.stringify(judged[field])}; its default stands.`);
   }
-  return suggestion;
+  return withGifts(request.id, suggestion, judged.gifts, wishlistIds, requestLinks);
 }
 
-// The wife's requests wife.mjs read, each an item with its default suggestion, and the wishlists a gift can go to.
-// The contract requires request text, so a message of attachments only gets a placeholder like Slack's.
-function wifeChapter() {
+// The wife's requests wife.mjs read, regrouped as the judgement's `wifeGroups` list, each an item with its default
+// suggestion, and the wishlists a gift can go to: `{ chapter, linksById, regroupedIds }`. The contract requires request
+// text, so a message of attachments only gets a placeholder like Slack's; her links and messages stay out of the
+// document, the links in `linksById` for the judged gifts.
+async function wifeChapter() {
   for (const failure of Array.isArray(wifeSource.failures) ? wifeSource.failures : []) problems.push(`Wife chats: ${failure}`);
+  for (const failure of Array.isArray(wishlistsSource?.failures) ? wishlistsSource.failures : []) problems.push(`Přejeme si wishlists: ${failure}`);
   const sourceRequests = wifeStatus() === 'read' && Array.isArray(wifeSource.requests) ? wifeSource.requests : [];
-  const requests = sourceRequests.map(({ links, ...request }) => ({
-    id: request.id, short: shorten(firstLineOf(request)), link: null, options: [], ...request, text: request.text || '(attachment only)', suggestion: defaultWifeSuggestion({ ...request, links }),
-  }));
-  return {
+  const regrouping = await regroupRequests({ requests: sourceRequests, wifeGroups: judgement.wifeGroups, dayDirectory });
+  problems.push(...regrouping.problems);
+  const wishlistIds = new Set(offeredWishlists.map((wishlist) => wishlist.id));
+  const linksById = new Map();
+  const requests = regrouping.requests.map(({ links, messages: _messages, ...request }) => {
+    const requestLinks = Array.isArray(links) ? links : [];
+    linksById.set(request.id, requestLinks);
+    return {
+      id: request.id, short: shorten(firstLineOf(request)), link: null, options: [], ...request, text: request.text || '(attachment only)',
+      suggestion: defaultWifeSuggestion({ ...request, links: requestLinks }, wishlistIds),
+    };
+  });
+  const chapter = {
     narration: [],
     status: wifeStatus(),
     reason: wifeReason(),
     readAt: wifeStatus() === 'read' && isInstant(wifeSource.readAt) ? wifeSource.readAt : null,
     requests,
-    wishlists: offeredWishlists,
+    wishlists: offeredWishlists.map(({ giftLinks: _giftLinks, ...wishlist }) => wishlist),
   };
+  return { chapter, linksById, regroupedIds: regrouping.regroupedIds };
 }
 
 function itemLists(document) {
@@ -635,7 +714,8 @@ function checkNoteSuggestion({ action, destination }, lines, destinations) {
   }
 }
 
-function applyJudgement(document, destinations) {
+// `wifeLinksById` holds each wife request's links, which the document leaves out, for its judged gifts.
+function applyJudgement(document, destinations, wifeLinksById) {
   const knownIds = new Set();
   const wishlistIds = new Set((document.chapters.wife?.wishlists ?? []).map((wishlist) => wishlist.id));
   for (const [listName, items] of itemLists(document)) {
@@ -648,7 +728,7 @@ function applyJudgement(document, destinations) {
       const suggestion = noteSuggestions[item.id];
       if (suggestion && suggestion !== ACCEPT_DEFAULT) item.suggestion = suggestion;
       if (listName === 'capture notes') checkNoteSuggestion(item.suggestion, [item], destinations);
-      if (listName === 'wife') item.suggestion = judgedWifeSuggestion(item, judgement.wife?.[item.id], wishlistIds);
+      if (listName === 'wife') item.suggestion = judgedWifeSuggestion(item, judgement.wife?.[item.id], wishlistIds, wifeLinksById.get(item.id) ?? []);
       const offersReply = item.options?.some((option) => option.kind === 'reply');
       if (listName.startsWith('mail') && offersReply && !item.messageId) {
         problems.push(`Mail "${item.short}" has no messageId; its reply draft would start a new mail instead of replying.`);
@@ -703,6 +783,7 @@ function captureGroups(notes, destinations) {
 
 const imapMailboxes = (judgement.mailboxes ?? []).map(imapMailbox);
 const episodePaths = await openEpisodePaths();
+const wife = wifeSource ? await wifeChapter() : null;
 const document = {
   schemaVersion: 1,
   day,
@@ -720,7 +801,7 @@ const document = {
   ],
   chapters: {
     calendar: calendarChapter(),
-    ...(wifeSource ? { wife: wifeChapter() } : {}),
+    ...(wife ? { wife: wife.chapter } : {}),
     mail: await mailChapter(imapMailboxes),
     slack: slackChapter(),
     capture: await captureChapter(),
@@ -734,7 +815,7 @@ dropRepeatedItems(document);
 const latest = await latestOutcome(day, readJson);
 const { report: outcomeReport, returnedIds } = latest ? await applyOutcome(document, latest) : { report: 'No outcome from the app yet.', returnedIds: new Set() };
 const destinations = Array.isArray(triage?.destinations) ? triage.destinations : [];
-applyJudgement(document, destinations);
+applyJudgement(document, destinations, wife?.linksById ?? new Map());
 const groups = captureGroups(document.chapters.capture.notes, destinations);
 // Written only when there are groups, so a document without any stays valid for an app that does not know them.
 if (groups.length > 0) document.chapters.capture.groups = groups;
@@ -768,6 +849,13 @@ function itemLabel(item) {
 const noteTextById = new Map(document.chapters.capture.notes.map((note) => [note.id, note.lineText]));
 const groupLines = groups.map(({ id, noteIds, suggestion }) => `  ${id}  ${suggestion.action}: ${noteIds.map((noteId) => `${noteId} ${noteTextById.get(noteId)}`).join(' | ')}`);
 const itemLines = itemLists(document).flatMap(([listName, items]) => items.map((item) => `  ${item.id}  ${listName}: ${itemLabel(item)}`));
+const wifeRequests = document.chapters.wife?.requests ?? [];
+const wifeGiftLines = wifeRequests.filter((request) => request.suggestion.gifts?.length > 0).flatMap((request) => [
+  `  ${request.id}:`,
+  ...request.suggestion.gifts.map((gift) => `    ${gift.url}  [${gift.wishlistIds.join(', ') || 'no list'}]${gift.already.length > 0 ? `  [already on ${gift.already.join(', ')}]` : ''}`),
+]);
+const regroupedWifeIds = new Set(wife?.regroupedIds ?? []);
+const regroupedLines = wifeRequests.filter((request) => regroupedWifeIds.has(request.id)).map((request) => `  ${request.id}  ${request.messageIds.join(', ')}: ${request.short}`);
 // A bookmark is judged once it is in the document; a returned item keeps the judgement of the day it came from.
 const judgedIds = new Set([...Object.keys(judgement.options ?? {}), ...Object.keys(noteSuggestions), ...Object.keys(judgement.wife ?? {}), ...returnedIds]);
 const unjudgedLists = itemLists(document).filter(([listName]) => listName !== 'capture bookmarks')
@@ -799,6 +887,10 @@ const report = [
   ...(wifeStatus() === 'read' ? [wifeSortingReport()] : []),
   `Items:\n${itemLines.join('\n') || '  none'}`,
   `Capture groups (one row in the app, its captures in order):\n${groupLines.join('\n') || '  none'}`,
+  ...(document.chapters.wife ? [
+    `Wife gifts (link [lists] [lists that already hold it]):\n${wifeGiftLines.join('\n') || '  none'}`,
+    `Wife requests regrouped by wifeGroups (judge each for its new messages):\n${regroupedLines.join('\n') || '  none'}`,
+  ] : []),
   ...(document.chapters.news ? [`News:\n${document.chapters.news.items.map((item) => `  ${item.id}  ${item.kind}: ${item.title} (${item.source})`).join('\n') || '  none'}`] : []),
   `Items without judgement (judge each in daily-brief.judgement.json, or "${ACCEPT_DEFAULT}" to accept the default shown):\n${unjudgedItemLines.join('\n') || '  none'}`,
   `Bookmarks without judgement:\n${unjudgedBookmarks.join('\n') || '  none'}`,

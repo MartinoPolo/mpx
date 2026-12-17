@@ -10,8 +10,9 @@ import { pathToFileURL } from 'node:url';
 const scriptDirectory = resolve('content/skills/morning-brief/scripts');
 const importScript = (name: string) => import(pathToFileURL(join(scriptDirectory, name)).href);
 const { findAccount, findAmount, findCopies, findDue, findVariableSymbol } = await importScript('wife-found.mjs');
-const { groupRequests, writeWifeSource } = await importScript('wife.mjs');
+const { decodeHtmlEntities, groupRequests, writeWifeSource } = await importScript('wife.mjs');
 const { offeredWishlists, writeWishlistsSource } = await importScript('wishlists.mjs');
+const { regroupRequests } = await importScript('wife-groups.mjs');
 const { briefItemId } = await importScript('brief-id.mjs');
 
 const DAY = '2026-11-30';
@@ -243,14 +244,19 @@ test('wife.mjs reads her actionable requests in the window and the snoozed ones 
     assert.deepEqual(payment, {
       id: paymentId, chatId: CHAT_ID, messageIds: ['m2', 'm3'], network: 'WhatsApp', sentAt: payment.sentAt,
       text: 'Zaplať prosím 1 250 Kč za kroužek na 2100123456/2010\nVS 4417, do úterka', links: [], files: [], model: null,
-      found: { amount: '1 250 Kč', account: '2100123456/2010', variableSymbol: '4417', due: '2026-12-01', copies: null },
+      found: { amount: '1 250 Kč', account: '2100123456/2010', variableSymbol: '4417', due: '2026-12-01', copies: null }, messages: payment.messages,
     });
     assert.equal(Date.parse(payment.sentAt), Date.parse('2026-11-29T08:00:00Z'));
+    assert.deepEqual(payment.messages.map((entry: Json) => [entry.id, Date.parse(entry.sentAt), entry.text, entry.links, entry.files]), [
+      ['m2', Date.parse('2026-11-29T08:00:00Z'), 'Zaplať prosím 1 250 Kč za kroužek na 2100123456/2010', [], []],
+      ['m3', Date.parse('2026-11-29T08:02:00Z'), 'VS 4417, do úterka', [], []],
+    ], 'each request keeps its messages');
 
     const printId = briefItemId('wife', CHAT_ID, 'm6');
     assert.deepEqual(print.files, [{ name: 'prihlaska.pdf', path: `wife/${printId}/prihlaska.pdf`, mimeType: 'application/pdf', size: 4 }]);
     assert.equal(await readFile(join(fixture.dayDirectory, 'wife', printId, 'prihlaska.pdf'), 'utf8'), '%PDF');
     assert.deepEqual([print.found.copies, print.found.due], [2, '2026-12-05']);
+    assert.deepEqual(print.messages.map((entry: Json) => [entry.id, entry.files]), [['m6', ['prihlaska.pdf']], ['m7', []]], 'a message keeps the names of its saved files');
 
     const makerWorldId = briefItemId('wife', CHAT_ID, 'm9');
     assert.deepEqual(makerWorld.model, { source: 'makerworld', url: MAKERWORLD_LINK, title: 'Toothbrush holder', creator: 'Maker Example', image: `wife/${makerWorldId}/cover.png` });
@@ -406,23 +412,36 @@ const listedWishlists = [
   { id: 'w5', shortId: 'mno345', title: 'Someone unmapped', recipientDisplayName: 'Petr Example', status: 'active', kind: 'permanent', occasion: 'permanent', eventDate: null, role: 'recipient' },
 ];
 
-test('wishlists.mjs offers the active and draft lists I can edit whose recipient wife.json maps', async () => {
+test('wishlists.mjs offers the active and draft lists I can edit whose recipient wife.json maps, with their address and gift links', async () => {
   await withFixture(async (fixture) => {
     await writeSettings(fixture);
     const calls: ProgramCall[] = [];
+    const cliPath = join(fixture.home, 'projects', 'prejemesi', 'packages', 'cli', 'dist', 'bin.js');
+    const giftsOf = { abc123: [{ name: 'Scarf', links: [{ url: 'https://www.shop.example/p/scarf?utm_source=x' }, { url: 'not a link' }] }, { name: 'Book', links: [] }] };
     const record = await writeWishlistsSource({
       dayDirectory: fixture.dayDirectory, retainedRoot: fixture.retainedRoot, projectsRoot: join(fixture.home, 'projects'), now: new Date('2026-11-30T06:00:00Z'),
+      baseUrl: 'https://prejemesi.cz',
       runProgram: async (program: string, programArguments: string[]) => {
         calls.push({ program, programArguments });
-        return { ok: true, stdout: JSON.stringify({ wishlists: listedWishlists }), stderr: '', failure: null };
+        if (programArguments[1] === 'wishlists') return { ok: true, stdout: JSON.stringify({ wishlists: listedWishlists }), stderr: '', failure: null };
+        const shortId = programArguments.at(-1) as keyof typeof giftsOf;
+        if (!giftsOf[shortId]) return { ok: false, stdout: '', stderr: 'Not found.\n', failure: 'exit code 1' };
+        return { ok: true, stdout: JSON.stringify({ result: { role: 'recipient', gifts: giftsOf[shortId] } }), stderr: '', failure: null };
       },
     });
     assert.equal(calls[0]?.program, process.execPath);
-    assert.deepEqual(calls[0]?.programArguments, [join(fixture.home, 'projects', 'prejemesi', 'packages', 'cli', 'dist', 'bin.js'), 'wishlists']);
-    assert.deepEqual(record.wishlists, [
-      { id: 'abc123', label: 'Christmas list', person: 'Wife', kind: 'occasion', occasion: 'christmas', eventDate: '2026-12-24T00:00:00.000Z', status: 'active' },
-      { id: 'def456', label: 'Ongoing wishes', person: 'Ema', kind: 'permanent', occasion: 'permanent', eventDate: null, status: 'draft' },
+    assert.deepEqual(calls.map((call) => call.programArguments), [
+      [cliPath, 'wishlists'], [cliPath, 'gifts', 'list', '--wishlist', 'abc123'], [cliPath, 'gifts', 'list', '--wishlist', 'def456'],
     ]);
+    assert.deepEqual(record.wishlists, [
+      {
+        id: 'abc123', label: 'Christmas list', person: 'Wife', kind: 'occasion', occasion: 'christmas', eventDate: '2026-12-24T00:00:00.000Z', status: 'active',
+        url: 'https://prejemesi.cz/w/abc123', giftLinks: ['https://www.shop.example/p/scarf?utm_source=x'],
+      },
+      { id: 'def456', label: 'Ongoing wishes', person: 'Ema', kind: 'permanent', occasion: 'permanent', eventDate: null, status: 'draft', url: 'https://prejemesi.cz/w/def456', giftLinks: null },
+    ]);
+    assert.deepEqual(record.failures, ['The gifts of Ongoing wishes (def456) were not read: Not found. (exit code 1).'], 'a list whose gifts were not read is a failure, not the whole source');
+    assert.equal(record.status, 'read');
     assert.deepEqual(await readJson(join(fixture.dayDirectory, 'sources', 'wishlists.json')), record);
     assert.deepEqual(offeredWishlists(listedWishlists, {}), [], 'a recipient without a person is not offered');
   });
@@ -435,7 +454,37 @@ test('a failed Přejeme si CLI leaves the wishlists not read', async () => {
       dayDirectory: fixture.dayDirectory, retainedRoot: fixture.retainedRoot, projectsRoot: join(fixture.home, 'projects'),
       runProgram: async () => ({ ok: false, stdout: '', stderr: 'Not logged in.\n', failure: 'exit code 1' }),
     });
-    assert.deepEqual(record, { status: 'not-read', reason: 'The Přejeme si CLI failed: Not logged in. (exit code 1).', readAt: null, wishlists: [] });
+    assert.deepEqual(record, { status: 'not-read', reason: 'The Přejeme si CLI failed: Not logged in. (exit code 1).', readAt: null, wishlists: [], failures: [] });
+  });
+});
+
+test('a gifts list without JSON or a gifts array leaves that list\'s gift links unread, and list addresses default to Přejeme si', async () => {
+  await withFixture(async (fixture) => {
+    await writeSettings(fixture);
+    const formerBaseUrl = process.env.PREJEMESI_URL;
+    const readWishlists = () => writeWishlistsSource({
+      dayDirectory: fixture.dayDirectory, retainedRoot: fixture.retainedRoot, projectsRoot: join(fixture.home, 'projects'),
+      runProgram: async (_program: string, programArguments: string[]) => {
+        if (programArguments[1] === 'wishlists') return { ok: true, stdout: JSON.stringify({ wishlists: listedWishlists }), stderr: '', failure: null };
+        const stdout = programArguments.at(-1) === 'abc123' ? 'Signed out.' : JSON.stringify({ result: { role: 'recipient' } });
+        return { ok: true, stdout, stderr: '', failure: null };
+      },
+    });
+    try {
+      delete process.env.PREJEMESI_URL;
+      const record = await readWishlists();
+      assert.deepEqual(record.wishlists.map((wishlist: Json) => [wishlist.id, wishlist.url, wishlist.giftLinks]), [
+        ['abc123', 'https://prejemesi.cz/w/abc123', null], ['def456', 'https://prejemesi.cz/w/def456', null],
+      ]);
+      assert.equal(record.failures.length, 2);
+      assert.match(record.failures[0], /^The gifts of Christmas list \(abc123\) were not read: it printed no JSON: /);
+      assert.equal(record.failures[1], 'The gifts of Ongoing wishes (def456) were not read: its answer lists no gifts.');
+      process.env.PREJEMESI_URL = 'http://localhost:5173';
+      assert.equal((await readWishlists()).wishlists[0].url, 'http://localhost:5173/w/abc123', 'PREJEMESI_URL moves the addresses with the CLI');
+    } finally {
+      if (formerBaseUrl === undefined) delete process.env.PREJEMESI_URL;
+      else process.env.PREJEMESI_URL = formerBaseUrl;
+    }
   });
 });
 
@@ -514,7 +563,10 @@ test('daily-brief.mjs writes the wife chapter second, with default suggestions u
     const judged = await runDocument(fixture);
     const [payment, , , gift] = judged.document.chapters.wife.requests;
     assert.deepEqual(payment.suggestion, { action: 'checklist', wording: 'Pay 1 250 Kč for the club', category: 'payment', priority: 4, due: '2026-12-01', wishlistIds: [], together: 'each' });
-    assert.deepEqual(gift.suggestion, { action: 'gifts', wording: 'A gift she likes', category: 'wishlist', priority: 3, due: null, wishlistIds: [], together: 'shared' });
+    assert.deepEqual(gift.suggestion, {
+      action: 'gifts', wording: 'A gift she likes', category: 'wishlist', priority: 3, due: null, wishlistIds: [], together: 'shared',
+      gifts: [{ url: 'https://www.shop.example/p/123', title: 'shop.example', wishlistIds: [], together: 'shared', already: [] }],
+    });
     assert.match(judged.stdout, /The wife judgement of wife-gift has an invalid wishlistIds \["abc123","unknown"\]; its default stands\./);
     assert.match(judged.stdout, /The judgement names items the document does not have: wife-gone\./);
     assert.deepEqual(judged.document.chapters.wife.narration, []);
@@ -536,5 +588,285 @@ test('a wife source not read gives the chapter with its reason and no requests, 
     assert.deepEqual([chapter.status, chapter.reason, chapter.readAt, chapter.requests, chapter.wishlists], ['not-read', 'Beeper did not start: timed out after 150 s.', null, [], []]);
     assert.ok(notRead.document.sources.some((source: Json) => source.name === 'Wife chats' && source.status === 'not-read'));
     assert.equal(existsSync(join(fixture.dayDirectory, 'daily-brief.json')), true);
+  });
+});
+
+test('wife.mjs keeps the grouping of the latest earlier document, and no message of a request left out returns', async () => {
+  await withFixture(async (fixture) => {
+    await writeSettings(fixture);
+    const shopLink = 'https://www.shop.example/p/scarf';
+    const otherLink = 'https://www.shop.example/p/hat';
+    const fetchFunction = networkFetch({ [PARTICIPANT]: [{ id: CHAT_ID, network: 'WhatsApp' }] }, {
+      [CHAT_ID]: [
+        message('e1', '2026-11-27T10:00:00Z', { text: shopLink }),
+        message('e2', '2026-11-27T10:05:00Z', { text: 'Na seznam Ema' }),
+        message('e3', '2026-11-27T10:08:00Z', { text: 'Udělejme společný rodinný seznam' }),
+        message('f1', '2026-11-29T08:00:00Z', { text: otherLink }),
+        message('f2', '2026-11-29T08:20:00Z', { text: 'Tyto dvě na seznam Ema' }),
+        message('n1', '2026-11-29T09:30:00Z', { text: 'Kup mléko' }),
+        message('n2', '2026-11-29T09:35:00Z', { text: 'A chleba' }),
+        message('n3', '2026-11-29T09:40:00Z', { text: 'Zavolej babičce' }),
+      ],
+    });
+    const earlierRequest = (messageIds: string[]) => ({ id: briefItemId('wife', CHAT_ID, messageIds[0]), chatId: CHAT_ID, messageIds });
+    const [askedGift, familyList, joined, noted] = [['e1', 'e2'], ['e3'], ['f1', 'f2'], ['n1', 'n2']].map(earlierRequest);
+    await writeJson(join(dirname(fixture.dayDirectory), '2026-11-29', 'daily-brief.json'), {
+      chapters: { wife: { status: 'read', requests: [askedGift, familyList, joined, noted] } },
+    });
+    await writeJson(join(dirname(fixture.dayDirectory), '2026-11-28', 'daily-brief.json'), {
+      chapters: { wife: { status: 'read', requests: [earlierRequest(['e1', 'e2', 'e3'])] } },
+    });
+    await mkdir(join(fixture.vault, '_Projekty', 'wife'), { recursive: true });
+    await writeFile(join(fixture.vault, '_Projekty', 'wife', 'wife.md'), `# Wife\n\n## Shopping\n- [ ] Mléko a chleba ^${noted?.id}\n`);
+    await writeJson(join(fixture.data, 'brief', '2026-11-29', 'outcome.json'), {
+      dismissed: [{ id: familyList?.id, at: '2026-11-29T08:00:00.000Z' }], undecided: [askedGift?.id],
+    });
+
+    const record = await writeWifeSource({
+      dayDirectory: fixture.dayDirectory, retainedRoot: fixture.retainedRoot, vaultDirectory: fixture.vault, dataDirectory: fixture.data,
+      fetchFunction, runProgram: fakeProgram([]), runModel: fakeModel([]),
+    });
+    assert.deepEqual(record.requests.map((request: Json) => [request.id, request.messageIds, request.text]), [
+      [askedGift?.id, ['e1', 'e2'], `${shopLink}\nNa seznam Ema`],
+      [joined?.id, ['f1', 'f2'], `${otherLink}\nTyto dvě na seznam Ema`],
+      [briefItemId('wife', CHAT_ID, 'n3'), ['n3'], 'Zavolej babičce'],
+    ], 'the undecided request returns as the earlier document split it, the dismissed split-off ask and the noted messages never return, and a join stands');
+    assert.deepEqual(record.requests[1].links, [otherLink]);
+  });
+});
+
+test('gift links compare by host, path and query without tracking, and a gift is named after its link\'s slug', async () => {
+  const { giftTitleOf, normalizedLink } = await importScript('gift-links.mjs');
+  assert.equal(normalizedLink('https://WWW.Shop.example/p/Scarf/?utm_source=x&gclid=1&fbclid=2#top'), 'shop.example/p/Scarf');
+  assert.equal(normalizedLink('http://shop.example/p/Scarf'), normalizedLink('https://www.shop.example/p/Scarf/'));
+  assert.notEqual(normalizedLink('https://shop.example/p/scarf'), normalizedLink('https://shop.example/p/Scarf'), 'the path keeps its case');
+  assert.notEqual(normalizedLink('https://shop.example/item?id=1'), normalizedLink('https://shop.example/item?id=2'), 'a product query keeps links apart');
+  assert.equal(normalizedLink('https://shop.example/item?size=m&id=1&ref=feed'), 'shop.example/item?id=1&size=m', 'the rest of the query is sorted');
+  assert.equal(
+    normalizedLink('https://allegro.cz/produkt/lego-bluey-11216-bingo-74a9d617-5684-46fb-84ec-72b5be452255?offerId=1'),
+    normalizedLink('https://allegro.cz/produkt/lego-bluey-11216-bingo-74a9d617-5684-46fb-84ec-72b5be452255?offerId=2&utm_medium=x'),
+    'two offers of one product are one gift',
+  );
+  assert.equal(giftTitleOf('https://allegro.cz/produkt/lego-bluey-11216-bingo-74a9d617-5684-46fb-84ec-72b5be452255?offerId=1'), 'Lego bluey 11216 bingo');
+  assert.equal(giftTitleOf('https://www.alza.cz/hracky/lego-duplo-10460-podlozka-d12722583.htm'), 'Lego duplo 10460 podlozka');
+  assert.equal(giftTitleOf('https://www.decathlon.cz/p/boby-pro-velke/351828/m8861759'), 'Boby pro velke');
+  assert.equal(giftTitleOf('https://www.agatinsvet.cz/ptacatka/'), 'Ptacatka');
+  assert.equal(giftTitleOf('https://www.instagram.com/reel/DSaXfZeDGEA/'), 'instagram.com');
+});
+
+const GIFT_LINKS = {
+  reel: 'https://www.instagram.com/reel/DSaXfZeDGEA/?bqrl=1',
+  birds: 'https://www.agatinsvet.cz/ptacatka/?gad_source=1&gbraid=2',
+  theatre: 'https://albi.cz/pohadkove-divadlo-kvido/',
+  book: 'https://eshop.buchtavtroube.cz/neobycejne-rychla/',
+};
+
+async function writeGiftSources(fixture: Fixture): Promise<void> {
+  await writeJson(join(fixture.dayDirectory, 'sources', 'wife.json'), {
+    status: 'read', reason: null, readAt: '2026-11-30T06:58:00+01:00', window: { since: '2026-11-29T07:00:00+01:00', until: UNTIL },
+    requests: [sourceRequest('wife-wishes', {
+      text: `${Object.values(GIFT_LINKS).join('\n')}\nVšechno na seznam Ema kromě toho prvního\n${MAKERWORLD_LINK}`,
+      links: [...Object.values(GIFT_LINKS), 'https://agatinsvet.cz/ptacatka?fbclid=3', MAKERWORLD_LINK],
+    })],
+    failures: [],
+  });
+  await writeJson(join(fixture.dayDirectory, 'sources', 'wishlists.json'), {
+    status: 'read', reason: null, readAt: '2026-11-30T06:58:00+01:00',
+    wishlists: [
+      { id: 'abc123', label: 'Christmas list', person: 'Wife', kind: 'occasion', occasion: 'christmas', eventDate: null, status: 'active', url: 'https://prejemesi.cz/w/abc123', giftLinks: [] },
+      {
+        id: 'def456', label: 'Ongoing wishes', person: 'Ema', kind: 'permanent', occasion: 'permanent', eventDate: null, status: 'active', url: 'https://prejemesi.cz/w/def456',
+        giftLinks: ['https://albi.cz/pohadkove-divadlo-kvido?utm_source=elsewhere'],
+      },
+      { id: 'ghi789', label: 'Unread list', person: 'Ema', kind: 'occasion', occasion: 'other', eventDate: null, status: 'active', url: 'https://prejemesi.cz/w/ghi789', giftLinks: null },
+    ],
+    failures: ['The gifts of Unread list (ghi789) were not read: Not found. (exit code 1).'],
+  });
+}
+
+test('daily-brief.mjs gives a gifts request one gift per link she sent, never on a list that already holds it', async () => {
+  await withFixture(async (fixture) => {
+    await writeGiftSources(fixture);
+    const unjudged = await runDocument(fixture);
+    const chapter = unjudged.document.chapters.wife;
+    assert.deepEqual(chapter.wishlists.map((wishlist: Json) => [wishlist.id, wishlist.url, 'giftLinks' in wishlist]), [
+      ['abc123', 'https://prejemesi.cz/w/abc123', false], ['def456', 'https://prejemesi.cz/w/def456', false], ['ghi789', 'https://prejemesi.cz/w/ghi789', false],
+    ], 'the document\'s wishlists carry their address, not their gift links');
+    const [wishes] = chapter.requests;
+    assert.equal('links' in wishes || 'messages' in wishes, false);
+    assert.equal(wishes.suggestion.action, 'gifts');
+    assert.deepEqual(wishes.suggestion.gifts, [
+      { url: GIFT_LINKS.reel, title: 'instagram.com', wishlistIds: [], together: 'each', already: [] },
+      { url: GIFT_LINKS.birds, title: 'Ptacatka', wishlistIds: [], together: 'each', already: [] },
+      { url: GIFT_LINKS.theatre, title: 'Pohadkove divadlo kvido', wishlistIds: [], together: 'each', already: ['def456'] },
+      { url: GIFT_LINKS.book, title: 'Neobycejne rychla', wishlistIds: [], together: 'each', already: [] },
+    ], 'one gift per link, a link sent twice once, a 3D model link none');
+    assert.match(unjudged.stdout, /Přejeme si wishlists: The gifts of Unread list \(ghi789\) were not read/);
+    assert.match(unjudged.stdout, /Wife gifts \(link \[lists\] \[lists that already hold it\]\):\n {2}wife-wishes:\n {4}https:\/\/www\.instagram\.com\/reel\/DSaXfZeDGEA\/\?bqrl=1 {2}\[no list\]\n/);
+    assert.match(unjudged.stdout, /albi\.cz\/pohadkove-divadlo-kvido\/ {2}\[no list\] {2}\[already on def456\]/);
+
+    await writeJson(join(fixture.dayDirectory, 'daily-brief.judgement.json'), {
+      wife: {
+        'wife-wishes': {
+          action: 'gifts', category: 'wishlist', wording: 'Add her wishes to the lists', wishlistIds: ['abc123'],
+          gifts: [
+            { url: GIFT_LINKS.reel, wishlistIds: [] },
+            { url: 'https://agatinsvet.cz/ptacatka', title: 'Ptáčátka', wishlistIds: ['def456'], together: 'shared' },
+            { url: GIFT_LINKS.theatre, title: 'Divadlo Kvído', wishlistIds: ['def456', 'abc123'] },
+          ],
+        },
+      },
+    });
+    const judged = await runDocument(fixture);
+    const { suggestion } = judged.document.chapters.wife.requests[0];
+    assert.deepEqual(suggestion.gifts, [
+      { url: GIFT_LINKS.reel, title: 'instagram.com', wishlistIds: [], together: 'each', already: [] },
+      { url: GIFT_LINKS.birds, title: 'Ptáčátka', wishlistIds: ['def456'], together: 'shared', already: [] },
+      { url: GIFT_LINKS.theatre, title: 'Divadlo Kvído', wishlistIds: ['abc123'], together: 'each', already: ['def456'] },
+      { url: GIFT_LINKS.book, title: 'Neobycejne rychla', wishlistIds: [], together: 'each', already: [] },
+    ], 'a judged link matches by host and path and keeps her link; an excluded link goes to no list');
+    assert.deepEqual(suggestion.wishlistIds, ['def456', 'abc123'], 'the suggestion\'s lists are its gifts\'');
+    assert.match(judged.stdout, /Wife request wife-wishes: https:\/\/albi\.cz\/pohadkove-divadlo-kvido\/ is already on def456; dropped from its gift's lists\./);
+    assert.match(judged.stdout, /The wife judgement of wife-wishes gives no gift for https:\/\/eshop\.buchtavtroube\.cz\/neobycejne-rychla\/; it goes to no list\./);
+
+    await writeJson(join(fixture.dayDirectory, 'daily-brief.judgement.json'), {
+      wife: { 'wife-wishes': { action: 'gifts', wishlistIds: ['abc123'], gifts: [{ url: MAKERWORLD_LINK, wishlistIds: ['abc123'] }] } },
+    });
+    const invalid = await runDocument(fixture);
+    assert.match(invalid.stdout, /The wife judgement of wife-wishes has invalid gifts: "https:\/\/makerworld\.com\/en\/models\/1000000" is not a gift link of the request; the default gifts stand\./);
+    assert.deepEqual(invalid.document.chapters.wife.requests[0].suggestion.gifts.map((gift: Json) => gift.wishlistIds), [['abc123'], ['abc123'], ['abc123'], ['abc123']],
+      'without valid judged gifts each link takes the suggestion\'s lists');
+  });
+});
+
+test('daily-brief.mjs regroups her requests by the judgement\'s wifeGroups, splitting a separate ask off and joining a later reference back', async () => {
+  await withFixture(async (fixture) => {
+    const firstLink = 'https://www.shop.example/p/lego-first';
+    const secondLink = 'https://www.shop.example/p/lego-second';
+    const chatMessage = (id: string, sentAt: string, messageText: string, fields: Json = {}) => ({ id, sentAt, text: messageText, links: messageText.match(/https:\S+/g) ?? [], files: [], ...fields });
+    const sourceOf = (messages: Json[], fields: Json = {}) => {
+      const [first] = messages as [Json, ...Json[]];
+      const id = briefItemId('wife', fields.chatId ?? CHAT_ID, first.id);
+      return sourceRequest(id, {
+        messageIds: messages.map((entry) => entry.id), sentAt: first.sentAt, text: messages.map((entry) => entry.text).join('\n'),
+        links: messages.flatMap((entry) => entry.links), messages, ...fields,
+      });
+    };
+    const earlyLink = sourceOf([chatMessage('a1', '2026-11-29T15:29:00+01:00', firstLink)]);
+    const laterWords = sourceOf([chatMessage('b1', '2026-11-29T17:32:00+01:00', secondLink), chatMessage('b2', '2026-11-29T17:33:00+01:00', 'Na seznam Ema tyto dvě věci prosím')]);
+    const burst = sourceOf([
+      chatMessage('c1', '2026-11-29T18:00:00+01:00', `${firstLink}-again`),
+      chatMessage('c2', '2026-11-29T18:01:00+01:00', 'Asi by se mi líbilo udělat společný rodinný seznam', { files: ['idea.pdf'] }),
+      chatMessage('c3', '2026-11-29T18:02:00+01:00', 'Ještě tohle na můj seznam'),
+    ]);
+    burst.files = [{ name: 'idea.pdf', path: `wife/${burst.id}/idea.pdf`, mimeType: 'application/pdf', size: 4 }];
+    await mkdir(join(fixture.dayDirectory, 'wife', burst.id), { recursive: true });
+    await writeFile(join(fixture.dayDirectory, 'wife', burst.id, 'idea.pdf'), '%PDF');
+    const otherChat = sourceOf([chatMessage('d1', '2026-11-29T19:00:00+01:00', 'Kup mléko')], { chatId: '!other-chat', network: 'Signal' });
+    await writeJson(join(fixture.dayDirectory, 'sources', 'wife.json'), {
+      status: 'read', reason: null, readAt: '2026-11-30T06:58:00+01:00', window: { since: '2026-11-29T07:00:00+01:00', until: UNTIL },
+      requests: [earlyLink, laterWords, burst, otherChat], failures: [],
+    });
+    await writeJson(join(fixture.dayDirectory, 'daily-brief.judgement.json'), {
+      wifeGroups: [['b2', 'a1', 'b1'], ['c2'], ['c1', 'd1'], ['zz9'], ['a1']],
+      wife: { [earlyLink.id]: 'default', [otherChat.id]: 'default' },
+    });
+
+    const { stdout, document } = await runDocument(fixture);
+    const familyListId = briefItemId('wife', CHAT_ID, 'c2');
+    const requests = document.chapters.wife.requests;
+    assert.deepEqual(requests.map((request: Json) => [request.id, request.messageIds, request.text]), [
+      [earlyLink.id, ['a1', 'b1', 'b2'], `${firstLink}\n${secondLink}\nNa seznam Ema tyto dvě věci prosím`],
+      [burst.id, ['c1', 'c3'], `${firstLink}-again\nJeště tohle na můj seznam`],
+      [familyListId, ['c2'], 'Asi by se mi líbilo udělat společný rodinný seznam'],
+      [otherChat.id, ['d1'], 'Kup mléko'],
+    ], 'a joined request keeps its first message\'s id, a remainder its own, and the split-off ask gets one of its first message');
+    assert.deepEqual(requests[0].suggestion.gifts.map((gift: Json) => gift.url), [firstLink, secondLink], 'the joined request has a gift per link of its messages');
+    assert.deepEqual([requests[1].files, requests[2].files], [[], [{ name: 'idea.pdf', path: `wife/${familyListId}/idea.pdf`, mimeType: 'application/pdf', size: 4 }]]);
+    assert.equal(await readFile(join(fixture.dayDirectory, 'wife', familyListId, 'idea.pdf'), 'utf8'), '%PDF', 'a file moves with its message');
+    assert.ok(requests.every((request: Json) => !('messages' in request) && !('links' in request)));
+    assert.match(stdout, /A wife group names messages of different chats; it is ignored\. \(\["c1","d1"\]\)/);
+    assert.match(stdout, /A wife group names zz9, which is not a message of her requests; it is ignored\./);
+    assert.match(stdout, /A wife group names a1, which an earlier group holds; it is ignored\./);
+    assert.match(stdout, new RegExp(`Wife requests regrouped by wifeGroups \\(judge each for its new messages\\):\\n {2}${earlyLink.id} {2}a1, b1, b2: `));
+    assert.match(stdout, new RegExp(`\\n {4}${familyListId} {2}Asi by se mi`), 'the split-off request is listed without judgement');
+    assert.match(stdout, new RegExp(`\\n {4}${burst.id} {2}`), 'so is the remainder');
+    assert.match(stdout, /Summary: 2 items and 0 bookmarks without judgement;/);
+  });
+});
+
+test('wife.mjs decodes HTML character entities in her text, so her links and words are plain and a link is kept once', async () => {
+  assert.equal(decodeHtmlEntities('a &amp; b &lt;c&gt; &quot;d&quot; &#39;e&#39; &#x26; &#38; &AMP; &nope; &#x110000;'), 'a & b <c> "d" \'e\' & & & &nope; &#x110000;');
+  assert.equal(decodeHtmlEntities('&#0; &#xD800; &#57343; &#x1F600;'), '&#0; &#xD800; &#57343; 😀', 'no NUL or lone surrogate is made');
+  await withFixture(async (fixture) => {
+    await writeSettings(fixture);
+    const plainLink = 'https://www.shop.example/p/scarf?utm_source=a&utm_medium=b';
+    const fetchFunction = networkFetch({ [PARTICIPANT]: [{ id: CHAT_ID, network: 'Facebook Messenger' }] }, {
+      [CHAT_ID]: [message('h1', '2026-11-29T08:00:00Z', {
+        text: `Tom &amp; Jerry &#39;šála&#39; ${plainLink.replace('&', '&amp;')}`, links: [{ url: plainLink.replace('&', '&amp;') }, { url: plainLink }],
+      })],
+    });
+    const record = await writeWifeSource({
+      dayDirectory: fixture.dayDirectory, retainedRoot: fixture.retainedRoot, vaultDirectory: fixture.vault, dataDirectory: fixture.data,
+      fetchFunction, runProgram: fakeProgram([]), runModel: fakeModel([]),
+    });
+    const [request] = record.requests;
+    assert.equal(request.text, `Tom & Jerry 'šála' ${plainLink}`);
+    assert.deepEqual(request.links, [plainLink]);
+    assert.deepEqual([request.messages[0].text, request.messages[0].links], [request.text, [plainLink]]);
+  });
+});
+
+test('daily-brief.mjs leaves judged gifts off a suggestion that is not gifts, and a gift idea without a link keeps its own lists', async () => {
+  await withFixture(async (fixture) => {
+    const shopLink = 'https://www.shop.example/p/1';
+    await writeJson(join(fixture.dayDirectory, 'sources', 'wife.json'), {
+      status: 'read', reason: null, readAt: '2026-11-30T06:58:00+01:00', window: { since: '2026-11-29T07:00:00+01:00', until: UNTIL },
+      requests: [sourceRequest('wife-pay', { text: `Zaplať ${shopLink}`, links: [shopLink] }), sourceRequest('wife-idea', { text: 'Ema by chtěla kolo' })],
+      failures: [],
+    });
+    await writeJson(join(fixture.dayDirectory, 'sources', 'wishlists.json'), {
+      status: 'read', reason: null, readAt: '2026-11-30T06:58:00+01:00', failures: [],
+      wishlists: [{ id: 'abc123', label: 'Christmas list', person: 'Ema', kind: 'occasion', occasion: 'christmas', eventDate: null, status: 'active', url: 'https://prejemesi.cz/w/abc123', giftLinks: [] }],
+    });
+    await writeJson(join(fixture.dayDirectory, 'daily-brief.judgement.json'), {
+      wife: {
+        'wife-pay': { action: 'checklist', category: 'payment', gifts: [{ url: shopLink, wishlistIds: ['abc123'] }] },
+        'wife-idea': { action: 'gifts', category: 'wishlist', wishlistIds: ['abc123'], together: 'shared' },
+      },
+    });
+    const { stdout, document } = await runDocument(fixture);
+    const [payment, idea] = document.chapters.wife.requests;
+    assert.equal('gifts' in payment.suggestion, false);
+    assert.match(stdout, /The wife judgement of wife-pay gives gifts to a checklist suggestion; they are left out\./);
+    assert.deepEqual([idea.suggestion.action, idea.suggestion.wishlistIds, idea.suggestion.together, idea.suggestion.gifts], ['gifts', ['abc123'], 'shared', []]);
+  });
+});
+
+test('regrouping refuses wifeGroups that are not a list, keeps whole the requests a group cannot rebuild, and copies a 3D model\'s cover', async () => {
+  await withFixture(async (fixture) => {
+    const chatMessage = (id: string, sentAt: string, messageText: string, links: string[] = []) => ({ id, sentAt, text: messageText, links, files: [] });
+    const partial = sourceRequest('wife-partial', { messageIds: ['p1', 'p2'], text: 'Kup mléko\nA chleba', messages: [chatMessage('p1', '2026-11-29T09:00:00+01:00', 'Kup mléko')] });
+    const other = sourceRequest('wife-other', { messageIds: ['o1'], text: 'Zavolej babičce', messages: [chatMessage('o1', '2026-11-29T09:00:00+01:00', 'Zavolej babičce')] });
+    assert.deepEqual(await regroupRequests({ requests: [partial], wifeGroups: { group: ['p1'] }, dayDirectory: fixture.dayDirectory }), {
+      requests: [partial], regroupedIds: [], problems: ['The judgement\'s wifeGroups are not a list; no request regrouped.'],
+    });
+    assert.deepEqual(await regroupRequests({ requests: [partial, other], wifeGroups: [['p1', 'o1']], dayDirectory: fixture.dayDirectory }), {
+      requests: [partial, other], regroupedIds: [], problems: ['The messages of wife-partial, wife-other are not all known; regrouping left them as they were.'],
+    }, 'a request without its messages\' data stays whole, and so does every request a group would share a message with');
+
+    const cover = 'wife/wife-model-source/cover.png';
+    const modelSource = sourceRequest('wife-model-source', {
+      messageIds: ['k1', 'k2'], text: `Vytiskni ${MAKERWORLD_LINK}\nA kup mléko`, links: [MAKERWORLD_LINK],
+      model: { source: 'makerworld', url: MAKERWORLD_LINK, title: 'Holder', creator: 'Maker Example', image: cover },
+      messages: [chatMessage('k1', '2026-11-29T09:00:00+01:00', `Vytiskni ${MAKERWORLD_LINK}`, [MAKERWORLD_LINK]), chatMessage('k2', '2026-11-29T09:01:00+01:00', 'A kup mléko')],
+    });
+    await mkdir(join(fixture.dayDirectory, 'wife', 'wife-model-source'), { recursive: true });
+    await writeFile(join(fixture.dayDirectory, cover), 'PNG');
+    const split = await regroupRequests({ requests: [modelSource], wifeGroups: [['k2']], dayDirectory: fixture.dayDirectory });
+    const [modelId, milkId] = ['k1', 'k2'].map((messageId) => briefItemId('wife', CHAT_ID, messageId));
+    assert.deepEqual(split.requests.map((request: Json) => [request.id, request.model?.image ?? null]), [[modelId, `wife/${modelId}/cover.png`], [milkId, null]]);
+    assert.equal(await readFile(join(fixture.dayDirectory, 'wife', modelId, 'cover.png'), 'utf8'), 'PNG', 'the cover moves with the model\'s message');
+    assert.deepEqual(split.problems, []);
   });
 });
