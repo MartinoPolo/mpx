@@ -7,7 +7,11 @@ export interface StaticShellCommand {
   readonly hasRedirection: boolean;
   /** An output redirection targets a file rather than a descriptor or /dev/null. */
   readonly writesFile: boolean;
+  /** Where standard output goes: a file or /dev/null, the next command of a pipeline, or the caller's output. */
+  readonly stdout: StandardOutput;
 }
+
+export type StandardOutput = { readonly kind: 'file' } | { readonly kind: 'pipe'; readonly into: readonly ShellWord[] } | { readonly kind: 'inherited' };
 
 export interface ShellWord {
   readonly value: string;
@@ -24,12 +28,12 @@ export interface StaticShellInspection {
   readonly controlFlowCwd?: string;
 }
 
-type Token = ShellWord | { readonly operator: string } | { readonly redirection: string };
+type Token = ShellWord | { readonly operator: string } | { readonly redirection: string; readonly descriptor?: string };
 
 const MAX_COMMAND_LENGTH = 64 * 1024;
 
 function isOperator(token: Token): token is { readonly operator: string } { return 'operator' in token; }
-function isRedirection(token: Token): token is { readonly redirection: string } { return 'redirection' in token; }
+function isRedirection(token: Token): token is { readonly redirection: string; readonly descriptor?: string } { return 'redirection' in token; }
 
 function tokenize(input: string): { tokens: Token[]; opaqueExpansion: boolean; malformed: boolean; unsupportedSyntax: boolean } {
   const tokens: Token[] = [];
@@ -130,13 +134,14 @@ function tokenize(input: string): { tokens: Token[]; opaqueExpansion: boolean; m
     if (redirectStart) {
       if ((character === '<' && input[index + 1] === '<') ||
         ((character === '<' || character === '>') && input[index + 1] === '(')) unsupportedSyntax = true;
+      const descriptor = /^\d+$/u.test(value) ? value : undefined;
       if (/^\d*$/u.test(value)) { value = ''; dynamic = false; }
       else word();
       let redirect = character;
       if (character === '&') { redirect += '>'; index += 1; if (input[index + 1] === '>') { redirect += '>'; index += 1; } }
       else if (character === '>' && input[index + 1] === '>') { redirect += '>'; index += 1; }
       else if (input[index + 1] === '&' || (character === '>' && input[index + 1] === '|') || (character === '<' && input[index + 1] === '>')) { redirect += input[index + 1]; index += 1; }
-      tokens.push({ redirection: redirect });
+      tokens.push({ redirection: redirect, ...(descriptor ? { descriptor } : {}) });
       continue;
     }
     if (pair === '&&' || pair === '||') {
@@ -291,32 +296,37 @@ function inspect(input: string, initialCwd: string | undefined, depth: number, t
     uninspected.push([{ value: '<command-substitution>', dynamic: true }]);
   }
 
-  interface Segment { words: ShellWord[]; separator: string | undefined; hasRedirection: boolean; writesFile: boolean }
+  interface Segment { words: ShellWord[]; separator: string | undefined; hasRedirection: boolean; writesFile: boolean; stdoutToFile: boolean }
   const segments: Segment[] = [];
   let segment: ShellWord[] = [];
   let hasRedirection = false;
   let writesFile = false;
+  let stdoutToFile = false;
   let redirectNeedsTarget = false;
   let pendingRedirection = '';
+  let pendingDescriptor: string | undefined;
   let unsupportedStructure = false;
   for (const token of parsed.tokens) {
-    if (isRedirection(token)) { hasRedirection = true; redirectNeedsTarget = true; pendingRedirection = token.redirection; continue; }
+    if (isRedirection(token)) { hasRedirection = true; redirectNeedsTarget = true; pendingRedirection = token.redirection; pendingDescriptor = token.descriptor; continue; }
     if (!isOperator(token)) {
       if (redirectNeedsTarget) {
         redirectNeedsTarget = false;
         const duplicatesDescriptor = pendingRedirection.endsWith('&') && /^(?:\d+|-)$/u.test(token.value);
         if (pendingRedirection !== '<' && !duplicatesDescriptor && (token.dynamic || token.value !== '/dev/null')) writesFile = true;
+        // A device such as /dev/stdout or /proc/self/fd/1 can lead back into a pipe, so only a plain file or /dev/null counts.
+        const plainFile = !token.dynamic && (token.value === '/dev/null' || !/^\/(?:dev|proc)\//u.test(token.value));
+        if (/^&?>/u.test(pendingRedirection) && !duplicatesDescriptor && plainFile && (pendingRedirection.startsWith('&') || (pendingDescriptor ?? '1') === '1')) stdoutToFile = true;
       } else segment.push(token);
       continue;
     }
     if ('(){}'.includes(token.operator)) unsupportedStructure = true;
     if (redirectNeedsTarget) diagnostics.push('Package-manager inspection skipped malformed shell redirection.');
     redirectNeedsTarget = false;
-    if (segment.length > 0) segments.push({ words: segment, separator: token.operator, hasRedirection, writesFile });
-    segment = []; hasRedirection = false; writesFile = false;
+    if (segment.length > 0) segments.push({ words: segment, separator: token.operator, hasRedirection, writesFile, stdoutToFile });
+    segment = []; hasRedirection = false; writesFile = false; stdoutToFile = false;
   }
   if (redirectNeedsTarget) { diagnostics.push('Package-manager inspection skipped malformed shell redirection.'); writesFile = true; }
-  if (segment.length > 0) segments.push({ words: segment, separator: undefined, hasRedirection, writesFile });
+  if (segment.length > 0) segments.push({ words: segment, separator: undefined, hasRedirection, writesFile, stdoutToFile });
 
   const controlWords = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'case', 'esac', 'do', 'done', 'function']);
   const hasControlFlow = segments.some(item => controlWords.has(executableName(commandWords(item.words).words[0]?.value ?? '')));
@@ -381,7 +391,9 @@ function inspect(input: string, initialCwd: string | undefined, depth: number, t
       const pipelineCwd = directMutation && pipeline.stages.length > 1 ? undefined : listCwd;
       if (directMutation && pipeline.stages.length > 1) { listCwd = undefined; mutations += 1; }
 
-      for (const { item, prepared } of preparedStages) {
+      for (const [stageIndex, { item, prepared }] of preparedStages.entries()) {
+        const next = preparedStages[stageIndex + 1];
+        const stdout: StandardOutput = item.stdoutToFile ? { kind: 'file' } : next ? { kind: 'pipe', into: next.prepared.words } : { kind: 'inherited' };
         if (prepared.unsupportedEnvOption) {
           diagnostics.push(`Package-manager inspection skipped unsupported env option ${prepared.unsupportedEnvOption}.`);
           uninspected.push(item.words); continue;
@@ -420,7 +432,7 @@ function inspect(input: string, initialCwd: string | undefined, depth: number, t
             diagnostics.push(`Package-manager inspection skipped unsupported ${name} shell wrapper.`); uninspected.push([...words]);
           } else {
             const nested = inspect(script.value, commandCwd, depth + 1);
-            commands.push(...nested.commands.map(command => ({ ...command, hasRedirection: command.hasRedirection || item.hasRedirection, writesFile: command.writesFile || item.writesFile })));
+            commands.push(...nested.commands.map(command => ({ ...command, hasRedirection: command.hasRedirection || item.hasRedirection, writesFile: command.writesFile || item.writesFile, stdout: command.stdout.kind === 'inherited' ? stdout : command.stdout })));
             diagnostics.push(...nested.diagnostics);
             uninspected.push(...nested.uninspected.map(fragment => [...fragment]));
             opaqueInputs.push(...nested.opaqueInputs);
@@ -432,7 +444,7 @@ function inspect(input: string, initialCwd: string | undefined, depth: number, t
           if (['eval', 'source', '.'].includes(name)) { listCwd = undefined; mutations += 1; }
           continue;
         }
-        commands.push({ words, cwd: commandCwd, hasRedirection: item.hasRedirection, writesFile: item.writesFile });
+        commands.push({ words, cwd: commandCwd, hasRedirection: item.hasRedirection, writesFile: item.writesFile, stdout });
       }
       if (pipeline.separator === '||' && mutations > 0) listCwd = undefined;
       previousConnector = pipeline.separator;

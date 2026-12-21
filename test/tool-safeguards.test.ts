@@ -344,6 +344,8 @@ test('heredoc commit messages are data, and the commit they carry is still scann
       'gh pr view --json title <<\'EOF\'\ngit commit -m x\nEOF',
       'python - <<\'EOF\'\nprint("done")\nEOF',
       'gh pr create --title x --body "$(cat <<\'EOF\'\nRun git commit -m x first.\nEOF\n)"',
+      'git add clean.js && cat <<\'EOF\' | git commit -q -F -\nDocument git commit -m x\nEOF',
+      'cat <<\'EOF\'\nRun git commit -m x\nEOF',
     ]) {
       assert.notEqual((await evaluate(command)).decision, 'block', command);
     }
@@ -356,6 +358,8 @@ test('heredoc commit messages are data, and the commit they carry is still scann
       'git commit -m x; (git commit>/dev/null -am y)',
       'git commit -m x; (g"it" co\'mmit\' -am y)',
       'git commit -m x; (git >/dev/null commit -am y)',
+      'cat <<\'EOF\' 2>err | bash\ngit commit -m x\nEOF',
+      'cat <<\'EOF\' >/dev/stdout | bash\ngit commit -m x\nEOF',
       'true; git "$(cat <<\'EOF\'\ncommit\nEOF\n)" -m x',
       'cat <<\'EOF\' | bash\ngit commit -m x\nEOF',
       'git commit -m $(cat <<\'EOF\'\nx -a\nEOF\n)',

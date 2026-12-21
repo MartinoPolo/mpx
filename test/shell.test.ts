@@ -13,6 +13,10 @@ void test('redirections are syntax metadata, not argv or background operators', 
   assert.equal(inspected.commands[0]?.hasRedirection, true);
   assert.deepEqual(inspected.commands.map(command => command.writesFile), [true, true, false, false]);
   assert.deepEqual(inspectStaticShell('git status 2>&1 >/dev/null | tail -2', cwd).commands.map(command => command.writesFile), [false, false]);
+  assert.deepEqual(
+    inspectStaticShell('cat 2>err | bash; cat >out | bash; cat 1>/dev/stdout | bash; cat &>all; echo x', cwd).commands.map(command => command.stdout.kind),
+    ['pipe', 'file', 'pipe', 'file', 'inherited'],
+  );
   assert.equal(inspected.commands[1]?.cwd, cwd);
   assert.doesNotMatch(inspected.diagnostics.join('\n'), /pipeline or background/i);
 });
