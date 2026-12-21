@@ -270,10 +270,21 @@ test('a commit in the same call as git add is scanned with the staging replayed 
       'git reset HEAD~1 && git commit -m x',
       'git checkout other -- tracked.js && git commit -m x',
       'echo x > tracked.js && git commit -am x',
+      'git rm -q .gitignore && git add . && git commit -m x',
+      'rm -f "$IGNORED" && git add . && git commit -m x',
+      'git restore --staged -sHEAD~1 -- tracked.js && git commit -m x',
+      'sort clean.js -o tracked.js && git add tracked.js && git commit -m x',
+      'uniq clean.js tracked.js && git add tracked.js && git commit -m x',
     ]) {
       const result = await evaluate(command);
       assert.equal(result.decision, 'block', command);
       assert.match(result.diagnostics.join('\n'), /Finish staging\/index mutations/, command);
     }
+    await writeFile(join(cwd, 'late.js'), `export const token = "${'ghp_' + 'd'.repeat(36)}";\n`);
+    execFileSync('git', ['-C', cwd, 'add', 'late.js']);
+    await writeFile(join(cwd, 'late.js'), 'export const token = process.env.TOKEN;\n');
+    const sequential = await evaluate('git commit -q -m first && git add late.js && git commit -q -m second');
+    assert.equal(sequential.decision, 'block', 'the first commit records the staged secret even though the second does not');
+    assert.match(sequential.diagnostics.join('\n'), /Blocked staged GitHub token/);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });

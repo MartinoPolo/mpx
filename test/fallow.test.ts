@@ -26,7 +26,7 @@ test('Fallow is opted-in, push-only, local, trusted and verdict-driven', async (
     assert.equal(blocked.decision, 'block');
     assert.doesNotMatch(blocked.diagnostics.join(' '), /not displayed/);
     assert.equal(runs, 1);
-    for (const command of ['git pull && git push', 'git add . && pnpm run format && git push', 'git add . && git commit -m x > commit.log && git push', 'git -c core.fsmonitor=x status && git push']) {
+    for (const command of ['git pull && git push', 'git diff --output=generated.ts && git push', 'sort a -o b && git push', 'git add . && pnpm run format && git push', 'git add . && git commit -m x > commit.log && git push', 'git -c core.fsmonitor=x status && git push']) {
       const changed = await evaluateFallow(command, root, options);
       assert.match(changed.diagnostics.join(' '), /Finish state-mutating work/, command);
     }
@@ -35,11 +35,11 @@ test('Fallow is opted-in, push-only, local, trusted and verdict-driven', async (
       assert.equal((await evaluateFallow(command, root, options)).decision, 'allow', command);
     }
     assert.equal(runs, 1);
-    for (const command of ['git add . && git commit -q -m "fix: x" 2>&1 | tail -2; git push -q', 'git fetch -q origin && git status -sb | head -1 && git push -q 2>&1 | tail -2', 'git -C sub status --short && git push']) {
+    for (const command of ['git push origin :', 'git add . && git commit -q -m "fix: x" 2>&1 | tail -2; git push -q', 'git fetch -q origin && git status -sb | head -1 && git push -q 2>&1 | tail -2', 'git -C sub status --short && git push']) {
       const audited = await evaluateFallow(command, root, options);
       assert.match(audited.diagnostics.join(' '), /Fallow audit failed/, command);
     }
-    assert.equal(runs, 4);
+    assert.equal(runs, 5);
     assert.equal((await evaluateFallow('cd "$WHERE" && git push', root, options)).decision, 'warn');
     for (const output of [{ code: 0, stdout: '{}' }, { code: 2, stdout: '{"verdict":"fail"}' }, { code: 0, stdout: 'bad' }, { code: null, stdout: '', incomplete: 'deadline exceeded' }]) {
       assert.equal((await evaluateFallow('git push', root, { ...options, run: async () => output })).decision, 'warn');

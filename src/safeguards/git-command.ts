@@ -32,9 +32,19 @@ const READ_ONLY_TOOLS = new Set(['echo', 'printf', 'pwd', 'true', 'test', '[', '
 /** A command that changes neither files nor repository state. */
 export function readOnlyCommand(call: StaticShellCommand): boolean {
   if (call.writesFile) return false;
-  if (READ_ONLY_TOOLS.has(call.words[0]?.value ?? '')) return !call.words.some(w => /[<>]/.test(w.value));
+  const tool = call.words[0]?.value ?? '';
+  if (READ_ONLY_TOOLS.has(tool)) {
+    const args = call.words.slice(1);
+    if (args.some(word => /[<>]/u.test(word.value))) return false;
+    // sort -o and uniq's second operand write files; rg --pre runs a command on every file.
+    if (tool === 'sort' && args.some(word => /^(?:-[^-]*o|--output|--outp)/u.test(word.value))) return false;
+    if (tool === 'uniq' && args.filter(word => !word.value.startsWith('-')).length > 1) return false;
+    if (tool === 'rg' && args.some(word => /^--pre(?:=|$)|^--search-zip$|^-z$/u.test(word.value))) return false;
+    return true;
+  }
   const git = gitCall(call);
   // `-c` and an alternative Git directory can run configured commands even for read-only operations.
   if (!git || git.configured || !READ_ONLY_GIT.has(git.operation)) return false;
+  if (git.args.some(arg => /^--output(?:=|$)|^--ext-diff$/u.test(arg))) return false;
   return git.operation !== 'remote' || git.args.every(a => ['-v', '--verbose'].includes(a));
 }

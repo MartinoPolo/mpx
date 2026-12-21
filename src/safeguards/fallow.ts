@@ -16,7 +16,8 @@ function auditNeutral(call: StaticShellCommand): boolean {
 function deletesOnly(args: readonly string[]): boolean {
   if (args.some(arg => arg === '--delete' || arg === '-d')) return true;
   const refspecs = args.filter(arg => !arg.startsWith('-')).slice(1);
-  return refspecs.length > 0 && refspecs.every(refspec => refspec.startsWith(':'));
+  // A bare `:` pushes matching branches; only `:<branch>` deletes.
+  return refspecs.length > 0 && refspecs.every(refspec => /^:[^:]+$/u.test(refspec));
 }
 export async function repositoryRoot(cwd: string): Promise<string | undefined> {
   let current = path.resolve(cwd);
