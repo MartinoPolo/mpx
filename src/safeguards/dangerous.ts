@@ -377,7 +377,8 @@ interface Heredoc {
 
 const HEREDOC_PLACEHOLDER = /^<<__mpx_heredoc_(\d+)__$/u;
 // `$(`, a simple command on the same line, then a heredoc that ends the line: `$(cat <<'EOF'`.
-const QUOTED_SUBSTITUTION_HEREDOC = /^\$\(([^\n'"()`$\\<>;&|]*)<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"\\])+)[ \t]*\r?\n/u;
+// A `#` could start a comment that hides the operator, so it never matches.
+const QUOTED_SUBSTITUTION_HEREDOC = /^\$\(([^\n'"()`$\\<>;&|#]*)<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"\\])+)[ \t]*\r?\n/u;
 
 /** Moves heredoc bodies out of the command text, leaving a placeholder word where each one is redirected. */
 function separateHeredocs(command: string, heredocs: Heredoc[]): string {
@@ -940,6 +941,12 @@ function rmTargets(words: readonly Word[]): { recursive: boolean; force: boolean
   return { recursive, force, targets };
 }
 
+/** PowerShell accepts any unambiguous prefix of a parameter name, and `-Name:value` for switches. */
+function powerShellParameter(option: string, name: string, shortest: number): boolean {
+  const given = option.split(':')[0]?.slice(1) ?? '';
+  return option.startsWith('-') && given.length >= shortest && name.startsWith(given);
+}
+
 function removeItemTargets(words: readonly Word[]): { recursive: boolean; force: boolean; targets: Word[] } {
   let recursive = false;
   let force = false;
@@ -953,9 +960,9 @@ function removeItemTargets(words: readonly Word[]): { recursive: boolean; force:
   for (let index = 1; index < words.length; index += 1) {
     const word = words[index];
     const value = word?.value.toLowerCase() ?? '';
-    if (value === '-recurse' || value === '-r') recursive = true;
-    else if (value === '-force' || value === '-fo') force = true;
-    else if (value === '-path' || value === '-literalpath') {
+    if (powerShellParameter(value, 'recurse', 1)) recursive = true;
+    else if (powerShellParameter(value, 'force', 2)) force = true;
+    else if (powerShellParameter(value, 'path', 2) || powerShellParameter(value, 'literalpath', 1) || value === '-lp' || value === '-pspath') {
       if (words[index + 1]) targets.push(words[++index] as Word);
     } else if (optionsWithValues.has(value)) index += 1;
     else if (!value.startsWith('-') && word) targets.push(word);
@@ -1217,8 +1224,12 @@ const INLINE_DELETION_ALTERNATIVE = `run the deletion as a literal rm, Remove-It
 function deletionFollowsLink(kind: string, details: { recursive: boolean; targets: readonly Word[] }, cwd: string): Word | undefined {
   if (!details.recursive || (kind !== 'PowerShell ' && kind !== '')) return undefined;
   return details.targets.find(target => {
-    if (target.dynamic || /[*?[]/u.test(target.value) || (kind === '' && !/[\\/]\.?$/u.test(target.value))) return false;
-    const resolved = resolvedTarget(target.value, cwd).replace(/(?<=[^\\/:])[\\/]+\.?$/u, '');
+    if (target.dynamic) return false;
+    const pattern = target.value.search(/[*?[]/u);
+    // A glob expands to the children of its literal parent, which are inside the target when that parent is a link.
+    const literal = pattern < 0 ? target.value : target.value.slice(0, Math.max(target.value.lastIndexOf('/', pattern), target.value.lastIndexOf('\\', pattern)) + 1);
+    if (literal === '' || (kind === '' && pattern < 0 && !/[\\/]\.?$/u.test(literal))) return false;
+    const resolved = resolvedTarget(literal, cwd).replace(/(?<=[^\\/:])[\\/]+\.?$/u, '');
     try { return lstatSync(resolved, { throwIfNoEntry: false })?.isSymbolicLink() === true; } catch { return false; }
   });
 }

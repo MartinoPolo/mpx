@@ -232,6 +232,8 @@ void test('applies forced-recursive cleanup policy to PowerShell and cmd arrange
     for (const command of [
       "pwsh -Command 'Remove-Item src -Force -Recurse'",
       "powershell -Command 'Remove-Item node_modules,src -Recurse -Force'",
+      "powershell -Command 'Remove-Item -Rec -Fo src'",
+      "powershell -Command 'Remove-Item -Pa src -Recurse:$true -Force'",
       "cmd /c 'rd /s /q src'",
       'cmd /c rd /s /q src',
       "cmd /c 'del src\\* /q /f /s'",
@@ -705,11 +707,20 @@ void test('deletion through a junction or symbolic link is blocked and points to
       `rm -rf ${link}/`,
       `powershell -Command '[IO.Directory]::Delete("${link}", $false)'`,
       `powershell -Command '(Get-Item ${link}).Delete()'`,
+      `rm -rf ${link}/*`,
+      `powershell -Command 'Remove-Item -Rec ${link}'`,
     ]) {
       const result = await evaluateDangerousCommand(command, cwd);
       assert.equal(result.decision, 'block', command);
       assert.match(result.diagnostics.join('\n'), /remove-link <path>/, command);
     }
     assert.deepEqual(await decisions([`rm -rf ${link}`, `remove-link ${link}`, `powershell -Command 'remove-link ${link}'`], cwd), ['allow', 'allow', 'allow']);
+  });
+});
+
+void test('a heredoc operator after a comment inside a quoted substitution is not trusted as data', async () => {
+  await temporary(async cwd => {
+    const result = await evaluateDangerousCommand('echo "$(true # <<\'true\'\nrm -rf src\ntrue\n)"', cwd);
+    assert.equal(result.decision, 'block');
   });
 });
