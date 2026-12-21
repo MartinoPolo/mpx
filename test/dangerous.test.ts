@@ -239,6 +239,30 @@ void test('applies forced-recursive cleanup policy to PowerShell and cmd arrange
   });
 });
 
+void test('judges PowerShell deletions of piped child items and of paths below a literal variable', async () => {
+  await temporary(async cwd => {
+    const elsewhere = path.resolve('.');
+    const powerShell = (script: string): string => `powershell -Command '${script}'`;
+    for (const script of [
+      `Get-ChildItem ${cwd} -Directory -Filter "work-*" | Remove-Item -Recurse -Force`,
+      `$s="${cwd}"; Get-ChildItem $s | Where-Object { $_.Name -ne "review" } | Remove-Item -Recurse -Force`,
+      `$d="${cwd}"; Remove-Item -Recurse -Force "$d\\a","$d\\b"`,
+    ]) {
+      assert.equal((await evaluateDangerousCommand(powerShell(script), cwd)).decision, 'allow', script);
+    }
+    for (const script of [
+      `Get-ChildItem ${elsewhere} | Remove-Item -Recurse -Force`,
+      `Get-ChildItem ${cwd} | ForEach-Object { Get-Item ${elsewhere} } | Remove-Item -Recurse -Force`,
+      `Get-ChildItem ${cwd} -Name | Remove-Item -Recurse -Force`,
+      `$d="${cwd}"; Remove-Item -Recurse -Force "$d\\..\\.."`,
+      `$d="${cwd}"; & { $d="${elsewhere}" }; Remove-Item -Recurse -Force "$d\\x"`,
+      `$d="${cwd}"; Remove-Item -Recurse -Force "$d\\x","${elsewhere}"`,
+    ]) {
+      assert.equal((await evaluateDangerousCommand(powerShell(script), cwd)).decision, 'block', script);
+    }
+  });
+});
+
 void test('blocks every mutating git clean arrangement and allows explicit dry runs', async () => {
   await temporary(async cwd => {
     for (const command of ['git clean', 'git clean -fd', 'git clean -x -d -f', 'git --no-pager clean -e keep', 'git clean -f -- -n']) {

@@ -509,6 +509,43 @@ function commandSegments(tokens: readonly Token[]): Segment[] {
   return segments;
 }
 
+const CHILD_ITEM_COMMANDS = new Set(['get-childitem', 'gci', 'ls', 'dir']);
+// These pass on the objects they receive, whatever their scriptblock computes.
+const PASSING_FILTERS = new Set(['where-object', 'where', '?', 'sort-object', 'sort']);
+const CHILD_ITEM_VALUE_OPTIONS = new Set(['-filter', '-include', '-exclude', '-depth', '-attributes']);
+
+/**
+ * For each `Remove-Item` that receives the output of `Get-ChildItem <directory>` through only passing filters,
+ * the directory words whose children it deletes.
+ */
+function pipedChildItemSources(segments: readonly Segment[]): Map<Word, Word | undefined> {
+  const sources = new Map<Word, Word | undefined>();
+  for (const [index, segment] of segments.entries()) {
+    const removal = segment.words[0];
+    if (!removal || removal.dynamic || removal.value.toLowerCase() !== 'remove-item' || segments[index - 1]?.terminator !== '|') continue;
+    let start = index - 1;
+    while (start > 0 && ['|', '(', ')'].includes(segments[start - 1]?.terminator ?? '')) start -= 1;
+    const chain = segments.slice(start, index);
+    const source = chain[0];
+    if (!source || source.terminator !== '|' || !CHILD_ITEM_COMMANDS.has(source.words[0]?.value.toLowerCase() ?? '')) continue;
+    if (chain.some((link, position) => position > 0 && chain[position - 1]?.terminator === '|' && !PASSING_FILTERS.has(link.words[0]?.value.toLowerCase() ?? ''))) continue;
+    const positional: Word[] = [];
+    let named: Word | undefined;
+    let supported = true;
+    for (let position = 1; position < source.words.length; position += 1) {
+      const word = source.words[position] as Word;
+      const option = word.dynamic ? '' : word.value.toLowerCase();
+      if (option === '-path' || option === '-literalpath') named = source.words[++position];
+      else if (option === '-name' || option === '-n') supported = false;
+      else if (CHILD_ITEM_VALUE_OPTIONS.has(option)) position += 1;
+      else if (!option.startsWith('-')) positional.push(word);
+    }
+    const directory = named ?? positional[0];
+    if (supported && !directory?.value.includes(',')) sources.set(removal, directory);
+  }
+  return sources;
+}
+
 // A PowerShell scriptblock starts new statements, so `ForEach-Object { . $_ }` runs `. $_` as a command.
 function splitPowerShellBlocks(segments: readonly Segment[]): Segment[] {
   const statements: Segment[] = [];
@@ -564,7 +601,9 @@ function powerShellAssignment(segment: Segment): PowerShellAssignment | undefine
 // Only a single, unconditional assignment is certain to hold where the variable is used later; any other
 // mention of the name (scope prefixes, -OutVariable, Set-Variable, loops, blocks) may rebind it.
 function resolvablePowerShellVariables(script: string, assignments: readonly PowerShellAssignment[]): Set<string> {
-  if (/[{}]|\b(?:if|switch|foreach|for|while|do|until|trap|function|filter|param|workflow)\b/iu.test(script)) return new Set();
+  // A filter's scriptblock runs in a child scope, so it cannot reassign the script's variables; mentions inside it still count below.
+  const withoutFilterBlocks = script.replace(/(?<![\w-])(?:Where-Object|where|\?|Sort-Object|sort)\s*\{[^{}]*\}/giu, '');
+  if (/[{}]|\b(?:if|switch|foreach|for|while|do|until|trap|function|filter|param|workflow)\b/iu.test(withoutFilterBlocks)) return new Set();
   const resolvable = new Set<string>();
   for (const assignment of assignments) {
     if (assignment.literal === undefined || assignments.filter(other => other.name === assignment.name).length !== 1) continue;
@@ -1245,6 +1284,15 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
     ? segments.map(segment => invoked.has(segment.words[0]!) ? undefined : powerShellAssignment(segment))
     : [];
   const resolvable = resolvablePowerShellVariables(outer, assignments.filter((assignment): assignment is PowerShellAssignment => assignment !== undefined));
+  const childItemSources = dialect === 'powershell' ? pipedChildItemSources(commandSegments(parsed.tokens)) : new Map<Word, Word | undefined>();
+  // Piped items are children of the listed directory, so they are judged as its `*` glob.
+  const withPipedChildItems = (details: ReturnType<typeof removeItemTargets>, removal: Word): ReturnType<typeof removeItemTargets> => {
+    if (details.targets.length > 0 || !childItemSources.has(removal)) return details;
+    const directory = childItemSources.get(removal);
+    const reference = directory?.dynamic ? /^\$([A-Za-z_]\w*)$/u.exec(directory.value) : null;
+    const value = directory === undefined ? '.' : reference ? powerShellLiterals.get((reference[1] as string).toLowerCase()) : directory.dynamic ? undefined : directory.value;
+    return value === undefined ? details : { ...details, targets: [{ value: `${value.replace(/[\\/]+$/u, '')}/*`, dynamic: false }] };
+  };
   const powerShellLiterals = new Map<string, string>();
   const withoutHeredocs = (words: readonly Word[]): Word[] => words.filter(word => word.dynamic || !HEREDOC_PLACEHOLDER.test(word.value));
   for (const [index, segment] of segments.entries()) {
@@ -1268,9 +1316,14 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
       rawWords = assignment.command;
     }
     rawWords = rawWords.map(word => {
-      const reference = word.dynamic ? /^\$([A-Za-z_]\w*)$/u.exec(word.value) : null;
-      const value = reference ? powerShellLiterals.get((reference[1] as string).toLowerCase()) : undefined;
-      return value === undefined ? word : { value, dynamic: false };
+      if (!word.dynamic) return word;
+      // A path below a variable (`"$root\child"`) expands to the variable's value followed by literal text.
+      const parts = word.value.split(',').map(part => {
+        const reference = /^\$([A-Za-z_]\w*)((?:[\\/][^$`(){}@,]*)?)$/u.exec(part);
+        const value = reference ? powerShellLiterals.get((reference[1] as string).toLowerCase()) : undefined;
+        return value === undefined ? undefined : value + (reference?.[2] ?? '');
+      });
+      return parts.every(part => part !== undefined) ? { value: parts.join(','), dynamic: false } : word;
     });
     const expression = dialect === 'powershell' && rawWords[0] === segment.words[0] && !invoked.has(rawWords[0]!) ? powerShellExpression(rawWords) : undefined;
     const words = unwrap(expression ?? rawWords);
@@ -1308,7 +1361,7 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
     }
 
     const deletion = name === 'rm' ? { kind: '', details: rmTargets(words) }
-      : name === 'remove-item' ? { kind: 'PowerShell ', details: removeItemTargets(words) }
+      : name === 'remove-item' ? { kind: 'PowerShell ', details: withPipedChildItems(removeItemTargets(words), words[0] as Word) }
         : ['rmdir', 'rd', 'del', 'erase'].includes(name) ? { kind: 'Windows ', details: cmdDeletion(words) } : undefined;
     const unsafeTarget = deletion && unsafeForcedDeletion(deletion.details, deletionCwd);
     if (deletion && unsafeTarget !== undefined) {
