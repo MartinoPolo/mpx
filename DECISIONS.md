@@ -162,6 +162,9 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   edited file; no downloads, lint autofixes, staging, or rollback of a successful agent edit.
 - **Block clear destructive accidents and unsafe Git mutations.** Dangerous-command findings and
   inability to inspect the affected shell command fail closed; this bounded policy is not a sandbox.
+- **Block inline scripts only where they delete data.** A script file, the alternative, runs
+  uninspected, so `python -c`, `node -e` and interpreter heredocs block only for recursive deletion,
+  a spawned destructive command, or destructive SQL through a database API.
 - **Enforce the actual package manager independently of MPX configuration.** Resolve command
   directories statically; warn on ambiguous transitions rather than apply a potentially wrong manager.
 - **Scan staged additions for high-confidence secrets.** Confirmed findings block even with

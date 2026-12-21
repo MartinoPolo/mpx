@@ -562,25 +562,92 @@ function resolvablePowerShellVariables(script: string, assignments: readonly Pow
   return resolvable;
 }
 
-const INLINE_SCRIPT_HAZARDS: Readonly<Record<'node' | 'python', RegExp>> = {
-  node: new RegExp([
-    String.raw`child_process|worker_threads|fs-extra|rimraf|\bcluster\b|\bvm\b`,
-    String.raw`\b(?:rm|rmdir|unlink|rmSync|rmdirSync|unlinkSync|removeSync|emptyDirSync|spawn|spawnSync|fork|kill|_load)\b`,
-    String.raw`(?<!\.)\bexec\b|\.\s*exec(?:Sync|File|FileSync)\b|\bexecSync\b|\bexecFile(?:Sync)?\b`,
-    String.raw`\beval\s*\(|\bFunction\s*\(|\bprocess\s*\.\s*(?:binding|_linkedBinding|dlopen|mainModule)\b`,
-    String.raw`\brequire\s*\(\s*(?!(['"])[^'"\x60]*\1\s*\))|\bimport\s*\(\s*(?!(['"])[^'"\x60]*\2\s*\))`,
-  ].join('|'), 'u'),
-  python: new RegExp([
-    String.raw`\b(?:subprocess|multiprocessing|pty|ctypes|importlib|__import__|__builtins__|__dict__|getattr)\b`,
-    String.raw`\b(?:rmtree|removedirs|unlink|rmdir|popen|startfile|kill|killpg|fork|forkpty|posix_spawnp?|exec[lv]p?e?|spawn[lv]p?e?)\b`,
-    String.raw`\b(?:eval|exec)\s*\(|\bos\s*\.\s*(?:remove|system|truncate)\b`,
-    String.raw`\bfrom\s+(?:os|shutil)\s+import\s+(?!path\s*(?:$|[;\n]))|\bimport\s+(?:os|shutil)\s+as\b`,
-  ].join('|'), 'mu'),
-};
+type ScriptFamily = 'node' | 'python';
 const DESTRUCTIVE_SQL = /\b(?:DROP\s+(?:TABLE|DATABASE)|TRUNCATE\s+TABLE)\b/iu;
+// The alternative to an inline script is a script file, which runs uninspected, so an inline script
+// blocks only for what deletes data: recursive deletion, a process running a destructive command, or
+// destructive SQL sent through a database API. Single-file removal stays allowed, as `rm -f` does.
+const RECURSIVE_DELETION: Readonly<Record<ScriptFamily, RegExp>> = {
+  python: /\b(?:rmtree|removedirs)\b/u,
+  node: /\brimraf\b|\b(?:rm|rmdir)(?:Sync)?\s*\([^;]*\brecursive\b|\b(?:removeSync|emptyDir|emptyDirSync)\s*\(/u,
+};
+const PROCESS_SPAWN: Readonly<Record<ScriptFamily, RegExp>> = {
+  python: /\b(?:subprocess|Popen|startfile|create_subprocess_(?:exec|shell))\b|\bos\s*\.\s*(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*)\b|\bpty\s*\.\s*spawn\b/u,
+  node: /\bchild_process\b|\bexeca\b|\bBun\s*\.\s*spawn|\bDeno\s*\.\s*(?:Command|run)\b/u,
+};
+const DATABASE_API: Readonly<Record<ScriptFamily, RegExp>> = {
+  python: /\b(?:sqlite3|psycopg2?|pymysql|MySQLdb|sqlalchemy|duckdb)\b|\.execute(?:many|script)?\s*\(/u,
+  node: /\b(?:DatabaseSync|better-sqlite3|sqlite3?|pg|mysql2?|postgres|duckdb|knex)\b|\.(?:exec|query|prepare)\s*\(/u,
+};
+const DESTRUCTIVE_COMMAND = /(?:^|[\s;&|(])(?:rm|rmdir|rd|del|erase|shred|dd|mkfs(?:\.\w+)?|Remove-Item|Format-Volume)(?=$|[\s;&|)])|\bformat\s+[A-Za-z]:|\bgit\s+(?:clean\b|reset\s+--hard\b|push\b[\s\S]{0,200}?\s(?:--force\b|-f\b|\+))/imu;
+const JAVASCRIPT_REGEX_CONTEXT = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\breturn|\btypeof)\s*$/u;
 
-function inlineScriptHazard(family: 'node' | 'python', script: string): string | undefined {
-  return INLINE_SCRIPT_HAZARDS[family].exec(script)?.[0] ?? DESTRUCTIVE_SQL.exec(script)?.[0];
+/** A script's code without comments and its string literals, or undefined when a literal does not end. */
+function scriptParts(family: ScriptFamily, script: string): { code: string; strings: string[] } | undefined {
+  const strings: string[] = [];
+  let code = '';
+  let index = 0;
+  const skipTo = (end: number): void => { index = end < 0 ? script.length : end; };
+  while (index < script.length) {
+    const character = script[index] ?? '';
+    if ((family === 'python' && character === '#') || (family === 'node' && script.startsWith('//', index))) { skipTo(script.indexOf('\n', index)); continue; }
+    if (family === 'node' && script.startsWith('/*', index)) {
+      const end = script.indexOf('*/', index + 2);
+      if (end < 0) return undefined;
+      index = end + 2;
+      continue;
+    }
+    if (family === 'node' && character === '/' && JAVASCRIPT_REGEX_CONTEXT.test(code)) {
+      let cursor = index + 1;
+      let inClass = false;
+      for (; cursor < script.length && (inClass || script[cursor] !== '/'); cursor += 1) {
+        const next = script[cursor];
+        if (next === '\\') cursor += 1;
+        else if (next === '\n') return undefined;
+        else if (next === '[') inClass = true;
+        else if (next === ']') inClass = false;
+      }
+      if (cursor >= script.length) return undefined;
+      code += ' regex ';
+      index = cursor + 1;
+      continue;
+    }
+    const triple = family === 'python' && (script.startsWith("'''", index) || script.startsWith('"""', index)) ? script.slice(index, index + 3) : undefined;
+    if (triple || character === '"' || character === "'" || (family === 'node' && character === '`')) {
+      const delimiter = triple ?? character;
+      let cursor = index + delimiter.length;
+      let text = '';
+      while (!script.startsWith(delimiter, cursor)) {
+        if (cursor >= script.length || (!triple && delimiter !== '`' && script[cursor] === '\n')) return undefined;
+        const length = script[cursor] === '\\' ? 2 : 1;
+        text += script.slice(cursor, cursor + length);
+        cursor += length;
+      }
+      strings.push(text);
+      code += ' "" ';
+      index = cursor + delimiter.length;
+      continue;
+    }
+    code += character;
+    index += 1;
+  }
+  return { code, strings };
+}
+
+function inlineScriptHazard(family: ScriptFamily, script: string): string | undefined {
+  const parts = scriptParts(family, script) ?? { code: script, strings: [script] };
+  const deletion = RECURSIVE_DELETION[family].exec(parts.code)?.[0];
+  if (deletion) return deletion.split('(')[0];
+  if (family === 'node' && /\bfs-extra\b/u.test(script) && /\bremove\s*\(/u.test(parts.code)) return 'fs-extra remove';
+  const strings = parts.strings.join('\n');
+  const command = PROCESS_SPAWN[family].test(script) ? DESTRUCTIVE_COMMAND.exec(strings)?.[0] : undefined;
+  if (command) return `a process that runs ${command.trim().replace(/\s+/gu, ' ')}`;
+  return DATABASE_API[family].test(script) ? DESTRUCTIVE_SQL.exec(strings)?.[0] : undefined;
+}
+
+/** Script text that remains once shell expansions are taken out; empty when the whole script is computed. */
+function literalScriptText(script: string): string {
+  return script.replace(/\$(?:\{[^}]*\}|[A-Za-z_]\w*|[@*#?$!\d])|`[^`]*`/gu, '').trim();
 }
 
 function hasNulRedirect(tokens: readonly Token[]): boolean {
@@ -1050,6 +1117,7 @@ function block(reason: string): string {
 }
 
 const DELETION_ALTERNATIVE = 'delete only generated/cache or temp paths, or ask the user to remove it';
+const INLINE_DELETION_ALTERNATIVE = 'run the deletion as a literal rm, Remove-Item or command so its target can be inspected, or ask the user';
 
 async function inspectSubstitutions(inner: readonly string[], cwd: string, depth: number, blocks: string[], dialect: ShellDialect, heredocs: Heredoc[]): Promise<void> {
   for (const command of inner) {
@@ -1078,12 +1146,12 @@ async function inspectHeredocReader(words: readonly Word[], heredoc: Heredoc, cw
   } else if (name === 'powershell' || name === 'pwsh') {
     await inspect(heredoc.body, cwd, depth + 1, blocks, 'powershell', heredocs);
   } else if (family) {
-    if (!heredoc.literal && /[$`]/u.test(heredoc.body)) {
-      blocks.push(block(`a ${name} script in an unquoted heredoc expands shell values and cannot be inspected; quote the delimiter (<<'EOF') or write a script file`));
+    if (!heredoc.literal && literalScriptText(heredoc.body) === '') {
+      blocks.push(block(`a ${name} script in an unquoted heredoc is computed from shell values and cannot be inspected; quote the delimiter (<<'EOF') or write a script file`));
       return;
     }
     const hazard = inlineScriptHazard(family, heredoc.body);
-    if (hazard) blocks.push(block(`heredoc ${name} script uses ${hazard}, which can delete data or start processes; write it to a script file and run that`));
+    if (hazard) blocks.push(block(`heredoc ${name} script uses ${hazard}, which can delete data; ${INLINE_DELETION_ALTERNATIVE}`));
   } else if (['ruby', 'perl'].includes(name)) {
     blocks.push(block(`a ${name} script in a heredoc cannot be inspected; write it to a script file and run that`));
   } else if (DATABASE_CLIENTS.has(name) && DESTRUCTIVE_SQL.test(heredoc.body)) {
@@ -1189,11 +1257,12 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
     const deletionCwd = effectiveCwd ?? path.parse(cwd).root;
     const wrapper = wrapperScript(words);
     if (wrapper) {
-      if (wrapper.family && wrapper.script && !wrapper.opaque) {
+      // Expanded values are unknown, but the literal text around them still shows what the script does.
+      if (wrapper.family && wrapper.script && literalScriptText(wrapper.script.value) !== '') {
         const hazard = inlineScriptHazard(wrapper.family, wrapper.script.value);
-        if (hazard) blocks.push(block(`inline ${wrapper.kind} script uses ${hazard}, which can delete data or start processes; write it to a script file and run that`));
+        if (hazard) blocks.push(block(`inline ${wrapper.kind} script uses ${hazard}, which can delete data; ${INLINE_DELETION_ALTERNATIVE}`));
       } else if (wrapper.family) {
-        blocks.push(block(`inline ${wrapper.kind} script expands shell values and cannot be inspected; pass values as arguments in single quotes or write a script file`));
+        blocks.push(block(`inline ${wrapper.kind} script is computed from shell values and cannot be inspected; pass values as arguments in single quotes or write a script file`));
       } else if (wrapper.opaque || !wrapper.script) {
         blocks.push(block(`opaque ${wrapper.kind} interpreter command cannot be inspected; use a named script or directly inspectable command`));
       } else {

@@ -474,7 +474,7 @@ void test('inspects the commands inside command and process substitutions', asyn
   });
 });
 
-void test('allows inline node and python scripts unless they delete data or start processes', async () => {
+void test('allows inline node and python scripts unless they delete recursively, run destructive commands or drop tables', async () => {
   await temporary(async cwd => {
     for (const command of [
       `node -e "console.log(require('./a.json').length)"`,
@@ -488,34 +488,42 @@ void test('allows inline node and python scripts unless they delete data or star
       `/c/_MP_projects/videoLab/.venv/Scripts/python.exe -I -c "import PIL; print(PIL.__version__)"`,
       `.venv/Scripts/python.exe -c 'from os import path; print(path.sep)'`,
       `uv run --with numpy python -c "import numpy; print(numpy.__version__)"`,
+      `node -p "require('fs').unlinkSync('a')"`,
+      `node -e "import('node:fs').then(fs => fs.promises.rm('file.txt'))"`,
+      `node -e "console.log(require(process.argv[1]).length)" ./a.json`,
+      `node -e "const name = 'child_' + 'process'; require(name)"`,
+      `node --eval="require('node:child_process').spawnSync('git', ['status'])"`,
+      `node -e "const pattern = /'rm -rf/; console.log(pattern.test('x'))"`,
+      `python3 -c "import os; os.remove('a')"`,
+      `python -c "__import__('os').path.exists('a')"`,
+      `python -c "import importlib.util; print(importlib.util.find_spec('numpy') is not None)"`,
+      `python -c "import subprocess; print(subprocess.run(['ffprobe', '-v', 'error', 'clip.mp4'], capture_output=True).stdout)"`,
+      `python -c "print('DROP TABLE is only text here')"`,
+      `python -c "# shutil.rmtree is only mentioned\nprint(1)"`,
+      `node -e "console.log($HOME)"`,
     ]) {
       assert.deepEqual(await evaluateDangerousCommand(command, cwd), { decision: 'allow', diagnostics: [] }, command);
     }
     for (const command of [
       `node -e "require('child_process').execSync('git clean -fd')"`,
       `node -e "require('fs').rmSync('src', { recursive: true })"`,
-      `node -p "require('fs').unlinkSync('a')"`,
-      `node -e "import('node:fs').then(fs => fs.promises.rm('src'))"`,
-      `node -e "const name = 'child_' + 'process'; require(name)"`,
-      `node -e "eval(process.argv[1])"`,
-      `node --eval="require('node:child_process').spawn('git')"`,
+      `node -e "require('fs').rmdirSync('build', { recursive: true })"`,
+      `node --eval="require('node:child_process').spawnSync('git', ['push', 'origin', '--force'])"`,
       `python -c "import shutil; shutil.rmtree('src')"`,
-      `python3 -c "import os; os.remove('a')"`,
-      `python -uc "import os; os.remove('a')"`,
+      `python -c "import shutil; shutil.rmtree('$TARGET')"`,
       `python -c "import subprocess; subprocess.run(['git', 'clean', '-fd'])"`,
+      `python -c "import subprocess; subprocess.run('rd /s /q build', shell=True)"`,
       `py -c "import os; os.system('rm -rf src')"`,
-      `python -c "__import__('os').remove('a')"`,
-      `uv run python -c "from pathlib import Path; Path('a').unlink()"`,
-      `.venv/Scripts/python.exe -I -c "exec(open('x.py').read())"`,
+      `python -c "import sqlite3; sqlite3.connect('app.db').execute('DROP TABLE users')"`,
     ]) {
       const result = await evaluateDangerousCommand(command, cwd);
       assert.equal(result.decision, 'block', command);
-      assert.match(result.diagnostics.join('\n'), /inline .* script uses .*write it to a script file/, command);
+      assert.match(result.diagnostics.join('\n'), /inline .* script uses .*can delete data/, command);
     }
-    for (const command of [`node -e "console.log($HOME)"`, 'node -e "$(cat script.js)"', 'python -c "$SCRIPT"']) {
+    for (const command of ['node -e "$(cat script.js)"', 'python -c "$SCRIPT"']) {
       const result = await evaluateDangerousCommand(command, cwd);
       assert.equal(result.decision, 'block', command);
-      assert.match(result.diagnostics.join('\n'), /expands shell values.*script file/, command);
+      assert.match(result.diagnostics.join('\n'), /computed from shell values.*script file/, command);
     }
   });
 });
@@ -529,6 +537,9 @@ void test('treats quoted heredoc bodies as data unless an interpreter or shell r
       "python - <<'EOF'\nimport json\nprint(json.dumps({'it': \"isn't\"}))\nEOF",
       "node --input-type=module - <<'EOF'\nconst text = `template ${1 + 1}`;\nconsole.log(text, \"it's\");\nEOF",
       "cat <<'EOF' | python -\nprint('ok')\nEOF",
+      "python - <<'EOF'\nimport os; os.remove('a')\nEOF",
+      "python - <<'EOF'\nnotes = '''It said DROP TABLE users; and rm -rf src'''\nprint(notes)\nEOF",
+      'python - <<EOF\nprint("$HOME")\nEOF',
       "x=$(cat <<'EOF'\nit's a `body`\nEOF\n)",
       "git commit -F - <<'EOF'\nfeat: it's `done`\nEOF",
       'cat > out.txt <<EOF\nhead $(git rev-parse HEAD) isn\'t quoted\nEOF',
@@ -537,11 +548,10 @@ void test('treats quoted heredoc bodies as data unless an interpreter or shell r
       assert.deepEqual(await evaluateDangerousCommand(command, cwd), { decision: 'allow', diagnostics: [] }, command);
     }
     for (const [command, reason] of [
-      ["cat <<'EOF' | python -\nimport shutil\nshutil.rmtree('src')\nEOF", /heredoc python script uses rmtree.*script file/],
-      ["python - <<'EOF'\nimport os; os.remove('a')\nEOF", /heredoc python script uses/],
+      ["cat <<'EOF' | python -\nimport shutil\nshutil.rmtree('src')\nEOF", /heredoc python script uses rmtree.*can delete data/],
       ["x=$(python - <<'EOF'\nimport shutil; shutil.rmtree('src')\nEOF\n)", /heredoc python script uses rmtree/],
-      ["node - <<'EOF'\nrequire('child_process').execSync('git clean -fd')\nEOF", /heredoc node script uses child_process/],
-      ['python - <<EOF\nprint("$HOME")\nEOF', /unquoted heredoc expands shell values/],
+      ["node - <<'EOF'\nrequire('child_process').execSync('git clean -fd')\nEOF", /heredoc node script uses a process that runs git clean/],
+      ['python - <<EOF\n$SCRIPT\nEOF', /unquoted heredoc is computed from shell values/],
       ["bash <<'EOF'\nrm -rf src\nEOF", /forced recursive deletion/],
       ["cat <<'EOF' | sh\ngit clean -fd\nEOF", /git clean/],
       ["sqlite3 app.db <<'EOF'\nDROP TABLE users;\nEOF", /destructive SQL/],
