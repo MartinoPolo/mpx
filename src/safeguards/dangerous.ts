@@ -228,6 +228,8 @@ function literalAssignments(tokens: readonly Token[], cwd: string | undefined): 
     const operator = token?.operator;
     if (operator === '(' || operator === ')') break;
     const words = tokens.slice(commandStart, index) as Word[];
+    // A newline after `&&`, `||` or `|` continues the same list.
+    if (words.length === 0 && operator === ';' && ['&&', '||', '|'].includes(previousOperator ?? '')) { commandStart = index + 1; continue; }
     const assignments = words.map(word => word.dynamic ? null : /^([A-Za-z_]\w*)=(.+)$/su.exec(word.value));
     const assignsOnly = words.length > 0 && assignments.every(match => match && LITERAL_VARIABLE_VALUE.test(match[2] ?? ''));
     if (assignsOnly && [undefined, ';', '&&'].includes(previousOperator) && operator !== '|' && operator !== '&' && operator !== '>' && operator !== '>>') {
@@ -467,6 +469,8 @@ const POWERSHELL_HAZARDOUS_MEMBERS = /(?:\.|::)\s*(?:Delete\w*|Kill|Start|Invoke
 function powerShellExpression(words: readonly Word[]): readonly Word[] | undefined {
   const first = words[0];
   if (!first || (!first.quoted && !/^[$\d@[,]/u.test(first.value))) return undefined;
+  const compact = first.quoted ? null : /^\$[^\s=]*?[-+*/%]?=(?!=)(.*)$/su.exec(first.value);
+  if (compact) return [...(compact[1] ? [{ value: compact[1], dynamic: /[$`]/u.test(compact[1]) }] : []), ...words.slice(1)];
   const assignment = words.findIndex(word => !word.quoted && /^[-+*/%]?=(?!=)/u.test(word.value));
   if (assignment < 0) return [];
   const remainder = words[assignment]!.value.replace(/^[-+*/%]?=/u, '');
@@ -512,7 +516,9 @@ function commandSegments(tokens: readonly Token[]): Segment[] {
 const CHILD_ITEM_COMMANDS = new Set(['get-childitem', 'gci', 'ls', 'dir']);
 // These pass on the objects they receive, whatever their scriptblock computes.
 const PASSING_FILTERS = new Set(['where-object', 'where', '?', 'sort-object', 'sort']);
-const CHILD_ITEM_VALUE_OPTIONS = new Set(['-filter', '-include', '-exclude', '-depth', '-attributes']);
+const CHILD_ITEM_VALUE_OPTIONS = new Set(['-filter', '-include', '-exclude', '-depth', '-attributes', '-erroraction', '-ea']);
+// Any other parameter, including abbreviations such as -Na for -Name, makes the listed items uncertain.
+const CHILD_ITEM_SWITCHES = new Set(['-directory', '-ad', '-file', '-af', '-recurse', '-force', '-hidden', '-system', '-readonly']);
 
 /**
  * For each `Remove-Item` that receives the output of `Get-ChildItem <directory>` through only passing filters,
@@ -536,8 +542,8 @@ function pipedChildItemSources(segments: readonly Segment[]): Map<Word, Word | u
       const word = source.words[position] as Word;
       const option = word.dynamic ? '' : word.value.toLowerCase();
       if (option === '-path' || option === '-literalpath') named = source.words[++position];
-      else if (option === '-name' || option === '-n') supported = false;
       else if (CHILD_ITEM_VALUE_OPTIONS.has(option)) position += 1;
+      else if (option.startsWith('-') && !CHILD_ITEM_SWITCHES.has(option)) supported = false;
       else if (!option.startsWith('-')) positional.push(word);
     }
     const directory = named ?? positional[0];
@@ -624,7 +630,7 @@ const DESTRUCTIVE_SQL = /\b(?:DROP\s+(?:TABLE|DATABASE)|TRUNCATE\s+TABLE)\b/iu;
 // destructive SQL sent through a database API. Single-file removal stays allowed, as `rm -f` does.
 const RECURSIVE_DELETION: Readonly<Record<ScriptFamily, RegExp>> = {
   python: /\b(?:rmtree|removedirs)\b/u,
-  node: /\brimraf\b|\b(?:rm|rmdir)(?:Sync)?\s*\([^;]*\brecursive\b|\b(?:removeSync|emptyDir|emptyDirSync)\s*\(/u,
+  node: /\brimraf\b|\b(?:removeSync|emptyDir|emptyDirSync)\s*\(/u,
 };
 const PROCESS_SPAWN: Readonly<Record<ScriptFamily, RegExp>> = {
   python: /\b(?:subprocess|Popen|startfile|create_subprocess_(?:exec|shell))\b|\bos\s*\.\s*(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*)\b|\bpty\s*\.\s*spawn\b/u,
@@ -634,7 +640,7 @@ const DATABASE_API: Readonly<Record<ScriptFamily, RegExp>> = {
   python: /\b(?:sqlite3|psycopg2?|pymysql|MySQLdb|sqlalchemy|duckdb)\b|\.execute(?:many|script)?\s*\(/u,
   node: /\b(?:DatabaseSync|better-sqlite3|sqlite3?|pg|mysql2?|postgres|duckdb|knex)\b|\.(?:exec|query|prepare)\s*\(/u,
 };
-const DESTRUCTIVE_COMMAND = /(?:^|[\s;&|(])(?:rm|rmdir|rd|del|erase|shred|dd|mkfs(?:\.\w+)?|Remove-Item|Format-Volume)(?=$|[\s;&|)])|\bformat\s+[A-Za-z]:|\bgit\s+(?:clean\b|reset\s+--hard\b|push\b[\s\S]{0,200}?\s(?:--force\b|-f\b|\+))/imu;
+const DESTRUCTIVE_COMMAND = /(?:^|[\s;&|(])(?:rm|rmdir|rd|del|erase|shred|dd|mkfs(?:\.\w+)?|Remove-Item|Format-Volume)(?=$|[\s;&|)])|\bformat\s+[A-Za-z]:|\bgit\s+(?:clean\b|reset\s+--hard\b|push\b[\s\S]{0,200}?\s(?:--force\b|--mirror\b|-f\b|\+))/imu;
 const JAVASCRIPT_REGEX_CONTEXT = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\breturn|\btypeof)\s*$/u;
 
 /** A script's code without comments and its string literals, or undefined when a literal does not end. */
@@ -668,6 +674,8 @@ function scriptParts(family: ScriptFamily, script: string): { code: string; stri
       continue;
     }
     const triple = family === 'python' && (script.startsWith("'''", index) || script.startsWith('"""', index)) ? script.slice(index, index + 3) : undefined;
+    // f-strings and template literals interpolate code, so their text also counts as code.
+    const interpolates = character === '`' || (family === 'python' && /[fFtT][rRbB]?$|[rRbB][fFtT]$/u.test(code));
     if (triple || character === '"' || character === "'" || (family === 'node' && character === '`')) {
       const delimiter = triple ?? character;
       let cursor = index + delimiter.length;
@@ -679,7 +687,7 @@ function scriptParts(family: ScriptFamily, script: string): { code: string; stri
         cursor += length;
       }
       strings.push(text);
-      code += ' "" ';
+      code += interpolates ? ` ${text} ` : ' "" ';
       index = cursor + delimiter.length;
       continue;
     }
@@ -693,6 +701,9 @@ function inlineScriptHazard(family: ScriptFamily, script: string): string | unde
   const parts = scriptParts(family, script) ?? { code: script, strings: [script] };
   const deletion = RECURSIVE_DELETION[family].exec(parts.code)?.[0];
   if (deletion) return deletion.split('(')[0];
+  // The recursive option may sit in a quoted key or an options variable, so it is looked for anywhere in the script.
+  const removal = family === 'node' ? /\b(?:rm|rmdir)(?:Sync)?\s*\(/u.exec(parts.code)?.[0] : undefined;
+  if (removal && /\brecursive\b/u.test(script)) return removal.replace(/\s*\($/u, '');
   if (family === 'node' && /\bfs-extra\b/u.test(script) && /\bremove\s*\(/u.test(parts.code)) return 'fs-extra remove';
   const strings = parts.strings.join('\n');
   const command = PROCESS_SPAWN[family].test(script) ? DESTRUCTIVE_COMMAND.exec(strings)?.[0] : undefined;
@@ -832,8 +843,10 @@ function safeForcedDeletionTarget(target: Word, cwd: string): boolean {
     // A glob matches only inside its literal parent directory, so the parent decides.
     const literalPart = target.value.slice(0, target.value.search(/[*?[]/u));
     const parent = literalPart.slice(0, Math.max(literalPart.lastIndexOf('/'), literalPart.lastIndexOf('\\')) + 1) || '.';
+    const afterPattern = components.slice(firstPattern + 1);
+    if (afterPattern.some(component => PROTECTED_DELETE_COMPONENTS.has(component))) return false;
     // With a literal name prefix, a glob in a temp root matches only that root's children, which are each deletable.
-    if (literalPart !== parent && temporaryRoot(resolvedTarget(parent, cwd))) return safeForcedDeletionTarget({ value: literalPart, dynamic: false }, cwd);
+    if (afterPattern.length === 0 && literalPart !== parent && temporaryRoot(resolvedTarget(parent, cwd))) return safeForcedDeletionTarget({ value: literalPart, dynamic: false }, cwd);
     return !isBroadTarget(parent) || parent === '.' ? safeForcedDeletionTarget({ value: parent, dynamic: false }, cwd) : false;
   }
   if (isBroadTarget(target.value) && target.value.trim() !== '.') return false;

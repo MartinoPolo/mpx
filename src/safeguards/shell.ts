@@ -401,7 +401,8 @@ function inspect(input: string, initialCwd: string | undefined, depth: number, t
           while (words[targetIndex] && ['-L', '-P', '-e'].includes(words[targetIndex]?.value ?? '')) targetIndex += 1;
           if (words[targetIndex]?.value === '--') targetIndex += 1;
           // Nothing runs before the first command, so a directory that exists now is where it moves to.
-          const certain = trustFirstDirectoryChange && listIndex === 0 && previousConnector === undefined && pipeline.stages.length === 1
+          // `cd` fails with more than one operand, so only a single literal operand makes the change certain.
+          const certain = trustFirstDirectoryChange && listIndex === 0 && previousConnector === undefined && pipeline.stages.length === 1 && words.length === targetIndex + 1
             ? existingDirectory(resolveDirectory(listCwd, words[targetIndex]))
             : undefined;
           if (certain) { listCwd = certain; certainExitCwd = certain; }

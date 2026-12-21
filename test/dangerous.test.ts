@@ -147,6 +147,7 @@ void test('resolves only literal assignments certain to hold in forced deletion 
       `S=${root}; S=/; rm -rf $S/child`,
       `test -d x && S=${root}; rm -rf $S/child`,
       `cd ${root}/missing && S=${root}; rm -rf $S/child`,
+      `test -d missing &&\nS=${root}\nrm -rf "$S/child"`,
       `cd ${root} && ls && S=${root}; rm -rf $S/child`,
       `test -d x || S=${root} && rm -rf $S/child`,
       `false && S=${root} || rm -rf $S/child`,
@@ -254,6 +255,9 @@ void test('judges PowerShell deletions of piped child items and of paths below a
       `Get-ChildItem ${elsewhere} | Remove-Item -Recurse -Force`,
       `Get-ChildItem ${cwd} | ForEach-Object { Get-Item ${elsewhere} } | Remove-Item -Recurse -Force`,
       `Get-ChildItem ${cwd} -Name | Remove-Item -Recurse -Force`,
+      `Get-ChildItem ${cwd} -Na | Remove-Item -Recurse -Force`,
+      `Get-ChildItem -Fi x ${elsewhere} | Remove-Item -Recurse -Force`,
+      `$item.Name=Remove-Item -Recurse -Force ${elsewhere}`,
       `$d="${cwd}"; Remove-Item -Recurse -Force "$d\\..\\.."`,
       `$d="${cwd}"; & { $d="${elsewhere}" }; Remove-Item -Recurse -Force "$d\\x"`,
       `$d="${cwd}"; Remove-Item -Recurse -Force "$d\\x","${elsewhere}"`,
@@ -552,6 +556,11 @@ void test('allows inline node and python scripts unless they delete recursively,
       `node -e "require('child_process').execSync('git clean -fd')"`,
       `node -e "require('fs').rmSync('src', { recursive: true })"`,
       `node -e "require('fs').rmdirSync('build', { recursive: true })"`,
+      `node -e 'require("fs").rmSync("fixture", {"recursive":true})'`,
+      `node -e 'const options = {recursive: true}; require("fs").rmSync("fixture", options)'`,
+      'node -e \'console.log(`${require("fs").rmSync("fixture", {recursive: true})}`)\'',
+      `python -c "import shutil; print(f'{shutil.rmtree(\\"fixture\\")}')"`,
+      `python -c "import subprocess; subprocess.run(['git', 'push', '--mirror', 'origin'])"`,
       `node --eval="require('node:child_process').spawnSync('git', ['push', 'origin', '--force'])"`,
       `python -c "import shutil; shutil.rmtree('src')"`,
       `python -c "import shutil; shutil.rmtree('$TARGET')"`,
@@ -641,7 +650,7 @@ void test('allows forced deletion of globs whose literal parent lies beneath a t
       ], cwd),
       ['allow', 'allow', 'allow', 'allow', 'allow', 'allow'],
     );
-    for (const command of [`rm -rf ${systemTemp}/*`, `rm -rf ${systemTemp}/./*`, `rm -rf ${systemTemp}/../x*`, `rm -rf ${root}/clone/.git`, `rm -rf ${root}/../*`, 'rm -rf src/*', 'rm -rf ~/scratch/*', 'rm -rf /*']) {
+    for (const command of [`rm -rf ${systemTemp}/mpx-probe*/.git`, `rm -rf ${root}/a*/.git`, `rm -rf ${systemTemp}/*`, `rm -rf ${systemTemp}/./*`, `rm -rf ${systemTemp}/../x*`, `rm -rf ${root}/clone/.git`, `rm -rf ${root}/../*`, 'rm -rf src/*', 'rm -rf ~/scratch/*', 'rm -rf /*']) {
       assert.equal((await evaluateDangerousCommand(command, cwd)).decision, 'block', command);
     }
     assert.equal((await evaluateDangerousCommand('rm -rf *', path.resolve('.'))).decision, 'block');
@@ -665,6 +674,7 @@ void test('a first cd into an existing directory sets the deletion directory eve
       `cd ${root}/missing; rm -rf output`,
       `ls; cd ${root}/child; rm -rf output`,
       `cd ${root}/child; cd ${elsewhere.replaceAll('\\', '/')}; rm -rf output`,
+      `cd ${root}/child extra; rm -rf output`,
       `cd ${root}/child && builtin cd ${elsewhere.replaceAll('\\', '/')} && rm -rf output`,
       `cd ${root}/child; for name in a b; do cd ${elsewhere.replaceAll('\\', '/')}; done; rm -rf output`,
       `cd ${root}/child; if true; then source ./x.sh; fi; rm -rf output`,
