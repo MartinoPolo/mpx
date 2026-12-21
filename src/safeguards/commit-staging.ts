@@ -1,0 +1,173 @@
+import { execFile } from 'node:child_process';
+import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { PolicyResult } from './contracts.js';
+import { gitCall, readOnlyCommand } from './git-command.js';
+import { inspectStaticShell } from './shell.js';
+import { scanStagedSecrets } from './staged-secrets.js';
+
+const TRUSTED_GIT_CWD = path.dirname(fileURLToPath(import.meta.url));
+const REPLAY_TIMEOUT_MS = 4_000;
+const COMMIT_VALUE_OPTIONS = new Set(['-m', '--message', '-F', '--file', '-C', '--reuse-message', '-c', '--reedit-message', '--fixup', '--squash', '--author', '--date', '-t', '--template', '--cleanup', '--trailer']);
+const COMMIT_SHORT_VALUE_FLAGS = new Set(['m', 'F', 'C', 'c', 't']);
+const INTERACTIVE_STAGING = new Set(['-p', '--patch', '-i', '--interactive', '-e', '--edit', '--pathspec-from-file', '--pathspec-file-nul']);
+const CONTENT_FREE_TOOLS = new Set(['rm', 'rmdir', 'mkdir', 'touch']);
+
+/** Git operations that cannot add content to the index, so leaving them out of the replay only widens the scan. */
+function addsNoContent(operation: string, args: readonly string[]): boolean {
+  if (operation === 'rm' || operation === 'mv') return true;
+  if (operation === 'restore') {
+    const end = args.indexOf('--');
+    const options = (end < 0 ? args : args.slice(0, end)).filter(arg => arg.startsWith('-'));
+    // Only unstaging: a source or worktree option, even inside a cluster such as -sHEAD or -SW, writes content.
+    return options.some(arg => arg === '--staged' || arg === '-S') && options.every(arg => ['--staged', '-S', '-q', '--quiet'].includes(arg));
+  }
+  // Without a commit, reset only unstages; a ref would move HEAD, which the scan compares against.
+  if (operation === 'reset') {
+    const end = args.indexOf('--');
+    return (end < 0 ? args : args.slice(0, end)).every(arg => arg === '-q' || arg === '--quiet');
+  }
+  // A new branch at HEAD leaves the index and HEAD's tree as they are.
+  if (operation === 'switch') return args.length === 2 && ['-c', '-C', '--create', '--force-create'].includes(args[0] ?? '');
+  if (operation === 'checkout') return args.length === 2 && ['-b', '-B'].includes(args[0] ?? '');
+  return false;
+}
+
+/** A `git add` the command runs before a commit, replayed into a copy of the index to see what the commit records. */
+export interface StagingStep { readonly cwd: string; readonly args: readonly string[] }
+export interface CommitPlan {
+  readonly commitDirectories: readonly (string | undefined)[];
+  readonly staging: readonly StagingStep[];
+  /** For each commit, how many staging steps run before it records the index. */
+  readonly stagedBeforeCommit: readonly number[];
+}
+
+// Ignore and attribute files decide what `git add` stages, so a step that touches one changes the replay's result.
+// A pathspec with magic (`:(top).gitignore`) can name one without a plain path.
+const GIT_CONTROL_FILE = /(?:^|[\\/):])\.git(?:ignore|attributes|modules)?(?:$|[\\/])|^:/iu;
+
+function commitStaging(args: readonly string[]): { all: boolean; pathspecs: string[]; unsupported?: string } {
+  let all = false;
+  const pathspecs: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? '';
+    if (arg === '--') { pathspecs.push(...args.slice(index + 1)); break; }
+    if (arg === '-p' || arg === '--patch' || arg === '--interactive' || arg.startsWith('--pathspec-from-file')) return { all, pathspecs, unsupported: arg };
+    if (arg === '-a' || arg === '--all') { all = true; continue; }
+    if (arg.startsWith('--')) { if (!arg.includes('=') && COMMIT_VALUE_OPTIONS.has(arg)) index += 1; continue; }
+    if (arg.startsWith('-') && arg.length > 1) {
+      for (let flag = 1; flag < arg.length; flag += 1) {
+        const letter = arg[flag] ?? '';
+        if (letter === 'a') all = true;
+        if (letter === 'p') return { all, pathspecs, unsupported: arg };
+        // `-S` and `-u` take only an attached value, which is the rest of the cluster.
+        if (letter === 'S' || letter === 'u') break;
+        if (COMMIT_SHORT_VALUE_FLAGS.has(letter)) { if (flag === arg.length - 1) index += 1; break; }
+      }
+      continue;
+    }
+    pathspecs.push(arg);
+  }
+  return { all, pathspecs };
+}
+
+/**
+ * The staging a command's commits depend on, or why it cannot be determined. Commands before the last
+ * commit may only read, stage literal paths, or run steps that add no content, such as creating a
+ * branch, unstaging, removing files or creating directories and empty files.
+ */
+export function plannedCommitStaging(command: string, cwd: string): CommitPlan | { reason: string } | undefined {
+  const inspected = inspectStaticShell(command, cwd, { trustFirstDirectoryChange: true });
+  const calls = inspected.commands;
+  const lastCommit = calls.findLastIndex(call => gitCall(call)?.operation === 'commit');
+  if (lastCommit < 0) return undefined;
+  if (inspected.diagnostics.length > 0 || /\.git[\\/]index\s*[<>]|\bGIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR)\b/iu.test(command)) return { reason: 'the command cannot be fully inspected' };
+  const commitDirectories: (string | undefined)[] = [];
+  const staging: StagingStep[] = [];
+  const stagedBeforeCommit: number[] = [];
+  for (const [index, call] of calls.slice(0, lastCommit + 1).entries()) {
+    const git = gitCall(call);
+    if (index < lastCommit && call.writesFile) return { reason: 'a redirection writes a file before the commit' };
+    if (git?.operation === 'commit') {
+      const details = commitStaging(git.args);
+      if (details.unsupported) return { reason: `git commit ${details.unsupported} stages interactively` };
+      commitDirectories.push(git.cwd);
+      if (details.all || details.pathspecs.length > 0) {
+        if (!git.cwd || git.configured || call.words.some(word => word.dynamic && details.pathspecs.includes(word.value))) return { reason: 'the files git commit stages are not literal' };
+        staging.push({ cwd: git.cwd, args: details.all ? ['-u'] : ['--', ...details.pathspecs] });
+      }
+      stagedBeforeCommit.push(staging.length);
+    } else if (git?.operation === 'add') {
+      if (!git.cwd || git.configured || call.words.some(word => word.dynamic)) return { reason: 'git add has an unresolved directory or dynamic paths' };
+      if (git.args.some(arg => INTERACTIVE_STAGING.has(arg.split('=')[0] ?? ''))) return { reason: 'git add stages interactively or from a file' };
+      staging.push({ cwd: git.cwd, args: git.args });
+    } else if (git ? git.configured || !addsNoContent(git.operation, git.args) && !readOnlyCommand(call) : !readOnlyCommand(call) && !(CONTENT_FREE_TOOLS.has(call.words[0]?.value ?? '') && !call.writesFile)) {
+      return { reason: `${call.words[0]?.value ?? 'a command'} may change files or the index before the commit` };
+    } else if (!readOnlyCommand(call) && call.words.slice(1).some(word => word.dynamic || GIT_CONTROL_FILE.test(word.value))) {
+      return { reason: `${call.words[0]?.value ?? 'a command'} changes a Git ignore or attribute file before the commit` };
+    }
+  }
+  return { commitDirectories, staging, stagedBeforeCommit };
+}
+
+function runGit(cwd: string, args: readonly string[], environment: NodeJS.ProcessEnv = process.env): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile('git', ['-C', cwd, ...args], { cwd: TRUSTED_GIT_CWD, env: environment, encoding: 'utf8', timeout: REPLAY_TIMEOUT_MS, windowsHide: true }, (error, stdout) => {
+      if (error) reject(error); else resolve(stdout);
+    });
+  });
+}
+
+async function repositoryOf(cwd: string): Promise<{ top: string; index: string }> {
+  const [top, index] = (await runGit(cwd, ['rev-parse', '--show-toplevel', '--git-path', 'index'])).split(/\r?\n/u);
+  if (!top || !index) throw new Error('not a Git work tree');
+  return { top: path.resolve(top), index: path.resolve(cwd, index) };
+}
+
+/** Scan what each commit will record: replay the staging into a copy of the index and scan that. */
+export async function scanPlannedCommits(plan: CommitPlan): Promise<PolicyResult[]> {
+  const results: PolicyResult[] = [];
+  if (plan.staging.length === 0) {
+    for (const directory of new Set(plan.commitDirectories)) {
+      results.push(directory
+        ? await scanStagedSecrets(directory)
+        : { decision: 'warn', diagnostics: ['Staged-secret scan incomplete: commit directory is unresolved. Use a literal directory and retry the standalone scan; no clean verdict is claimed.'] });
+    }
+    return results;
+  }
+  const replayFailed: PolicyResult = { decision: 'block', diagnostics: ['The staged-secret scan could not replay this command\'s git add; run git add in a separate tool call before git commit.'] };
+  let scratch: string | undefined;
+  try {
+    scratch = await mkdtemp(path.join(tmpdir(), 'mpx-index-'));
+    const indexes = new Map<string, string>();
+    const indexOf = async (cwd: string): Promise<{ top: string; index: string }> => {
+      const repository = await repositoryOf(cwd);
+      let index = indexes.get(repository.top);
+      if (!index) {
+        index = path.join(scratch as string, `index-${indexes.size}`);
+        await copyFile(repository.index, index).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
+        indexes.set(repository.top, index);
+      }
+      return { top: repository.top, index };
+    };
+    // Each commit records the index as it stands then, so scan it at every commit, not only after the last staging.
+    let replayed = 0;
+    for (const [commit, directory] of plan.commitDirectories.entries()) {
+      if (!directory) return [replayFailed];
+      for (; replayed < (plan.stagedBeforeCommit[commit] ?? plan.staging.length); replayed += 1) {
+        const step = plan.staging[replayed] as StagingStep;
+        const { index } = await indexOf(step.cwd);
+        await runGit(step.cwd, ['-c', 'core.fsmonitor=false', 'add', ...step.args], { ...process.env, GIT_INDEX_FILE: index, GIT_OPTIONAL_LOCKS: '0' });
+      }
+      const { top, index } = await indexOf(directory);
+      results.push(await scanStagedSecrets(top, { indexFile: index }));
+    }
+    return results;
+  } catch {
+    return [replayFailed];
+  } finally {
+    if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
+  }
+}

@@ -162,12 +162,20 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   edited file; no downloads, lint autofixes, staging, or rollback of a successful agent edit.
 - **Block clear destructive accidents and unsafe Git mutations.** Dangerous-command findings and
   inability to inspect the affected shell command fail closed; this bounded policy is not a sandbox.
+- **Block inline scripts only where they delete data.** A script file, the alternative, runs
+  uninspected, so `python -c`, `node -e` and interpreter heredocs block only for recursive deletion,
+  a spawned destructive command, or destructive SQL through a database API.
 - **Enforce the actual package manager independently of MPX configuration.** Resolve command
   directories statically; warn on ambiguous transitions rather than apply a potentially wrong manager.
 - **Scan staged additions for high-confidence secrets.** Confirmed findings block even with
-  `--no-verify`; incomplete scans warn and permit without claiming a clean result.
+  `--no-verify`; incomplete scans warn and permit without claiming a clean result. A commit after
+  literal `git add` in the same call is scanned on a copy of the index with that staging replayed.
+  Steps that add no content may also precede it; any other change blocks, because its result cannot
+  be known in advance.
 - **Keep Fallow opt-in and project-owned.** Before push, a valid failing verdict blocks; missing or
-  broken tooling warns and permits. Never download tooling or use an ambient global copy.
+  broken tooling warns and permits. Never download tooling or use an ambient global copy. Staging,
+  committing and fetching in the same call leave the audited changes as they are, so they may
+  precede the push.
 - **Leave verification policy to projects.** Global hooks do not guess or run repository checks,
   PR lookups, or commit-message policy.
 

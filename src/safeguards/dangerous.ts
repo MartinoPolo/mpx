@@ -5,11 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const TRUSTED_GIT_CWD = path.dirname(fileURLToPath(import.meta.url));
 import type { PolicyResult } from './contracts.js';
-import { inspectStaticShell } from './shell.js';
+import { existingDirectoryChange, inspectStaticShell } from './shell.js';
 
 interface Word {
   readonly value: string;
   readonly dynamic: boolean;
+  /** The word starts with a quote, so PowerShell reads it as a string, never as a command name. */
+  readonly quoted?: boolean;
 }
 
 type Token = Word | { readonly operator: string };
@@ -58,6 +60,13 @@ const GENERATED_COMPONENTS = new Set([
   'target',
   'test-results',
   'playwright-report',
+  'storybook-static',
+  '.vitest',
+  '.features-gen',
+  '.wrangler',
+  '.vercel',
+  '.netlify',
+  '.astro',
 ]);
 const GIT_RECOVERABLE_COMPONENT = '__screenshots__';
 const LITERAL_VARIABLE_VALUE = /^[^\t\n\r$`(){}*?[\]<>|;&!~'"\\]+$/u;
@@ -89,17 +98,26 @@ function tokenize(command: string, variables: ReadonlyMap<string, string> = new 
   let dynamic = false;
   let quote: "'" | '"' | undefined;
   let malformed = false;
+  let quoted = false;
 
   const finishWord = (): void => {
-    if (value !== '' || dynamic) tokens.push({ value, dynamic });
+    if (value !== '' || dynamic) tokens.push(quoted ? { value, dynamic, quoted } : { value, dynamic });
     value = '';
     dynamic = false;
+    quoted = false;
   };
   const expandKnownVariable = (index: number): number => {
     const reference = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/u.exec(command.slice(index));
     const replacement = variables.get(reference?.[1] ?? reference?.[2] ?? '');
-    // Unquoted values with spaces would word-split, so only quoted expansions may carry them.
-    if (!reference || replacement === undefined || (quote !== '"' && /\s/u.test(replacement))) return 0;
+    if (!reference || replacement === undefined) return 0;
+    if (quote !== '"' && /\s/u.test(replacement)) {
+      // An unquoted expansion splits into words; it can join only to whole words on both sides.
+      if (value !== '' || dynamic || !/^(?:$|[\s;|&<>()])/u.test(command.slice(index + reference[0].length))) return 0;
+      const parts = replacement.trim().split(/\s+/u);
+      for (const part of parts.slice(0, -1)) tokens.push({ value: part, dynamic: false });
+      value = parts.at(-1) ?? '';
+      return reference[0].length;
+    }
     value += replacement;
     return reference[0].length;
   };
@@ -134,6 +152,7 @@ function tokenize(command: string, variables: ReadonlyMap<string, string> = new 
       continue;
     }
     if (character === "'" || character === '"') {
+      if (value === '' && !dynamic) quoted = true;
       quote = character;
       continue;
     }
@@ -184,36 +203,73 @@ function tokenize(command: string, variables: ReadonlyMap<string, string> = new 
   return { tokens, malformed };
 }
 
-// Only leading, unconditional assignments are certain to hold when later words expand; any other
-// mention of the name (loops, read, export, eval, subshells) may rebind it, so it stays dynamic.
-function leadingLiteralAssignments(tokens: readonly Token[]): Map<string, string> {
-  const variables = new Map<string, string>();
-  let pending: [string, string][] = [];
-  let settingShellOptions = false;
-  let end = 0;
-  for (; end < tokens.length; end += 1) {
-    const token = tokens[end] as Token;
-    if (isOperator(token)) {
-      if (token.operator !== ';' && token.operator !== '&&') break;
-      for (const [name, value] of pending) variables.set(name, value);
-      pending = [];
-      settingShellOptions = false;
+const SHELL_CONTROL_WORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 'select', 'while', 'until', 'do', 'done', 'case', 'esac', 'function', '{', '}']);
+
+/**
+ * Literal assignments certain to hold wherever the name is expanded. An assignment that starts a command
+ * list always runs; one after `&&` holds only until the list can continue without it (`||`, `;`, `&`).
+ * Pipelines, subshells and control flow may skip or scope an assignment, so only those before them count,
+ * and any other mention of the name (loops, read, export, eval) may rebind it, so it stays dynamic.
+ */
+function literalAssignments(tokens: readonly Token[], cwd: string | undefined): Map<string, string> {
+  interface Candidate { readonly name: string; readonly value: string; readonly index: number; validUntil: number }
+  const candidates: Candidate[] = [];
+  const open: Candidate[] = [];
+  let commandStart = 0;
+  let previousOperator: string | undefined;
+  // Whether every command since the list start is certain to succeed, so an assignment after `&&` always runs.
+  let chainCertain = true;
+  for (let index = 0; index <= tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token !== undefined && !isOperator(token)) {
+      if (index === commandStart && !token.dynamic && SHELL_CONTROL_WORDS.has(token.value)) break;
       continue;
     }
-    const previous = tokens[end - 1];
-    const startsCommand = previous === undefined || isOperator(previous);
-    if (startsCommand && token.value === 'set' && !token.dynamic) settingShellOptions = true;
-    if (settingShellOptions) continue;
-    const assignment = /^([A-Za-z_]\w*)=(.+)$/su.exec(token.value);
-    if (token.dynamic || !assignment || !LITERAL_VARIABLE_VALUE.test(assignment[2] ?? '')) break;
-    pending.push([assignment[1] as string, assignment[2] as string]);
+    const operator = token?.operator;
+    if (operator === '(' || operator === ')') break;
+    const words = tokens.slice(commandStart, index) as Word[];
+    // A newline after `&&`, `||` or `|` continues the same list.
+    if (words.length === 0 && operator === ';' && ['&&', '||', '|'].includes(previousOperator ?? '')) { commandStart = index + 1; continue; }
+    const assignments = words.map(word => word.dynamic ? null : /^([A-Za-z_]\w*)=(.+)$/su.exec(word.value));
+    const assignsOnly = words.length > 0 && assignments.every(match => match && LITERAL_VARIABLE_VALUE.test(match[2] ?? ''));
+    if (assignsOnly && [undefined, ';', '&&'].includes(previousOperator) && operator !== '|' && operator !== '&' && operator !== '>' && operator !== '>>') {
+      const scoped = previousOperator === '&&' && !chainCertain;
+      for (const match of assignments) {
+        const candidate = { name: match![1] as string, value: match![2] as string, index: commandStart, validUntil: tokens.length };
+        candidates.push(candidate);
+        if (scoped) open.push(candidate);
+      }
+    }
+    const certainDirectoryChange = commandStart === 0 && cwd !== undefined && words.length === 2 && words[0]?.value === 'cd' && !words[0].dynamic
+      && existingDirectoryChange(cwd, words[1] as Word) !== undefined;
+    if (operator === ';' || operator === undefined) chainCertain = true;
+    else if (!(operator === '&&' && (assignsOnly || certainDirectoryChange))) chainCertain = false;
+    if (operator === undefined || operator === ';' || operator === '&' || operator === '||') {
+      for (const candidate of open) candidate.validUntil = index;
+      open.length = 0;
+    }
+    previousOperator = operator;
+    commandStart = index + 1;
   }
-  for (const name of [...variables.keys()]) {
+  const variables = new Map<string, string>();
+  const mentionsVariable = (name: string, from: number, to: number, ignoreReferences: boolean): boolean => {
     const mention = new RegExp(`(?<!\\w)${name}(?!\\w)`, 'u');
     const reference = new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, 'gu');
-    if (tokens.slice(end).some((token) => !isOperator(token) && mention.test(token.value.replace(reference, '')))) {
-      variables.delete(name);
-    }
+    return tokens.slice(from, to).some(token => !isOperator(token) && mention.test(ignoreReferences ? token.value.replace(reference, '') : token.value));
+  };
+  for (const { name, value, index, validUntil } of candidates) {
+    const mentions = (from: number, to: number, ignoreReferences: boolean): boolean => mentionsVariable(name, from, to, ignoreReferences);
+    if (candidates.filter(other => other.name === name).length !== 1) continue;
+    if (mentions(0, index, false) || mentions(index + 1, validUntil, true) || mentions(validUntil, tokens.length, false)) continue;
+    variables.set(name, value);
+  }
+  if (cwd === undefined) return variables;
+  // Each tool call starts a fresh shell from the hook's environment, so a temp root variable the command never
+  // assigns holds the hook's value. Git Bash resets TEMP and TMP, so only the MPX roots qualify.
+  for (const name of ['MPX_TEMP', 'MPX_TEMP_EXTRA']) {
+    const value = process.env[name];
+    if (!value || value.includes(path.delimiter) || candidates.some(candidate => candidate.name === name)) continue;
+    if (!mentionsVariable(name, 0, tokens.length, true)) variables.set(name, value);
   }
   return variables;
 }
@@ -403,21 +459,26 @@ function interpreterFamily(name: string): 'node' | 'python' | undefined {
   return /^(?:python(?:\d+(?:\.\d+)*)?|pythonw|py)$/u.test(name) ? 'python' : undefined;
 }
 
-const POWERSHELL_AUTOMATIC_VARIABLES = new Set(['_', 'psitem', 'this', 'args', 'input', 'matches', 'true', 'false', 'null', 'pwd', 'home', 'pid', 'psscriptroot', 'pscommandpath', 'lastexitcode', 'error', 'host', 'psversiontable']);
-const POWERSHELL_SAFE_METHODS = new Set(['substring', 'replace', 'split', 'trim', 'trimstart', 'trimend', 'tostring', 'tolower', 'toupper', 'tolowerinvariant', 'toupperinvariant', 'contains', 'startswith', 'endswith', 'indexof', 'lastindexof', 'padleft', 'padright', 'equals', 'compareto', 'gettype']);
+const POWERSHELL_HAZARDOUS_MEMBERS = /(?:\.|::)\s*(?:Delete\w*|Kill|Start|Invoke\w*|AddScript|AddCommand|Exec\w*|Run|ShellExecute)\s*\(|\[scriptblock\]\s*::\s*Create|(?:ForEach-Object|%)\s+(?:-MemberName\s+)?(?:Delete\w*|Kill|Start|Invoke\w*)\b/iu;
 
-// A standalone PowerShell property read cannot invoke the value. Keep call operators and methods separate.
-function powerShellValueExpression(segment: Segment): boolean {
-  const { words, terminator } = segment;
-  const value = words[0]!.value;
-  if (words.length === 1 && terminator !== '(' && /^\$[A-Za-z_]\w*(?:\.\w+|\[\d+\])*$/u.test(value)) return true;
-  // A subexpression's commands were inspected on their own; at a statement start it only yields a value.
-  if (value.startsWith(SUBSTITUTION_PLACEHOLDER)) return terminator !== '(';
-  const match = /^\$(?:([A-Za-z_]\w*)|env:\w+)((?:\.\w+|\[[^\]]*\])*)(.*)$/su.exec(value);
-  if (!match || (match[1] !== undefined && !POWERSHELL_AUTOMATIC_VARIABLES.has(match[1].toLowerCase()))) return false;
-  if (terminator !== '(') return true;
-  const method = /\.(\w+)$/u.exec(match[2] ?? '')?.[1];
-  return match[3] === '' && method !== undefined && POWERSHELL_SAFE_METHODS.has(method.toLowerCase());
+/**
+ * PowerShell runs a statement as a command only when it starts with a bare word or a call operator; one
+ * that starts with a variable, string, number, type or array is an expression. An assignment inside it
+ * (`$item.Name = Get-Thing`) still runs its right-hand side, so those words are returned for inspection.
+ */
+function powerShellExpression(words: readonly Word[]): readonly Word[] | undefined {
+  const first = words[0];
+  if (!first || (!first.quoted && !/^[$\d@[,]/u.test(first.value))) return undefined;
+  const compact = first.quoted ? null : /^\$[^\s=]*?[-+*/%]?=(?!=)(.*)$/su.exec(first.value);
+  if (compact) return [...(compact[1] ? [{ value: compact[1], dynamic: /[$`]/u.test(compact[1]) }] : []), ...words.slice(1)];
+  const assignment = words.findIndex(word => !word.quoted && /^[-+*/%]?=(?!=)/u.test(word.value));
+  if (assignment < 0) return [];
+  const remainder = words[assignment]!.value.replace(/^[-+*/%]?=/u, '');
+  return [...(remainder ? [{ value: remainder, dynamic: /[$`]/u.test(remainder) }] : []), ...words.slice(assignment + 1)];
+}
+
+function powerShellHazard(script: string): string | undefined {
+  return POWERSHELL_HAZARDOUS_MEMBERS.exec(script.replace(/'(?:[^']|'')*'|"[^"]*"/gu, "''"))?.[0];
 }
 
 interface Segment {
@@ -450,6 +511,45 @@ function commandSegments(tokens: readonly Token[]): Segment[] {
   }
   if (words.length > 0) segments.push({ words });
   return segments;
+}
+
+const CHILD_ITEM_COMMANDS = new Set(['get-childitem', 'gci', 'ls', 'dir']);
+// These pass on the objects they receive, whatever their scriptblock computes.
+const PASSING_FILTERS = new Set(['where-object', 'where', '?', 'sort-object', 'sort']);
+const CHILD_ITEM_VALUE_OPTIONS = new Set(['-filter', '-include', '-exclude', '-depth', '-attributes', '-erroraction', '-ea']);
+// Any other parameter, including abbreviations such as -Na for -Name, makes the listed items uncertain.
+const CHILD_ITEM_SWITCHES = new Set(['-directory', '-ad', '-file', '-af', '-recurse', '-force', '-hidden', '-system', '-readonly']);
+
+/**
+ * For each `Remove-Item` that receives the output of `Get-ChildItem <directory>` through only passing filters,
+ * the directory words whose children it deletes.
+ */
+function pipedChildItemSources(segments: readonly Segment[]): Map<Word, Word | undefined> {
+  const sources = new Map<Word, Word | undefined>();
+  for (const [index, segment] of segments.entries()) {
+    const removal = segment.words[0];
+    if (!removal || removal.dynamic || removal.value.toLowerCase() !== 'remove-item' || segments[index - 1]?.terminator !== '|') continue;
+    let start = index - 1;
+    while (start > 0 && ['|', '(', ')'].includes(segments[start - 1]?.terminator ?? '')) start -= 1;
+    const chain = segments.slice(start, index);
+    const source = chain[0];
+    if (!source || source.terminator !== '|' || !CHILD_ITEM_COMMANDS.has(source.words[0]?.value.toLowerCase() ?? '')) continue;
+    if (chain.some((link, position) => position > 0 && chain[position - 1]?.terminator === '|' && !PASSING_FILTERS.has(link.words[0]?.value.toLowerCase() ?? ''))) continue;
+    const positional: Word[] = [];
+    let named: Word | undefined;
+    let supported = true;
+    for (let position = 1; position < source.words.length; position += 1) {
+      const word = source.words[position] as Word;
+      const option = word.dynamic ? '' : word.value.toLowerCase();
+      if (option === '-path' || option === '-literalpath') named = source.words[++position];
+      else if (CHILD_ITEM_VALUE_OPTIONS.has(option)) position += 1;
+      else if (option.startsWith('-') && !CHILD_ITEM_SWITCHES.has(option)) supported = false;
+      else if (!option.startsWith('-')) positional.push(word);
+    }
+    const directory = named ?? positional[0];
+    if (supported && !directory?.value.includes(',')) sources.set(removal, directory);
+  }
+  return sources;
 }
 
 // A PowerShell scriptblock starts new statements, so `ForEach-Object { . $_ }` runs `. $_` as a command.
@@ -507,7 +607,9 @@ function powerShellAssignment(segment: Segment): PowerShellAssignment | undefine
 // Only a single, unconditional assignment is certain to hold where the variable is used later; any other
 // mention of the name (scope prefixes, -OutVariable, Set-Variable, loops, blocks) may rebind it.
 function resolvablePowerShellVariables(script: string, assignments: readonly PowerShellAssignment[]): Set<string> {
-  if (/[{}]|\b(?:if|switch|foreach|for|while|do|until|trap|function|filter|param|workflow)\b/iu.test(script)) return new Set();
+  // A filter's scriptblock runs in a child scope, so it cannot reassign the script's variables; mentions inside it still count below.
+  const withoutFilterBlocks = script.replace(/(?<![\w-])(?:Where-Object|where|\?|Sort-Object|sort)\s*\{[^{}]*\}/giu, '');
+  if (/[{}]|\b(?:if|switch|foreach|for|while|do|until|trap|function|filter|param|workflow)\b/iu.test(withoutFilterBlocks)) return new Set();
   const resolvable = new Set<string>();
   for (const assignment of assignments) {
     if (assignment.literal === undefined || assignments.filter(other => other.name === assignment.name).length !== 1) continue;
@@ -521,25 +623,100 @@ function resolvablePowerShellVariables(script: string, assignments: readonly Pow
   return resolvable;
 }
 
-const INLINE_SCRIPT_HAZARDS: Readonly<Record<'node' | 'python', RegExp>> = {
-  node: new RegExp([
-    String.raw`child_process|worker_threads|fs-extra|rimraf|\bcluster\b|\bvm\b`,
-    String.raw`\b(?:rm|rmdir|unlink|rmSync|rmdirSync|unlinkSync|removeSync|emptyDirSync|spawn|spawnSync|fork|kill|_load)\b`,
-    String.raw`(?<!\.)\bexec\b|\.\s*exec(?:Sync|File|FileSync)\b|\bexecSync\b|\bexecFile(?:Sync)?\b`,
-    String.raw`\beval\s*\(|\bFunction\s*\(|\bprocess\s*\.\s*(?:binding|_linkedBinding|dlopen|mainModule)\b`,
-    String.raw`\brequire\s*\(\s*(?!(['"])[^'"\x60]*\1\s*\))|\bimport\s*\(\s*(?!(['"])[^'"\x60]*\2\s*\))`,
-  ].join('|'), 'u'),
-  python: new RegExp([
-    String.raw`\b(?:subprocess|multiprocessing|pty|ctypes|importlib|__import__|__builtins__|__dict__|getattr)\b`,
-    String.raw`\b(?:rmtree|removedirs|unlink|rmdir|popen|startfile|kill|killpg|fork|forkpty|posix_spawnp?|exec[lv]p?e?|spawn[lv]p?e?)\b`,
-    String.raw`\b(?:eval|exec)\s*\(|\bos\s*\.\s*(?:remove|system|truncate)\b`,
-    String.raw`\bfrom\s+(?:os|shutil)\s+import\s+(?!path\s*(?:$|[;\n]))|\bimport\s+(?:os|shutil)\s+as\b`,
-  ].join('|'), 'mu'),
-};
+type ScriptFamily = 'node' | 'python';
 const DESTRUCTIVE_SQL = /\b(?:DROP\s+(?:TABLE|DATABASE)|TRUNCATE\s+TABLE)\b/iu;
+// The alternative to an inline script is a script file, which runs uninspected, so an inline script
+// blocks only for what deletes data: recursive deletion, a process running a destructive command, or
+// destructive SQL sent through a database API. Single-file removal stays allowed, as `rm -f` does.
+const RECURSIVE_DELETION: Readonly<Record<ScriptFamily, RegExp>> = {
+  python: /\b(?:rmtree|removedirs)\b/u,
+  node: /\brimraf\b|\b(?:removeSync|emptyDir|emptyDirSync)\s*\(/u,
+};
+const PROCESS_SPAWN: Readonly<Record<ScriptFamily, RegExp>> = {
+  python: /\b(?:subprocess|Popen|startfile|create_subprocess_(?:exec|shell))\b|\bos\s*\.\s*(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*)\b|\bpty\s*\.\s*spawn\b/u,
+  node: /\bchild_process\b|\bexeca\b|\bBun\s*\.\s*spawn|\bDeno\s*\.\s*(?:Command|run)\b/u,
+};
+const DATABASE_API: Readonly<Record<ScriptFamily, RegExp>> = {
+  python: /\b(?:sqlite3|psycopg2?|pymysql|MySQLdb|sqlalchemy|duckdb)\b|\.execute(?:many|script)?\s*\(/u,
+  node: /\b(?:DatabaseSync|better-sqlite3|sqlite3?|pg|mysql2?|postgres|duckdb|knex)\b|\.(?:exec|query|prepare)\s*\(/u,
+};
+const DESTRUCTIVE_COMMAND = /(?:^|[\s;&|(])(?:rm|rmdir|rd|del|erase|shred|dd|mkfs(?:\.\w+)?|Remove-Item|Format-Volume)(?=$|[\s;&|)])|\bformat\s+[A-Za-z]:|\bgit\s+(?:clean\b|reset\s+--hard\b|push\b[\s\S]{0,200}?\s(?:--force\b|--mirror\b|-f\b|\+))/imu;
+const JAVASCRIPT_REGEX_CONTEXT = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\breturn|\btypeof)\s*$/u;
 
-function inlineScriptHazard(family: 'node' | 'python', script: string): string | undefined {
-  return INLINE_SCRIPT_HAZARDS[family].exec(script)?.[0] ?? DESTRUCTIVE_SQL.exec(script)?.[0];
+/** A script's code without comments and its string literals, or undefined when a literal does not end. */
+function scriptParts(family: ScriptFamily, script: string): { code: string; strings: string[] } | undefined {
+  const strings: string[] = [];
+  let code = '';
+  let index = 0;
+  const skipTo = (end: number): void => { index = end < 0 ? script.length : end; };
+  while (index < script.length) {
+    const character = script[index] ?? '';
+    if ((family === 'python' && character === '#') || (family === 'node' && script.startsWith('//', index))) { skipTo(script.indexOf('\n', index)); continue; }
+    if (family === 'node' && script.startsWith('/*', index)) {
+      const end = script.indexOf('*/', index + 2);
+      if (end < 0) return undefined;
+      index = end + 2;
+      continue;
+    }
+    if (family === 'node' && character === '/' && JAVASCRIPT_REGEX_CONTEXT.test(code)) {
+      let cursor = index + 1;
+      let inClass = false;
+      for (; cursor < script.length && (inClass || script[cursor] !== '/'); cursor += 1) {
+        const next = script[cursor];
+        if (next === '\\') cursor += 1;
+        else if (next === '\n') return undefined;
+        else if (next === '[') inClass = true;
+        else if (next === ']') inClass = false;
+      }
+      if (cursor >= script.length) return undefined;
+      // `/` after `}` or `)` may be division, so the text stays visible both as code and as a string.
+      const text = script.slice(index + 1, cursor);
+      strings.push(text);
+      code += ` "" ${text} "" `;
+      index = cursor + 1;
+      continue;
+    }
+    const triple = family === 'python' && (script.startsWith("'''", index) || script.startsWith('"""', index)) ? script.slice(index, index + 3) : undefined;
+    // f-strings and template literals interpolate code, so their text also counts as code.
+    const interpolates = character === '`' || (family === 'python' && /[fFtT][rRbB]?$|[rRbB][fFtT]$/u.test(code));
+    if (triple || character === '"' || character === "'" || (family === 'node' && character === '`')) {
+      const delimiter = triple ?? character;
+      let cursor = index + delimiter.length;
+      let text = '';
+      while (!script.startsWith(delimiter, cursor)) {
+        if (cursor >= script.length || (!triple && delimiter !== '`' && script[cursor] === '\n')) return undefined;
+        const length = script[cursor] === '\\' ? 2 : 1;
+        text += script.slice(cursor, cursor + length);
+        cursor += length;
+      }
+      strings.push(text);
+      code += interpolates ? ` "" ${text} "" ` : ' "" ';
+      index = cursor + delimiter.length;
+      continue;
+    }
+    code += character;
+    index += 1;
+  }
+  return { code, strings };
+}
+
+function inlineScriptHazard(family: ScriptFamily, script: string): string | undefined {
+  const parts = scriptParts(family, script) ?? { code: script, strings: [script] };
+  const deletion = RECURSIVE_DELETION[family].exec(parts.code)?.[0];
+  if (deletion) return deletion.split('(')[0];
+  // The recursive option may sit in a quoted key or an options variable, so it is looked for anywhere in the script.
+  const removal = family === 'node' ? /\b(?:rm|rmdir)(?:Sync)?\s*\(/u.exec(parts.code)?.[0] : undefined;
+  if (removal && /\brecursive\b/u.test(script)) return removal.replace(/\s*\($/u, '');
+  if (family === 'node' && /\bfs-extra\b/u.test(script) && /\bremove\s*\(/u.test(parts.code)) return 'fs-extra remove';
+  const strings = parts.strings.join('\n');
+  const command = PROCESS_SPAWN[family].test(script) ? DESTRUCTIVE_COMMAND.exec(strings)?.[0] : undefined;
+  if (command) return `a process that runs ${command.trim().replace(/\s+/gu, ' ')}`;
+  return DATABASE_API[family].test(script) ? DESTRUCTIVE_SQL.exec(strings)?.[0] : undefined;
+}
+
+/** Script text that remains once shell expansions are taken out; empty when the whole script is computed. */
+function literalScriptText(script: string): string {
+  return script.replace(/\$(?:\{[^}]*\}|[A-Za-z_]\w*|[@*#?$!\d])|`[^`]*`/gu, '').trim();
 }
 
 function hasNulRedirect(tokens: readonly Token[]): boolean {
@@ -618,16 +795,25 @@ function isBroadTarget(value: string): boolean {
     /^[A-Za-z]:$/u.test(normalized) || /[*?\[]/u.test(value);
 }
 
-function beneathTemporaryRoot(resolved: string): boolean {
-  const normalize = (candidate: string): string => {
-    const result = path.resolve(candidate);
-    return process.platform === 'win32' ? result.toLowerCase() : result;
-  };
-  const target = normalize(resolved);
+function normalizedPath(candidate: string): string {
+  const result = path.resolve(candidate).replace(/[\\/]+$/u, '') || path.sep;
+  return process.platform === 'win32' ? result.toLowerCase() : result;
+}
+
+function temporaryRoots(): string[] {
   // MPX_TEMP and MPX_TEMP_EXTRA are the machine's declared disposable roots, so their children are as safe to delete as the system temp's.
-  const roots = [tmpdir(), process.env.MPX_TEMP, ...(process.env.MPX_TEMP_EXTRA ?? '').split(path.delimiter)]
-    .filter((root): root is string => Boolean(root?.trim())).map(normalize);
-  return roots.some(root => target !== root && target.startsWith(`${root}${path.sep}`));
+  const systemTemp = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp') : undefined;
+  return [tmpdir(), systemTemp, process.env.MPX_TEMP, ...(process.env.MPX_TEMP_EXTRA ?? '').split(path.delimiter)]
+    .filter((root): root is string => Boolean(root?.trim())).map(normalizedPath);
+}
+
+function temporaryRoot(resolved: string): boolean {
+  return temporaryRoots().includes(normalizedPath(resolved));
+}
+
+function beneathTemporaryRoot(resolved: string): boolean {
+  const target = normalizedPath(resolved);
+  return temporaryRoots().some(root => target !== root && target.startsWith(`${root}${path.sep}`));
 }
 
 // Snapshot folders may hold committed baselines, so they are deletable only when git can restore every
@@ -656,19 +842,31 @@ function safeForcedDeletionTarget(target: Word, cwd: string): boolean {
   const firstPattern = components.findIndex((component) => /[*?\[]/u.test(component));
   const generated = components.findIndex((component) => GENERATED_COMPONENTS.has(component));
   if (generated >= 0 && (firstPattern < 0 || generated < firstPattern)) return true;
-  if (isBroadTarget(target.value)) return false;
+  if (firstPattern >= 0) {
+    // A glob matches only inside its literal parent directory, so the parent decides.
+    const literalPart = target.value.slice(0, target.value.search(/[*?[]/u));
+    const parent = literalPart.slice(0, Math.max(literalPart.lastIndexOf('/'), literalPart.lastIndexOf('\\')) + 1) || '.';
+    const afterPattern = components.slice(firstPattern + 1);
+    if (afterPattern.some(component => PROTECTED_DELETE_COMPONENTS.has(component))) return false;
+    // With a literal name prefix, a glob in a temp root matches only that root's children, which are each deletable.
+    if (afterPattern.length === 0 && literalPart !== parent && temporaryRoot(resolvedTarget(parent, cwd))) return safeForcedDeletionTarget({ value: literalPart, dynamic: false }, cwd);
+    return !isBroadTarget(parent) || parent === '.' ? safeForcedDeletionTarget({ value: parent, dynamic: false }, cwd) : false;
+  }
+  if (isBroadTarget(target.value) && target.value.trim() !== '.') return false;
   const cwdComponents = pathComponents(cwd).map((component) => component.toLowerCase());
   if (!path.isAbsolute(target.value) && !path.win32.isAbsolute(target.value) && cwdComponents.some((component) => GENERATED_COMPONENTS.has(component) && !SCRATCH_COMPONENTS.has(component))) return true;
-  const native = /^\/([A-Za-z])(?:\/(.*))?$/u.exec(target.value);
-  const literal = native ? `${native[1]?.toUpperCase()}:/${native[2] ?? ''}` : target.value;
-  const resolved = path.isAbsolute(literal) || path.win32.isAbsolute(literal)
-    ? path.normalize(literal)
-    : path.resolve(cwd, literal);
+  const resolved = resolvedTarget(target.value, cwd);
   if (components.includes(GIT_RECOVERABLE_COMPONENT) && !components.includes('.git') && gitRecoverable(resolved)) return true;
   if (components.some((component) => PROTECTED_DELETE_COMPONENTS.has(component) && !WORKTREE_CONTAINER_COMPONENTS.has(component))) return false;
   if (orphanedWorktreeLeftover(resolved)) return true;
   if (components.some((component) => WORKTREE_CONTAINER_COMPONENTS.has(component))) return false;
   return beneathTemporaryRoot(resolved);
+}
+
+function resolvedTarget(value: string, cwd: string): string {
+  const native = /^\/([A-Za-z])(?:\/(.*))?$/u.exec(value);
+  const literal = native ? `${native[1]?.toUpperCase()}:/${native[2] ?? ''}` : value;
+  return path.isAbsolute(literal) || path.win32.isAbsolute(literal) ? path.normalize(literal) : path.resolve(cwd, literal);
 }
 
 function mayContainGitEntry(directory: string): boolean {
@@ -739,7 +937,12 @@ function removeItemTargets(words: readonly Word[]): { recursive: boolean; force:
   let recursive = false;
   let force = false;
   const targets: Word[] = [];
-  const optionsWithValues = new Set(['-filter', '-include', '-exclude', '-stream']);
+  const optionsWithValues = new Set([
+    '-filter', '-include', '-exclude', '-stream', '-credential',
+    '-erroraction', '-ea', '-warningaction', '-wa', '-informationaction', '-infa', '-progressaction', '-proga',
+    '-errorvariable', '-ev', '-warningvariable', '-wv', '-informationvariable', '-iv', '-outvariable', '-ov',
+    '-outbuffer', '-ob', '-pipelinevariable', '-pv',
+  ]);
   for (let index = 1; index < words.length; index += 1) {
     const word = words[index];
     const value = word?.value.toLowerCase() ?? '';
@@ -766,12 +969,14 @@ function cmdDeletion(words: readonly Word[]): { recursive: boolean; force: boole
   return { recursive, force, targets };
 }
 
+/** The first target a forced recursive deletion may not remove, `''` when it names none, or undefined when it is safe. */
 function unsafeForcedDeletion(
   details: { recursive: boolean; force: boolean; targets: readonly Word[] },
   cwd: string,
-): boolean {
-  return details.recursive && details.force &&
-    (details.targets.length === 0 || details.targets.some((target) => !safeForcedDeletionTarget(target, cwd)));
+): string | undefined {
+  if (!details.recursive || !details.force) return undefined;
+  if (details.targets.length === 0) return '';
+  return details.targets.find((target) => !safeForcedDeletionTarget(target, cwd))?.value;
 }
 
 function branchName(refspec: string): string | undefined {
@@ -995,6 +1200,7 @@ function block(reason: string): string {
 }
 
 const DELETION_ALTERNATIVE = 'delete only generated/cache or temp paths, or ask the user to remove it';
+const INLINE_DELETION_ALTERNATIVE = 'run the deletion as a literal rm, Remove-Item or command so its target can be inspected, or ask the user';
 
 async function inspectSubstitutions(inner: readonly string[], cwd: string, depth: number, blocks: string[], dialect: ShellDialect, heredocs: Heredoc[]): Promise<void> {
   for (const command of inner) {
@@ -1023,12 +1229,12 @@ async function inspectHeredocReader(words: readonly Word[], heredoc: Heredoc, cw
   } else if (name === 'powershell' || name === 'pwsh') {
     await inspect(heredoc.body, cwd, depth + 1, blocks, 'powershell', heredocs);
   } else if (family) {
-    if (!heredoc.literal && /[$`]/u.test(heredoc.body)) {
-      blocks.push(block(`a ${name} script in an unquoted heredoc expands shell values and cannot be inspected; quote the delimiter (<<'EOF') or write a script file`));
+    if (!heredoc.literal && literalScriptText(heredoc.body) === '') {
+      blocks.push(block(`a ${name} script in an unquoted heredoc is computed from shell values and cannot be inspected; quote the delimiter (<<'EOF') or write a script file`));
       return;
     }
     const hazard = inlineScriptHazard(family, heredoc.body);
-    if (hazard) blocks.push(block(`heredoc ${name} script uses ${hazard}, which can delete data or start processes; write it to a script file and run that`));
+    if (hazard) blocks.push(block(`heredoc ${name} script uses ${hazard}, which can delete data; ${INLINE_DELETION_ALTERNATIVE}`));
   } else if (['ruby', 'perl'].includes(name)) {
     blocks.push(block(`a ${name} script in a heredoc cannot be inspected; write it to a script file and run that`));
   } else if (DATABASE_CLIENTS.has(name) && DESTRUCTIVE_SQL.test(heredoc.body)) {
@@ -1064,7 +1270,7 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
   }
   const outer = substitutions.outer;
   const literal = tokenize(outer);
-  const parsed = literal.malformed ? literal : tokenize(outer, leadingLiteralAssignments(literal.tokens));
+  const parsed = literal.malformed ? literal : tokenize(outer, literalAssignments(literal.tokens, depth === 0 && dialect === 'posix' ? cwd : undefined));
   if (parsed.malformed) {
     blocks.push(block('shell quoting is malformed and cannot be inspected; pass the text through a quoted heredoc (<<\'EOF\') or write a script file and run it'));
     return;
@@ -1073,12 +1279,17 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
 
   const unquoted = commandText.replace(/(['"])(?:\\.|(?!\1)[^\\])*\1/gu, '');
   if (/:\s*\(\s*\)\s*\{[^}]*:\s*\|\s*:[^}]*\}/u.test(unquoted)) blocks.push(block('fork bomb; run a bounded command instead'));
+  const memberHazard = dialect === 'powershell' ? powerShellHazard(outer) : undefined;
+  if (memberHazard) blocks.push(block(`PowerShell ${memberHazard.replace(/\s+/gu, ' ')} can delete data or start processes; use a literal cmdlet such as Remove-Item, or write a script file`));
   if (/SetEnvironmentVariable\s*\(\s*(['"]?)PATH\1\s*[,)]/iu.test(commandText)) blocks.push(block('persistent Windows PATH mutation via PowerShell; change $env:PATH for the session only or ask the user'));
   if (/>\s*(?:\/dev\/(?:sd[a-z]\d*|nvme\d+n\d+(?:p\d+)?|mmcblk\d+(?:p\d+)?)|\\\\\.\\PhysicalDrive\d+)/iu.test(unquoted)) {
     blocks.push(block('a redirect targets a raw device; redirect to a file instead'));
   }
 
-  const directories = [...inspectStaticShell(outer, cwd).commands];
+  // A heredoc only feeds the command's input; the placeholder keeps the shell parser from giving up on it.
+  const withoutHeredocBodies = outer.replace(/<<__mpx_heredoc_\d+__/gu, '</dev/null');
+  const directoryInspection = inspectStaticShell(withoutHeredocBodies, cwd, { trustFirstDirectoryChange: depth === 0 });
+  const directories = [...directoryInspection.commands];
   const segments = dialect === 'powershell' ? splitPowerShellBlocks(commandSegments(parsed.tokens)) : commandSegments(parsed.tokens);
   // A leading call operator has no preceding segment. Keep its actual operand across block splitting.
   const invoked = new Set(dialect === 'powershell' ? parsed.tokens.filter((_, index) => {
@@ -1089,6 +1300,15 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
     ? segments.map(segment => invoked.has(segment.words[0]!) ? undefined : powerShellAssignment(segment))
     : [];
   const resolvable = resolvablePowerShellVariables(outer, assignments.filter((assignment): assignment is PowerShellAssignment => assignment !== undefined));
+  const childItemSources = dialect === 'powershell' ? pipedChildItemSources(commandSegments(parsed.tokens)) : new Map<Word, Word | undefined>();
+  // Piped items are children of the listed directory, so they are judged as its `*` glob.
+  const withPipedChildItems = (details: ReturnType<typeof removeItemTargets>, removal: Word): ReturnType<typeof removeItemTargets> => {
+    if (details.targets.length > 0 || !childItemSources.has(removal)) return details;
+    const directory = childItemSources.get(removal);
+    const reference = directory?.dynamic ? /^\$([A-Za-z_]\w*)$/u.exec(directory.value) : null;
+    const value = directory === undefined ? '.' : reference ? powerShellLiterals.get((reference[1] as string).toLowerCase()) : directory.dynamic ? undefined : directory.value;
+    return value === undefined ? details : { ...details, targets: [{ value: `${value.replace(/[\\/]+$/u, '')}/*`, dynamic: false }] };
+  };
   const powerShellLiterals = new Map<string, string>();
   const withoutHeredocs = (words: readonly Word[]): Word[] => words.filter(word => word.dynamic || !HEREDOC_PLACEHOLDER.test(word.value));
   for (const [index, segment] of segments.entries()) {
@@ -1112,28 +1332,35 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
       rawWords = assignment.command;
     }
     rawWords = rawWords.map(word => {
-      const reference = word.dynamic ? /^\$([A-Za-z_]\w*)$/u.exec(word.value) : null;
-      const value = reference ? powerShellLiterals.get((reference[1] as string).toLowerCase()) : undefined;
-      return value === undefined ? word : { value, dynamic: false };
+      if (!word.dynamic) return word;
+      // A path below a variable (`"$root\child"`) expands to the variable's value followed by literal text.
+      const parts = word.value.split(',').map(part => {
+        const reference = /^\$([A-Za-z_]\w*)((?:[\\/][^$`(){}@,]*)?)$/u.exec(part);
+        const value = reference ? powerShellLiterals.get((reference[1] as string).toLowerCase()) : undefined;
+        return value === undefined ? undefined : value + (reference?.[2] ?? '');
+      });
+      return parts.every(part => part !== undefined) ? { value: parts.join(','), dynamic: false } : word;
     });
-    const words = unwrap(rawWords);
+    const expression = dialect === 'powershell' && rawWords[0] === segment.words[0] && !invoked.has(rawWords[0]!) ? powerShellExpression(rawWords) : undefined;
+    const words = unwrap(expression ?? rawWords);
     if (words.length === 0) continue;
-    if (dialect === 'powershell' && words[0]?.dynamic && words[0] === segment.words[0] && !invoked.has(words[0]) && powerShellValueExpression(segment)) continue;
     if (words[0]?.dynamic || (dialect === 'powershell' && words[0]?.value === '.' && words[1]?.dynamic)) {
-      blocks.push(block('the executable is dynamic and cannot be inspected; call it by its literal name or path'));
+      const shown = (words[0]?.value === '.' ? words[1] : words[0])?.value.replaceAll(SUBSTITUTION_PLACEHOLDER, '$(...)').slice(0, 60) ?? '';
+      blocks.push(block(`the executable is dynamic and cannot be inspected (${shown}); call it by its literal name or path`));
       continue;
     }
     const name = executableName(words[0]?.value ?? '');
     const match = directories.findIndex(call => call.words.map(word => word.value).join('\0') === words.map(word => word.value).join('\0'));
     const effectiveCwd = match >= 0 ? directories.splice(match, 1)[0]?.cwd : undefined;
-    const deletionCwd = effectiveCwd ?? path.parse(cwd).root;
+    const deletionCwd = effectiveCwd ?? directoryInspection.controlFlowCwd ?? path.parse(cwd).root;
     const wrapper = wrapperScript(words);
     if (wrapper) {
-      if (wrapper.family && wrapper.script && !wrapper.opaque) {
+      // Expanded values are unknown, but the literal text around them still shows what the script does.
+      if (wrapper.family && wrapper.script && literalScriptText(wrapper.script.value) !== '') {
         const hazard = inlineScriptHazard(wrapper.family, wrapper.script.value);
-        if (hazard) blocks.push(block(`inline ${wrapper.kind} script uses ${hazard}, which can delete data or start processes; write it to a script file and run that`));
+        if (hazard) blocks.push(block(`inline ${wrapper.kind} script uses ${hazard}, which can delete data; ${INLINE_DELETION_ALTERNATIVE}`));
       } else if (wrapper.family) {
-        blocks.push(block(`inline ${wrapper.kind} script expands shell values and cannot be inspected; pass values as arguments in single quotes or write a script file`));
+        blocks.push(block(`inline ${wrapper.kind} script is computed from shell values and cannot be inspected; pass values as arguments in single quotes or write a script file`));
       } else if (wrapper.opaque || !wrapper.script) {
         blocks.push(block(`opaque ${wrapper.kind} interpreter command cannot be inspected; use a named script or directly inspectable command`));
       } else {
@@ -1149,12 +1376,13 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
       continue;
     }
 
-    if (name === 'rm' && unsafeForcedDeletion(rmTargets(words), deletionCwd)) {
-      blocks.push(block(`forced recursive deletion is outside generated/cache or scratch/temp roots; ${DELETION_ALTERNATIVE}`));
-    } else if (name === 'remove-item' && unsafeForcedDeletion(removeItemTargets(words), deletionCwd)) {
-      blocks.push(block(`PowerShell forced recursive deletion is outside generated/cache or scratch/temp roots; ${DELETION_ALTERNATIVE}`));
-    } else if (['rmdir', 'rd', 'del', 'erase'].includes(name) && unsafeForcedDeletion(cmdDeletion(words), deletionCwd)) {
-      blocks.push(block(`Windows forced recursive deletion is outside generated/cache or scratch/temp roots; ${DELETION_ALTERNATIVE}`));
+    const deletion = name === 'rm' ? { kind: '', details: rmTargets(words) }
+      : name === 'remove-item' ? { kind: 'PowerShell ', details: withPipedChildItems(removeItemTargets(words), words[0] as Word) }
+        : ['rmdir', 'rd', 'del', 'erase'].includes(name) ? { kind: 'Windows ', details: cmdDeletion(words) } : undefined;
+    const unsafeTarget = deletion && unsafeForcedDeletion(deletion.details, deletionCwd);
+    if (deletion && unsafeTarget !== undefined) {
+      const shown = unsafeTarget === '' ? '' : ` (${unsafeTarget.replaceAll(SUBSTITUTION_PLACEHOLDER, '$(...)').slice(0, 120)})`;
+      blocks.push(block(`${deletion.kind}forced recursive deletion is outside generated/cache or scratch/temp roots${shown}; ${DELETION_ALTERNATIVE}`));
     }
 
     if (name === 'git') {

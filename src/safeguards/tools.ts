@@ -1,7 +1,7 @@
 import type { PolicyResult } from './contracts.js';
 import { evaluateDangerousCommand, isWindowsNulFileTarget } from './dangerous.js';
 import { evaluatePackageManager } from './package-manager.js';
-import { scanStagedSecrets } from './staged-secrets.js';
+import { plannedCommitStaging, scanPlannedCommits } from './commit-staging.js';
 import { evaluateFallow, type FallowOptions } from './fallow.js';
 import { gitInvocations } from './git-command.js';
 
@@ -39,12 +39,11 @@ export async function evaluateTool(tool: ToolInput, options: FallowOptions & { s
     const direct = await evaluatePackageManager(command, tool.cwd);
     if (direct.decision === 'block') results.push(direct);
   }
-  for (const commit of gitInvocations(command, tool.cwd).invocations.filter(call => call.operation === 'commit')) {
-    if (mutatesIndex(command, tool.cwd) || options.siblingCommands?.some(sibling => mutatesIndex(sibling, tool.cwd)) || commit.args.some(arg => arg === '--all' || /^-[^-]*a/.test(arg) || ['--include', '--only', '-i', '-o'].includes(arg)) || commit.args.includes('--')) {
-      results.push({ decision: 'block', diagnostics: ['Finish staging/index mutations in a separate completed tool call before git commit; commit the inspected index without -a/--include/--only.'] });
-    } else if (!commit.cwd) results.push({ decision: 'warn', diagnostics: ['Staged-secret scan incomplete: commit directory is unresolved. Use a literal directory and retry the standalone scan; no clean verdict is claimed.'] });
-    else results.push(await scanStagedSecrets(commit.cwd));
-  }
+  const plan = plannedCommitStaging(command, tool.cwd);
+  if (plan && ('reason' in plan || options.siblingCommands?.some(sibling => mutatesIndex(sibling, tool.cwd)))) {
+    const reason = 'reason' in plan ? plan.reason : 'a parallel tool call changes the index';
+    results.push({ decision: 'block', diagnostics: [`Finish staging/index mutations in a separate completed tool call before git commit (${reason}); in the same call only literal git add, git rm, git mv and read-only commands may precede it.`] });
+  } else if (plan) results.push(...await scanPlannedCommits(plan));
   if (!results.some(result => result.decision === 'block')) results.push(await evaluateFallow(command, tool.cwd, options));
   return { decision: results.some(r => r.decision === 'block') ? 'block' : results.some(r => r.decision === 'warn') ? 'warn' : 'allow', diagnostics: [...new Set(results.flatMap(r => r.diagnostics))] };
 }

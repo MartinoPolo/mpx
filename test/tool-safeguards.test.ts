@@ -65,6 +65,8 @@ test('PowerShell tool commands keep automatic constants inspectable and preserve
     for (const command of [
       'Remove-Item -Recurse -Force -Confirm:$false -LiteralPath node_modules/.vite',
       "Remove-Item -Recurse -Force -Confirm:$false -LiteralPath 'dist','coverage'",
+      'Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath node_modules/.vite',
+      'Remove-Item dist -Recurse -Force -ea 0 -OutVariable removed',
       "Write-Output 'it''s fine'",
     ]) {
       assert.equal((await evaluateTool({ name: 'PowerShell', input: { command }, cwd }, options)).decision, 'allow', command);
@@ -73,6 +75,7 @@ test('PowerShell tool commands keep automatic constants inspectable and preserve
       'Remove-Item -Recurse -Force -Confirm:$false src',
       'Remove-Item -Recurse -Force $env:TARGET',
       "Remove-Item -Recurse -Force 'node_modules','src'",
+      'Remove-Item -Recurse -Force -ErrorAction SilentlyContinue src',
     ]) {
       assert.equal((await evaluateTool({ name: 'PowerShell', input: { command }, cwd }, options)).decision, 'block', command);
     }
@@ -139,19 +142,32 @@ test('PowerShell automatic variables are values in scriptblocks but never an inv
       'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.CommandLine.Substring(0, [Math]::Min(170, $_.CommandLine.Length)))" }',
       'Get-ChildItem | ForEach-Object { if ($_.Length -gt 330) { $_.Name.Substring(0,330) } else { $_ } }',
       "Invoke-Expression 'Get-ChildItem'",
+      "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $bmp.Save('C:\\shots\\screen.png')",
+      '"exit $LASTEXITCODE"',
+      '$process.WaitForExit(5000)',
+      'Get-CimInstance Win32_Process | ForEach-Object { "{0} {1}" -f $_.ProcessId, $_.CommandLine.Substring(0,[Math]::Min(170,$_.CommandLine.Length)) }',
+      '$result.Items | Select-Object -First 3',
+      "$list.Add('x') | Out-Null",
+      "Write-Output 'call .Delete() on it'",
     ]) {
       assert.equal((await evaluate(command)).decision, 'allow', command);
     }
     for (const [command, reason] of [
       ['Get-ChildItem | ForEach-Object { & $_ }', /executable is dynamic/],
       ['Get-ChildItem *.ps1 | ForEach-Object { . $_ }', /executable is dynamic/],
-      ['Get-ChildItem | ForEach-Object { $_.Delete() }', /executable is dynamic/],
+      ['Get-ChildItem | ForEach-Object { $_.Delete() }', /PowerShell \.Delete\( can delete data/],
       ['Get-ChildItem | ForEach-Object { Invoke-Expression $_ }', /Invoke-Expression/],
       ['Get-Content cmds.txt | ForEach-Object { iex $_ }', /Invoke-Expression/],
       ["Invoke-Expression 'Remove-Item -Recurse -Force src'", /forced recursive deletion/],
       ['Get-ChildItem | ForEach-Object { Remove-Item -Recurse -Force src }', /forced recursive deletion/],
       ['Get-ChildItem | ForEach-Object { $(Remove-Item -Recurse -Force src) }', /forced recursive deletion/],
-      ['$target.Delete()', /executable is dynamic/],
+      ['$target.Delete()', /PowerShell \.Delete\( can delete data/],
+      ["$item.Name = Remove-Item -Recurse -Force src", /forced recursive deletion/],
+      ["[System.IO.Directory]::Delete('C:\\data', $true)", /PowerShell ::Delete\(/],
+      ["[Diagnostics.Process]::Start('cmd.exe', '/c rd /s /q C:\\data')", /PowerShell ::Start\(/],
+      ["$shell.Run('cmd /c rd /s /q C:\\data')", /PowerShell \.Run\(/],
+      ['Get-ChildItem C:\\data | ForEach-Object Delete', /ForEach-Object Delete/],
+      ['[scriptblock]::Create($text)', /scriptblock/],
     ] as const) {
       const result = await evaluate(command);
       assert.equal(result.decision, 'block', command);
@@ -200,5 +216,78 @@ test('real staged secrets block commits even with no-verify through the thin pol
       assert.doesNotMatch(result.diagnostics.join('\n'), /ghp_/);
       assert.match(result.diagnostics.join('\n'), /Blocked staged GitHub token/, 'actual staged-secret inspection must still run');
     }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test('a commit in the same call as git add is scanned with the staging replayed into a copy of the index', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'mpx-commit-staging-'));
+  const options = { isTrusted: () => false };
+  const evaluate = (command: string) => evaluateTool({ name: 'Bash', input: { command }, cwd }, options);
+  const staged = () => execFileSync('git', ['-C', cwd, 'diff', '--cached', '--name-only'], { encoding: 'utf8' });
+  try {
+    execFileSync('git', ['init', '-q', cwd]);
+    await writeFile(join(cwd, 'tracked.js'), 'export const value = 1;\n');
+    execFileSync('git', ['-C', cwd, 'add', 'tracked.js']);
+    execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'initial']);
+    await writeFile(join(cwd, 'clean.js'), 'export const clean = true;\n');
+    for (const command of [
+      'git add clean.js && git commit -q -m "feat: add clean"',
+      'git add -A && git status --short && git commit -m "-a looks like a flag but is the message" 2>&1 | tail -2',
+      `cd ${cwd.replaceAll('\\', '/')} && git add clean.js && git diff --cached --stat && git commit -qm "feat: clean" && git push -q`,
+      'git commit -q -m "feat: clean" -- clean.js',
+      `cd ${cwd.replaceAll('\\', '/')}; git add -A && git commit -q -m "feat: clean"`,
+      'git switch -c feature && git add clean.js && git commit -q -m "feat: clean"',
+      'mkdir -p notes && touch notes/empty.md && rm -f stale.log && git add -A && git commit -qm "feat: clean"',
+      'git restore --staged tracked.js && git reset -q -- tracked.js && git commit -q -m "feat: clean"',
+    ]) {
+      assert.equal((await evaluate(command)).decision, 'allow', command);
+    }
+    assert.equal(staged(), '', 'the replay must not touch the real index');
+    await writeFile(join(cwd, 'secret.js'), `const token = "${'ghp_' + 'b'.repeat(36)}";\n`);
+    await writeFile(join(cwd, 'tracked.js'), `export const token = "${'ghp_' + 'c'.repeat(36)}";\n`);
+    for (const command of [
+      'git add secret.js && git commit -m "feat: secret"',
+      'git add . && git commit -m "feat: everything"',
+      'git commit -am "fix: tracked"',
+      'git commit -qam "fix: tracked"',
+      'git commit -m "fix: tracked" -- tracked.js',
+      'git add clean.js; git commit -m "fix: tracked" tracked.js',
+    ]) {
+      const result = await evaluate(command);
+      assert.equal(result.decision, 'block', command);
+      assert.match(result.diagnostics.join('\n'), /Blocked staged GitHub token/, command);
+      assert.doesNotMatch(result.diagnostics.join('\n'), /ghp_/);
+    }
+    assert.equal(staged(), '');
+    for (const command of [
+      'git add . && pnpm run format && git commit -m x',
+      'git add -p && git commit -m x',
+      'git stash pop && git commit -m x',
+      'git add "$FILE" && git commit -m x',
+      'git add . > add.log 2>&1 && git commit -m x',
+      'git add . && GIT_INDEX_FILE=other git commit -m x',
+      'git restore --staged --source=HEAD~1 tracked.js && git commit -m x',
+      'git reset HEAD~1 && git commit -m x',
+      'git checkout other -- tracked.js && git commit -m x',
+      'echo x > tracked.js && git commit -am x',
+      'git rm -q .gitignore && git add . && git commit -m x',
+      'rm -f "$IGNORED" && git add . && git commit -m x',
+      'git restore --staged -sHEAD~1 -- tracked.js && git commit -m x',
+      'sort clean.js -o tracked.js && git add tracked.js && git commit -m x',
+      'uniq clean.js tracked.js && git add tracked.js && git commit -m x',
+      'cat clean.js | uniq - tracked.js && git add tracked.js && git commit -m x',
+      'sort clean.js --out=tracked.js && git add tracked.js && git commit -m x',
+      "git rm -q -- ':(top).gitignore' && git add . && git commit -m x",
+    ]) {
+      const result = await evaluate(command);
+      assert.equal(result.decision, 'block', command);
+      assert.match(result.diagnostics.join('\n'), /Finish staging\/index mutations/, command);
+    }
+    await writeFile(join(cwd, 'late.js'), `export const token = "${'ghp_' + 'd'.repeat(36)}";\n`);
+    execFileSync('git', ['-C', cwd, 'add', 'late.js']);
+    await writeFile(join(cwd, 'late.js'), 'export const token = process.env.TOKEN;\n');
+    const sequential = await evaluate('git commit -q -m first && git add late.js && git commit -q -m second');
+    assert.equal(sequential.decision, 'block', 'the first commit records the staged secret even though the second does not');
+    assert.match(sequential.diagnostics.join('\n'), /Blocked staged GitHub token/);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });

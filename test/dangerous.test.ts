@@ -103,7 +103,23 @@ void test('allows forced deletion beneath MPX_TEMP and MPX_TEMP_EXTRA roots but 
   });
 });
 
-void test('resolves only leading unconditional literal assignments in forced deletion targets', async () => {
+void test('resolves MPX temp roots from the environment unless the command assigns them', async () => {
+  await temporary(async cwd => {
+    const previous = process.env.MPX_TEMP;
+    process.env.MPX_TEMP = cwd;
+    try {
+      assert.deepEqual(await decisions(['rm -rf "$MPX_TEMP/a" ${MPX_TEMP}/b'], cwd), ['allow']);
+      for (const command of ['MPX_TEMP=/; rm -rf $MPX_TEMP/a', 'export MPX_TEMP=/c; rm -rf $MPX_TEMP/a', 'rm -rf $TEMP/a']) {
+        assert.equal((await evaluateDangerousCommand(command, cwd)).decision, 'block', command);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.MPX_TEMP;
+      else process.env.MPX_TEMP = previous;
+    }
+  });
+});
+
+void test('resolves only literal assignments certain to hold in forced deletion targets', async () => {
   await temporary(async cwd => {
     const root = cwd.replaceAll('\\', '/');
     assert.deepEqual(
@@ -111,8 +127,13 @@ void test('resolves only leading unconditional literal assignments in forced del
         `S=${root}; rm -rf $S/child`,
         `S="${root}" && rm -rf "\${S}/child"`,
         `set -euo pipefail; S=${root}; R=${root}/x; rm -rf "$S/child" $R/y`,
+        `cd ${root} && ls; S=${root}/x; rm -rf "$S"`,
+        `test -d ${root} && S=${root}/x && rm -rf "$S" && echo removed`,
+        `S="ls -la ${root}"; $S`,
+        `cd ${root} && P=${root}/x; rm -rf $P`,
+        `cd ${root} && P=python; $P -I tool.py`,
       ], cwd),
-      ['allow', 'allow', 'allow'],
+      ['allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow'],
     );
     for (const command of [
       `S=${root} rm -rf $S/child`,
@@ -121,7 +142,18 @@ void test('resolves only leading unconditional literal assignments in forced del
       `S=${root}; for S in /; do rm -rf $S/child; done`,
       `S=${root}; eval "export S=/"; rm -rf $S/child`,
       `S=${root}; rm -rf \${S:-/}/child`,
-      `S=${root}/a\\ b; rm -rf $S/child`,
+      `S="${root}/a src"; rm -rf $S`,
+      `rm -rf $S/child; S=${root}`,
+      `S=${root}; S=/; rm -rf $S/child`,
+      `test -d x && S=${root}; rm -rf $S/child`,
+      `cd ${root}/missing && S=${root}; rm -rf $S/child`,
+      `test -d missing &&\nS=${root}\nrm -rf "$S/child"`,
+      `cd ${root} && ls && S=${root}; rm -rf $S/child`,
+      `test -d x || S=${root} && rm -rf $S/child`,
+      `false && S=${root} || rm -rf $S/child`,
+      `S=${root} | true; rm -rf $S/child`,
+      `if true; then S=${root}; fi; rm -rf $S/child`,
+      `S="rm -rf src"; $S`,
       `S=~/scratch; rm -rf $S/child`,
     ]) {
       assert.equal((await evaluateDangerousCommand(command, cwd)).decision, 'block', command);
@@ -204,6 +236,33 @@ void test('applies forced-recursive cleanup policy to PowerShell and cmd arrange
       "cmd /c 'del src\\* /q /f /s'",
     ]) {
       assert.equal((await evaluateDangerousCommand(command, cwd)).decision, 'block', command);
+    }
+  });
+});
+
+void test('judges PowerShell deletions of piped child items and of paths below a literal variable', async () => {
+  await temporary(async cwd => {
+    const elsewhere = path.resolve('.');
+    const powerShell = (script: string): string => `powershell -Command '${script}'`;
+    for (const script of [
+      `Get-ChildItem ${cwd} -Directory -Filter "work-*" | Remove-Item -Recurse -Force`,
+      `$s="${cwd}"; Get-ChildItem $s | Where-Object { $_.Name -ne "review" } | Remove-Item -Recurse -Force`,
+      `$d="${cwd}"; Remove-Item -Recurse -Force "$d\\a","$d\\b"`,
+    ]) {
+      assert.equal((await evaluateDangerousCommand(powerShell(script), cwd)).decision, 'allow', script);
+    }
+    for (const script of [
+      `Get-ChildItem ${elsewhere} | Remove-Item -Recurse -Force`,
+      `Get-ChildItem ${cwd} | ForEach-Object { Get-Item ${elsewhere} } | Remove-Item -Recurse -Force`,
+      `Get-ChildItem ${cwd} -Name | Remove-Item -Recurse -Force`,
+      `Get-ChildItem ${cwd} -Na | Remove-Item -Recurse -Force`,
+      `Get-ChildItem -Fi x ${elsewhere} | Remove-Item -Recurse -Force`,
+      `$item.Name=Remove-Item -Recurse -Force ${elsewhere}`,
+      `$d="${cwd}"; Remove-Item -Recurse -Force "$d\\..\\.."`,
+      `$d="${cwd}"; & { $d="${elsewhere}" }; Remove-Item -Recurse -Force "$d\\x"`,
+      `$d="${cwd}"; Remove-Item -Recurse -Force "$d\\x","${elsewhere}"`,
+    ]) {
+      assert.equal((await evaluateDangerousCommand(powerShell(script), cwd)).decision, 'block', script);
     }
   });
 });
@@ -463,7 +522,7 @@ void test('inspects the commands inside command and process substitutions', asyn
   });
 });
 
-void test('allows inline node and python scripts unless they delete data or start processes', async () => {
+void test('allows inline node and python scripts unless they delete recursively, run destructive commands or drop tables', async () => {
   await temporary(async cwd => {
     for (const command of [
       `node -e "console.log(require('./a.json').length)"`,
@@ -477,34 +536,49 @@ void test('allows inline node and python scripts unless they delete data or star
       `/c/_MP_projects/videoLab/.venv/Scripts/python.exe -I -c "import PIL; print(PIL.__version__)"`,
       `.venv/Scripts/python.exe -c 'from os import path; print(path.sep)'`,
       `uv run --with numpy python -c "import numpy; print(numpy.__version__)"`,
+      `node -p "require('fs').unlinkSync('a')"`,
+      `node -e "import('node:fs').then(fs => fs.promises.rm('file.txt'))"`,
+      `node -e "console.log(require(process.argv[1]).length)" ./a.json`,
+      `node -e "const name = 'child_' + 'process'; require(name)"`,
+      `node --eval="require('node:child_process').spawnSync('git', ['status'])"`,
+      `node -e "const pattern = /'rm -rf/; console.log(pattern.test('x'))"`,
+      `python3 -c "import os; os.remove('a')"`,
+      `python -c "__import__('os').path.exists('a')"`,
+      `python -c "import importlib.util; print(importlib.util.find_spec('numpy') is not None)"`,
+      `python -c "import subprocess; print(subprocess.run(['ffprobe', '-v', 'error', 'clip.mp4'], capture_output=True).stdout)"`,
+      `python -c "print('DROP TABLE is only text here')"`,
+      `python -c "# shutil.rmtree is only mentioned\nprint(1)"`,
+      `node -e "console.log($HOME)"`,
     ]) {
       assert.deepEqual(await evaluateDangerousCommand(command, cwd), { decision: 'allow', diagnostics: [] }, command);
     }
     for (const command of [
       `node -e "require('child_process').execSync('git clean -fd')"`,
       `node -e "require('fs').rmSync('src', { recursive: true })"`,
-      `node -p "require('fs').unlinkSync('a')"`,
-      `node -e "import('node:fs').then(fs => fs.promises.rm('src'))"`,
-      `node -e "const name = 'child_' + 'process'; require(name)"`,
-      `node -e "eval(process.argv[1])"`,
-      `node --eval="require('node:child_process').spawn('git')"`,
+      `node -e "require('fs').rmdirSync('build', { recursive: true })"`,
+      `node -e 'require("fs").rmSync("fixture", {"recursive":true})'`,
+      `node -e 'const options = {recursive: true}; require("fs").rmSync("fixture", options)'`,
+      'node -e \'console.log(`${require("fs").rmSync("fixture", {recursive: true})}`)\'',
+      `python -c "import shutil; print(f'{shutil.rmtree(\\"fixture\\")}')"`,
+      'node -e \'`${1}` / require("fs").rmSync("fixture", {recursive: true}) / 2\'',
+      'node -e \'const total = {} / require("fs").rmSync("fixture", {recursive: true}) / 2\'',
+      `python -c "import subprocess; subprocess.run(['git', 'push', '--mirror', 'origin'])"`,
+      `node --eval="require('node:child_process').spawnSync('git', ['push', 'origin', '--force'])"`,
       `python -c "import shutil; shutil.rmtree('src')"`,
-      `python3 -c "import os; os.remove('a')"`,
-      `python -uc "import os; os.remove('a')"`,
+      `python -c "import shutil; shutil.rmtree('$TARGET')"`,
       `python -c "import subprocess; subprocess.run(['git', 'clean', '-fd'])"`,
+      `python -c "import subprocess; subprocess.run('rd /s /q build', shell=True)"`,
       `py -c "import os; os.system('rm -rf src')"`,
-      `python -c "__import__('os').remove('a')"`,
-      `uv run python -c "from pathlib import Path; Path('a').unlink()"`,
-      `.venv/Scripts/python.exe -I -c "exec(open('x.py').read())"`,
+      `python -c "import sqlite3; sqlite3.connect('app.db').execute('DROP TABLE users')"`,
     ]) {
       const result = await evaluateDangerousCommand(command, cwd);
       assert.equal(result.decision, 'block', command);
-      assert.match(result.diagnostics.join('\n'), /inline .* script uses .*write it to a script file/, command);
+      assert.match(result.diagnostics.join('\n'), /inline .* script uses .*can delete data/, command);
     }
-    for (const command of [`node -e "console.log($HOME)"`, 'node -e "$(cat script.js)"', 'python -c "$SCRIPT"']) {
+    for (const command of ['node -e "$(cat script.js)"', 'python -c "$SCRIPT"']) {
       const result = await evaluateDangerousCommand(command, cwd);
       assert.equal(result.decision, 'block', command);
-      assert.match(result.diagnostics.join('\n'), /expands shell values.*script file/, command);
+      assert.match(result.diagnostics.join('\n'), /computed from shell values.*script file/, command);
     }
   });
 });
@@ -518,6 +592,9 @@ void test('treats quoted heredoc bodies as data unless an interpreter or shell r
       "python - <<'EOF'\nimport json\nprint(json.dumps({'it': \"isn't\"}))\nEOF",
       "node --input-type=module - <<'EOF'\nconst text = `template ${1 + 1}`;\nconsole.log(text, \"it's\");\nEOF",
       "cat <<'EOF' | python -\nprint('ok')\nEOF",
+      "python - <<'EOF'\nimport os; os.remove('a')\nEOF",
+      "python - <<'EOF'\nnotes = '''It said DROP TABLE users; and rm -rf src'''\nprint(notes)\nEOF",
+      'python - <<EOF\nprint("$HOME")\nEOF',
       "x=$(cat <<'EOF'\nit's a `body`\nEOF\n)",
       "git commit -F - <<'EOF'\nfeat: it's `done`\nEOF",
       'cat > out.txt <<EOF\nhead $(git rev-parse HEAD) isn\'t quoted\nEOF',
@@ -526,11 +603,10 @@ void test('treats quoted heredoc bodies as data unless an interpreter or shell r
       assert.deepEqual(await evaluateDangerousCommand(command, cwd), { decision: 'allow', diagnostics: [] }, command);
     }
     for (const [command, reason] of [
-      ["cat <<'EOF' | python -\nimport shutil\nshutil.rmtree('src')\nEOF", /heredoc python script uses rmtree.*script file/],
-      ["python - <<'EOF'\nimport os; os.remove('a')\nEOF", /heredoc python script uses/],
+      ["cat <<'EOF' | python -\nimport shutil\nshutil.rmtree('src')\nEOF", /heredoc python script uses rmtree.*can delete data/],
       ["x=$(python - <<'EOF'\nimport shutil; shutil.rmtree('src')\nEOF\n)", /heredoc python script uses rmtree/],
-      ["node - <<'EOF'\nrequire('child_process').execSync('git clean -fd')\nEOF", /heredoc node script uses child_process/],
-      ['python - <<EOF\nprint("$HOME")\nEOF', /unquoted heredoc expands shell values/],
+      ["node - <<'EOF'\nrequire('child_process').execSync('git clean -fd')\nEOF", /heredoc node script uses a process that runs git clean/],
+      ['python - <<EOF\n$SCRIPT\nEOF', /unquoted heredoc is computed from shell values/],
       ["bash <<'EOF'\nrm -rf src\nEOF", /forced recursive deletion/],
       ["cat <<'EOF' | sh\ngit clean -fd\nEOF", /git clean/],
       ["sqlite3 app.db <<'EOF'\nDROP TABLE users;\nEOF", /destructive SQL/],
@@ -562,5 +638,52 @@ void test('never executes inspected command text', async () => {
     const marker = path.join(cwd, 'must-not-exist').replaceAll('\\', '/');
     assert.equal((await evaluateDangerousCommand(`node -e "require('node:fs').writeFileSync('${marker}', 'ran')"`, cwd)).decision, 'allow');
     await assert.rejects(access(marker), /ENOENT/);
+  });
+});
+
+void test('allows forced deletion of globs whose literal parent lies beneath a temp root, or of prefixed children of a temp root', async () => {
+  await temporary(async cwd => {
+    const root = cwd.replaceAll('\\', '/');
+    const systemTemp = tmpdir().replaceAll('\\', '/');
+    assert.deepEqual(
+      await decisions([
+        `rm -rf ${root}/stills-*`, `rm -rf ${root}/a/*.png`, 'rm -rf *', 'rm -rf packages/ui/storybook-static', 'rm -rf .vitest .features-gen',
+        `rm -rf ${systemTemp}/mpx-probe-*`,
+      ], cwd),
+      ['allow', 'allow', 'allow', 'allow', 'allow', 'allow'],
+    );
+    for (const command of [`rm -rf ${systemTemp}/mpx-probe*/.git`, `rm -rf ${root}/a*/.git`, `rm -rf ${systemTemp}/*`, `rm -rf ${systemTemp}/./*`, `rm -rf ${systemTemp}/../x*`, `rm -rf ${root}/clone/.git`, `rm -rf ${root}/../*`, 'rm -rf src/*', 'rm -rf ~/scratch/*', 'rm -rf /*']) {
+      assert.equal((await evaluateDangerousCommand(command, cwd)).decision, 'block', command);
+    }
+    assert.equal((await evaluateDangerousCommand('rm -rf *', path.resolve('.'))).decision, 'block');
+  });
+});
+
+void test('a first cd into an existing directory sets the deletion directory even after ;, a heredoc or control flow', async () => {
+  await temporary(async cwd => {
+    const root = cwd.replaceAll('\\', '/');
+    await mkdir(path.join(cwd, 'child'));
+    const elsewhere = path.resolve('.');
+    const heredoc = `cd ${root}/child && cat > notes.md <<'EOF'\nrm -rf src\nEOF\nrm -rf output`;
+    assert.deepEqual(
+      await decisions([
+        `cd ${root}/child; rm -rf output`, `cd ${root}/child && ls; rm -rf output stills-*`, heredoc,
+        `cd ${root}/child; for name in a b; do echo $name; done; rm -rf output`,
+      ], elsewhere),
+      ['allow', 'allow', 'allow', 'allow'],
+    );
+    for (const command of [
+      `cd ${root}/missing; rm -rf output`,
+      `ls; cd ${root}/child; rm -rf output`,
+      `cd ${root}/child; cd ${elsewhere.replaceAll('\\', '/')}; rm -rf output`,
+      `cd ${root}/child extra; rm -rf output`,
+      `cd ${root}/child && builtin cd ${elsewhere.replaceAll('\\', '/')} && rm -rf output`,
+      `cd ${root}/child; for name in a b; do cd ${elsewhere.replaceAll('\\', '/')}; done; rm -rf output`,
+      `cd ${root}/child; if true; then source ./x.sh; fi; rm -rf output`,
+      `true && cd ${root}/child; rm -rf output`,
+      `bash -c "cd ${root}/child; rm -rf output"`,
+    ]) {
+      assert.equal((await evaluateDangerousCommand(command, elsewhere)).decision, 'block', command);
+    }
   });
 });

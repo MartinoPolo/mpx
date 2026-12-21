@@ -1,9 +1,12 @@
+import { statSync } from 'node:fs';
 import path from 'node:path';
 
 export interface StaticShellCommand {
   readonly words: readonly ShellWord[];
   readonly cwd: string | undefined;
   readonly hasRedirection: boolean;
+  /** An output redirection targets a file rather than a descriptor or /dev/null. */
+  readonly writesFile: boolean;
 }
 
 export interface ShellWord {
@@ -17,6 +20,8 @@ export interface StaticShellInspection {
   readonly diagnostics: readonly string[];
   readonly uninspected: readonly (readonly ShellWord[])[];
   readonly opaqueInputs: readonly string[];
+  /** Where every command of an uninspected control-flow command runs: set only after a certain first `cd` that nothing else can undo. */
+  readonly controlFlowCwd?: string;
 }
 
 type Token = ShellWord | { readonly operator: string } | { readonly redirection: string };
@@ -191,7 +196,7 @@ function commandWords(segment: readonly ShellWord[]): PreparedCommand {
   let index = 0;
   while (segment[index] && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(segment[index]?.value ?? '')) index += 1;
   let words = segment.slice(index);
-  while (['command', 'exec', 'time'].includes(words[0]?.value ?? '')) words = words.slice(1);
+  while (['command', 'builtin', 'exec', 'time'].includes(words[0]?.value ?? '')) words = words.slice(1);
   if (words[0]?.value !== 'env') return { words };
 
   let envIndex = 1;
@@ -253,7 +258,23 @@ function executableName(value: string): string {
   return value.split(/[\\/]/u).at(-1)?.replace(/\.(?:exe|cmd|bat)$/iu, '').toLowerCase() ?? '';
 }
 
-function inspect(input: string, initialCwd: string | undefined, depth: number): StaticShellInspection {
+/** The directory a literal `cd` reaches when it exists, so the `cd` is certain to succeed. */
+export function existingDirectoryChange(cwd: string, target: ShellWord): string | undefined {
+  return existingDirectory(resolveDirectory(cwd, target));
+}
+
+function existingDirectory(directory: string | undefined): string | undefined {
+  try {
+    return directory !== undefined && statSync(directory).isDirectory() ? directory : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Commands that change the directory, or can run code that does, in the shell that runs them.
+const DIRECTORY_CHANGERS = new Set(['cd', 'pushd', 'popd', 'source', '.', 'eval', 'exec', 'set-location', 'sl', 'chdir', 'push-location', 'pop-location']);
+
+function inspect(input: string, initialCwd: string | undefined, depth: number, trustFirstDirectoryChange = false): StaticShellInspection {
   const commands: StaticShellCommand[] = [];
   const diagnostics: string[] = [];
   const uninspected: ShellWord[][] = [];
@@ -270,27 +291,32 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
     uninspected.push([{ value: '<command-substitution>', dynamic: true }]);
   }
 
-  interface Segment { words: ShellWord[]; separator: string | undefined; hasRedirection: boolean }
+  interface Segment { words: ShellWord[]; separator: string | undefined; hasRedirection: boolean; writesFile: boolean }
   const segments: Segment[] = [];
   let segment: ShellWord[] = [];
   let hasRedirection = false;
+  let writesFile = false;
   let redirectNeedsTarget = false;
+  let pendingRedirection = '';
   let unsupportedStructure = false;
   for (const token of parsed.tokens) {
-    if (isRedirection(token)) { hasRedirection = true; redirectNeedsTarget = true; continue; }
+    if (isRedirection(token)) { hasRedirection = true; redirectNeedsTarget = true; pendingRedirection = token.redirection; continue; }
     if (!isOperator(token)) {
-      if (redirectNeedsTarget) redirectNeedsTarget = false;
-      else segment.push(token);
+      if (redirectNeedsTarget) {
+        redirectNeedsTarget = false;
+        const duplicatesDescriptor = pendingRedirection.endsWith('&') && /^(?:\d+|-)$/u.test(token.value);
+        if (pendingRedirection !== '<' && !duplicatesDescriptor && (token.dynamic || token.value !== '/dev/null')) writesFile = true;
+      } else segment.push(token);
       continue;
     }
     if ('(){}'.includes(token.operator)) unsupportedStructure = true;
     if (redirectNeedsTarget) diagnostics.push('Package-manager inspection skipped malformed shell redirection.');
     redirectNeedsTarget = false;
-    if (segment.length > 0) segments.push({ words: segment, separator: token.operator, hasRedirection });
-    segment = []; hasRedirection = false;
+    if (segment.length > 0) segments.push({ words: segment, separator: token.operator, hasRedirection, writesFile });
+    segment = []; hasRedirection = false; writesFile = false;
   }
-  if (redirectNeedsTarget) diagnostics.push('Package-manager inspection skipped malformed shell redirection.');
-  if (segment.length > 0) segments.push({ words: segment, separator: undefined, hasRedirection });
+  if (redirectNeedsTarget) { diagnostics.push('Package-manager inspection skipped malformed shell redirection.'); writesFile = true; }
+  if (segment.length > 0) segments.push({ words: segment, separator: undefined, hasRedirection, writesFile });
 
   const controlWords = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'case', 'esac', 'do', 'done', 'function']);
   const hasControlFlow = segments.some(item => controlWords.has(executableName(commandWords(item.words).words[0]?.value ?? '')));
@@ -305,10 +331,17 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
       const prepared = commandWords(body);
       return [...(prepared.unsupportedEnvOption ? body : prepared.words)];
     }).filter(words => words.length > 0);
+    const first = segments[0] ? commandWords(segments[0].words) : undefined;
+    const movesDirectory = (words: readonly ShellWord[]): boolean => words[0]?.dynamic === true || DIRECTORY_CHANGERS.has(executableName(words[0]?.value ?? ''));
+    const controlFlowCwd = trustFirstDirectoryChange && first && !first.envWrapped && first.words.length === 2 && first.words[0]?.value === 'cd'
+      && (segments[0]?.separator === ';' || segments[0]?.separator === '&&') && !candidates.slice(1).some(movesDirectory)
+      ? existingDirectory(resolveDirectory(initialCwd, first.words[1]))
+      : undefined;
     return {
       commands,
       diagnostics: [unsupportedStructure ? 'Package-manager inspection skipped unsupported shell grouping.' : 'Package-manager inspection skipped unsupported shell control-flow grammar.'],
       uninspected: [...uninspected, ...candidates], opaqueInputs,
+      ...(controlFlowCwd ? { controlFlowCwd } : {}),
     };
   }
 
@@ -334,10 +367,11 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
   }
 
   let parentCwd = initialCwd;
-  for (const list of lists) {
+  for (const [listIndex, list] of lists.entries()) {
     const entryCwd = parentCwd;
     let listCwd = entryCwd;
-    let possibleMutation = false;
+    let mutations = 0;
+    let certainExitCwd: string | undefined;
     let previousConnector: string | undefined;
     for (const pipeline of list.pipelines) {
       const preparedStages = pipeline.stages.map(item => ({ item, prepared: commandWords(item.words) }));
@@ -345,7 +379,7 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
         !prepared.envWrapped && ['cd', 'pushd', 'popd'].includes((prepared.words[0]?.value ?? '').toLowerCase()),
       );
       const pipelineCwd = directMutation && pipeline.stages.length > 1 ? undefined : listCwd;
-      if (directMutation && pipeline.stages.length > 1) { listCwd = undefined; possibleMutation = true; }
+      if (directMutation && pipeline.stages.length > 1) { listCwd = undefined; mutations += 1; }
 
       for (const { item, prepared } of preparedStages) {
         if (prepared.unsupportedEnvOption) {
@@ -359,19 +393,25 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
         const shellBuiltin = (executable?.value ?? '').toLowerCase();
         if (executable?.dynamic) {
           diagnostics.push('Package-manager inspection skipped a command with a dynamic executable.');
-          uninspected.push([...words]); listCwd = undefined; possibleMutation = true; continue;
+          uninspected.push([...words]); listCwd = undefined; mutations += 1; continue;
         }
         if (!prepared.envWrapped && (shellBuiltin === 'cd' || shellBuiltin === 'pushd')) {
-          possibleMutation = true;
-          if (pipeline.stages.length === 1 && pipeline.separator === '&&' && previousConnector !== '||') {
-            let targetIndex = 1;
-            while (words[targetIndex] && ['-L', '-P', '-e'].includes(words[targetIndex]?.value ?? '')) targetIndex += 1;
-            if (words[targetIndex]?.value === '--') targetIndex += 1;
+          mutations += 1;
+          let targetIndex = 1;
+          while (words[targetIndex] && ['-L', '-P', '-e'].includes(words[targetIndex]?.value ?? '')) targetIndex += 1;
+          if (words[targetIndex]?.value === '--') targetIndex += 1;
+          // Nothing runs before the first command, so a directory that exists now is where it moves to.
+          // `cd` fails with more than one operand, so only a single literal operand makes the change certain.
+          const certain = trustFirstDirectoryChange && listIndex === 0 && previousConnector === undefined && pipeline.stages.length === 1 && words.length === targetIndex + 1
+            ? existingDirectory(resolveDirectory(listCwd, words[targetIndex]))
+            : undefined;
+          if (certain) { listCwd = certain; certainExitCwd = certain; }
+          else if (pipeline.stages.length === 1 && pipeline.separator === '&&' && previousConnector !== '||') {
             listCwd = resolveDirectory(listCwd, words[targetIndex]);
           } else listCwd = undefined;
           continue;
         }
-        if (!prepared.envWrapped && shellBuiltin === 'popd') { listCwd = undefined; possibleMutation = true; continue; }
+        if (!prepared.envWrapped && shellBuiltin === 'popd') { listCwd = undefined; mutations += 1; continue; }
         const commandCwd = prepared.envChdir ? resolveDirectory(pipelineCwd, prepared.envChdir) : pipelineCwd;
         if (['bash', 'sh', 'zsh', 'dash', 'ksh'].includes(name)) {
           const optionIndex = words.findIndex((entry, index) => index > 0 && /^-[A-Za-z]*c[A-Za-z]*$/u.test(entry.value));
@@ -380,7 +420,7 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
             diagnostics.push(`Package-manager inspection skipped unsupported ${name} shell wrapper.`); uninspected.push([...words]);
           } else {
             const nested = inspect(script.value, commandCwd, depth + 1);
-            commands.push(...nested.commands.map(command => ({ ...command, hasRedirection: command.hasRedirection || item.hasRedirection })));
+            commands.push(...nested.commands.map(command => ({ ...command, hasRedirection: command.hasRedirection || item.hasRedirection, writesFile: command.writesFile || item.writesFile })));
             diagnostics.push(...nested.diagnostics);
             uninspected.push(...nested.uninspected.map(fragment => [...fragment]));
             opaqueInputs.push(...nested.opaqueInputs);
@@ -389,22 +429,22 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
         }
         if (['cmd', 'powershell', 'pwsh', 'sudo', 'eval', 'source', '.', '!'].includes(name)) {
           diagnostics.push(`Package-manager inspection skipped unsupported ${name} shell wrapper.`); uninspected.push([...words]);
-          if (['eval', 'source', '.'].includes(name)) { listCwd = undefined; possibleMutation = true; }
+          if (['eval', 'source', '.'].includes(name)) { listCwd = undefined; mutations += 1; }
           continue;
         }
-        commands.push({ words, cwd: commandCwd, hasRedirection: item.hasRedirection });
+        commands.push({ words, cwd: commandCwd, hasRedirection: item.hasRedirection, writesFile: item.writesFile });
       }
-      if (pipeline.separator === '||' && possibleMutation) listCwd = undefined;
+      if (pipeline.separator === '||' && mutations > 0) listCwd = undefined;
       previousConnector = pipeline.separator;
     }
     if (list.terminator === '&') parentCwd = entryCwd;
-    else if (possibleMutation) parentCwd = undefined;
+    else if (mutations > 0) parentCwd = mutations === 1 ? certainExitCwd : undefined;
     else parentCwd = entryCwd;
   }
   return { commands, diagnostics: [...new Set(diagnostics)], uninspected, opaqueInputs };
 }
 
 /** Inspect simple, literal Git-Bash command lists without executing them. */
-export function inspectStaticShell(command: string, cwd: string): StaticShellInspection {
-  return inspect(command, path.resolve(cwd), 0);
+export function inspectStaticShell(command: string, cwd: string, options: { trustFirstDirectoryChange?: boolean } = {}): StaticShellInspection {
+  return inspect(command, path.resolve(cwd), 0, options.trustFirstDirectoryChange);
 }
