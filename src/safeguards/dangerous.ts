@@ -250,14 +250,24 @@ function literalAssignments(tokens: readonly Token[], cwd: string | undefined): 
     commandStart = index + 1;
   }
   const variables = new Map<string, string>();
-  for (const { name, value, index, validUntil } of candidates) {
+  const mentionsVariable = (name: string, from: number, to: number, ignoreReferences: boolean): boolean => {
     const mention = new RegExp(`(?<!\\w)${name}(?!\\w)`, 'u');
     const reference = new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, 'gu');
-    const mentions = (from: number, to: number, ignoreReferences: boolean): boolean => tokens.slice(from, to)
-      .some(token => !isOperator(token) && mention.test(ignoreReferences ? token.value.replace(reference, '') : token.value));
+    return tokens.slice(from, to).some(token => !isOperator(token) && mention.test(ignoreReferences ? token.value.replace(reference, '') : token.value));
+  };
+  for (const { name, value, index, validUntil } of candidates) {
+    const mentions = (from: number, to: number, ignoreReferences: boolean): boolean => mentionsVariable(name, from, to, ignoreReferences);
     if (candidates.filter(other => other.name === name).length !== 1) continue;
     if (mentions(0, index, false) || mentions(index + 1, validUntil, true) || mentions(validUntil, tokens.length, false)) continue;
     variables.set(name, value);
+  }
+  if (cwd === undefined) return variables;
+  // Each tool call starts a fresh shell from the hook's environment, so a temp root variable the command never
+  // assigns holds the hook's value. Git Bash resets TEMP and TMP, so only the MPX roots qualify.
+  for (const name of ['MPX_TEMP', 'MPX_TEMP_EXTRA']) {
+    const value = process.env[name];
+    if (!value || value.includes(path.delimiter) || candidates.some(candidate => candidate.name === name)) continue;
+    if (!mentionsVariable(name, 0, tokens.length, true)) variables.set(name, value);
   }
   return variables;
 }

@@ -103,6 +103,22 @@ void test('allows forced deletion beneath MPX_TEMP and MPX_TEMP_EXTRA roots but 
   });
 });
 
+void test('resolves MPX temp roots from the environment unless the command assigns them', async () => {
+  await temporary(async cwd => {
+    const previous = process.env.MPX_TEMP;
+    process.env.MPX_TEMP = cwd;
+    try {
+      assert.deepEqual(await decisions(['rm -rf "$MPX_TEMP/a" ${MPX_TEMP}/b'], cwd), ['allow']);
+      for (const command of ['MPX_TEMP=/; rm -rf $MPX_TEMP/a', 'export MPX_TEMP=/c; rm -rf $MPX_TEMP/a', 'rm -rf $TEMP/a']) {
+        assert.equal((await evaluateDangerousCommand(command, cwd)).decision, 'block', command);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.MPX_TEMP;
+      else process.env.MPX_TEMP = previous;
+    }
+  });
+});
+
 void test('resolves only literal assignments certain to hold in forced deletion targets', async () => {
   await temporary(async cwd => {
     const root = cwd.replaceAll('\\', '/');
