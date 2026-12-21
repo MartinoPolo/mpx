@@ -448,3 +448,18 @@ function inspect(input: string, initialCwd: string | undefined, depth: number, t
 export function inspectStaticShell(command: string, cwd: string, options: { trustFirstDirectoryChange?: boolean } = {}): StaticShellInspection {
   return inspect(command, path.resolve(cwd), 0, options.trustFirstDirectoryChange);
 }
+
+/** The heredoc body that starts at `start` and the index just past its delimiter line; `closed` is false when that line never comes. */
+export function readHeredocBody(command: string, start: number, delimiter: string, stripTabs: boolean): { text: string; end: number; closed: boolean } {
+  const lines: string[] = [];
+  let cursor = start;
+  while (cursor < command.length) {
+    const newline = command.indexOf('\n', cursor);
+    const lineEnd = newline < 0 ? command.length : newline;
+    const line = command.slice(cursor, lineEnd).replace(/\r$/u, '');
+    cursor = lineEnd + 1;
+    if ((stripTabs ? line.replace(/^\t+/u, '') : line) === delimiter) return { text: lines.join('\n'), end: cursor, closed: true };
+    lines.push(line);
+  }
+  return { text: lines.join('\n'), end: cursor, closed: false };
+}

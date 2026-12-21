@@ -1,7 +1,7 @@
 import type { PolicyResult } from './contracts.js';
 import { evaluateDangerousCommand, isWindowsNulFileTarget } from './dangerous.js';
 import { evaluatePackageManager } from './package-manager.js';
-import { plannedCommitStaging, scanPlannedCommits } from './commit-staging.js';
+import { COMMIT_FORM_HINT, plannedCommitStaging, scanPlannedCommits } from './commit-staging.js';
 import { evaluateFallow, type FallowOptions } from './fallow.js';
 import { gitInvocations } from './git-command.js';
 
@@ -40,7 +40,9 @@ export async function evaluateTool(tool: ToolInput, options: FallowOptions & { s
     if (direct.decision === 'block') results.push(direct);
   }
   const plan = plannedCommitStaging(command, tool.cwd);
-  if (plan && ('reason' in plan || options.siblingCommands?.some(sibling => mutatesIndex(sibling, tool.cwd)))) {
+  if (plan && 'unscannable' in plan) {
+    results.push({ decision: 'block', diagnostics: [`Blocked git commit: the staged-secret scan cannot inspect what it records (${plan.unscannable}). ${COMMIT_FORM_HINT}`] });
+  } else if (plan && ('reason' in plan || options.siblingCommands?.some(sibling => mutatesIndex(sibling, tool.cwd)))) {
     const reason = 'reason' in plan ? plan.reason : 'a parallel tool call changes the index';
     results.push({ decision: 'block', diagnostics: [`Finish staging/index mutations in a separate completed tool call before git commit (${reason}); in the same call only literal git add, git rm, git mv and read-only commands may precede it.`] });
   } else if (plan) results.push(...await scanPlannedCommits(plan));

@@ -597,6 +597,8 @@ void test('treats quoted heredoc bodies as data unless an interpreter or shell r
       'python - <<EOF\nprint("$HOME")\nEOF',
       "x=$(cat <<'EOF'\nit's a `body`\nEOF\n)",
       "git commit -F - <<'EOF'\nfeat: it's `done`\nEOF",
+      "git commit -m \"$(cat <<'EOF'\nfeat: it's \"done\"\n\nrm -rf src\nEOF\n)\"",
+      "git commit -m \"$(cat <<-EOF\n\tfeat: don't expand\n\tEOF\n)\" && git log -1",
       'cat > out.txt <<EOF\nhead $(git rev-parse HEAD) isn\'t quoted\nEOF',
       "echo $((1<<2))",
     ]) {
@@ -614,6 +616,9 @@ void test('treats quoted heredoc bodies as data unless an interpreter or shell r
       ['cat > out.txt <<EOF\nnow $(rm -rf src)\nEOF', /forced recursive deletion/],
       ["cat > out.txt <<EOF\nit's '$(rm -rf src)'\nEOF", /forced recursive deletion/],
       ["cat > notes.md <<'EOF'\ntext\nEOF\nrm -rf src", /forced recursive deletion/],
+      ['git commit -m "$(cat <<EOF\nfeat: $(rm -rf src)\nEOF\n)"', /forced recursive deletion/],
+      ["echo \"$(bash <<'EOF'\nrm -rf src\nEOF\n)\"", /forced recursive deletion/],
+      ["echo \"$(cat <<'EOF'\nit's\nEOF\n) $(rm -rf src)\"", /forced recursive deletion/],
     ] as const) {
       const result = await evaluateDangerousCommand(command, cwd);
       assert.equal(result.decision, 'block', command);

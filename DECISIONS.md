@@ -171,7 +171,9 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   `--no-verify`; incomplete scans warn and permit without claiming a clean result. A commit after
   literal `git add` in the same call is scanned on a copy of the index with that staging replayed.
   Steps that add no content may also precede it; any other change blocks, because its result cannot
-  be known in advance.
+  be known in advance. Literal heredocs are data, so a heredoc message keeps a commit scannable; a
+  commit the shell parser cannot reach, such as one in a loop, group or wrapper, blocks. Commands
+  after the last commit cannot change what it records and are not required to be inspectable.
 - **Keep Fallow opt-in and project-owned.** Before push, a valid failing verdict blocks; missing or
   broken tooling warns and permits. Never download tooling or use an ambient global copy. Staging,
   committing and fetching in the same call leave the audited changes as they are, so they may

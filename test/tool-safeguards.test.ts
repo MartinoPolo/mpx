@@ -291,3 +291,61 @@ test('a commit in the same call as git add is scanned with the staging replayed 
     assert.match(sequential.diagnostics.join('\n'), /Blocked staged GitHub token/);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
+
+test('heredoc commit messages are data, and the commit they carry is still scanned', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'mpx-commit-heredoc-'));
+  const options = { isTrusted: () => false };
+  const evaluate = (command: string) => evaluateTool({ name: 'Bash', input: { command }, cwd }, options);
+  const staged = () => execFileSync('git', ['-C', cwd, 'diff', '--cached', '--name-only'], { encoding: 'utf8' });
+  try {
+    execFileSync('git', ['init', '-q', cwd]);
+    await writeFile(join(cwd, 'clean.js'), 'export const clean = true;\n');
+    await writeFile(join(cwd, 'secret.js'), `const token = "${'ghp_' + 'e'.repeat(36)}";\n`);
+    for (const command of [
+      'git add clean.js && git commit -q -m "$(cat <<\'EOF\'\nfeat: add clean\n\nIt\'s "quoted", costs $5 and keeps `ticks`.\nrm -rf src; git add secret.js\nEOF\n)"',
+      'git add clean.js && git commit -m "$(cat <<EOF\nfeat: add clean\nEOF\n)"',
+      'git add clean.js && git commit -m "$(cat <<-\'EOF\'\n\tfeat: add clean\n\tEOF\n)" && git log -1',
+      'git add clean.js && git commit -q -F - <<\'EOF\'\nfeat: add clean\n\ngit add secret.js\nEOF',
+      'git add clean.js && git commit -q --file=- <<"EOF" && git status --short\nfeat: add clean\nEOF',
+      'git add clean.js && cat <<\'EOF\' | git commit -q -F -\nfeat: add clean\nEOF',
+      'git add clean.js && git commit -qm "feat: add clean" && cat <<\'EOF\'\nnotes\nEOF',
+      'git add clean.js && git commit -qm "feat: add clean" && echo "$(git log -1 --format=%h)" && for file in a b; do echo "$file"; done',
+    ]) {
+      assert.notEqual((await evaluate(command)).decision, 'block', command);
+    }
+    const powerShellConditional = await evaluateTool({ name: 'PowerShell', input: { command: 'git add secret.js; if ($?) { git commit -q -m x }' }, cwd }, options);
+    assert.match(powerShellConditional.diagnostics.join('\n'), /staged-secret scan cannot inspect/);
+    for (const command of [
+      'git add secret.js && git commit -m "$(cat <<\'EOF\'\nfeat: add secret\nEOF\n)"',
+      'git add secret.js && git commit -F - <<\'EOF\'\nfeat: add secret\nEOF',
+      'git add secret.js && cat <<\'EOF\' | git commit -F -\nfeat: add secret\nEOF',
+      'git add secret.js && git commit -qm "feat: add secret" && for file in a b; do echo "$file"; done',
+    ]) {
+      const result = await evaluate(command);
+      assert.equal(result.decision, 'block', command);
+      assert.match(result.diagnostics.join('\n'), /Blocked staged GitHub token/, command);
+    }
+    for (const command of [
+      'git commit -m "$(cat <<EOF\nfeat: $(git add secret.js)\nEOF\n)"',
+      'git commit -F - <<EOF\nfeat: `git add secret.js`\nEOF',
+      'git commit -F - <<\'EOF\'\nfeat: no closing line',
+      'git commit -F - <<< "feat: herestring"',
+      'bash <<\'EOF\'\ngit add secret.js\nEOF\ngit commit -m x',
+      'if true; then git commit -m x; fi',
+      'for file in secret.js; do git add "$file"; done && git commit -m x',
+    ]) {
+      const result = await evaluate(command);
+      assert.equal(result.decision, 'block', command);
+      assert.match(result.diagnostics.join('\n'), /staged-secret scan cannot inspect[\s\S]*git commit -F - <<'EOF'/, command);
+    }
+    assert.match((await evaluate('git commit -F - <<EOF\n$(whoami)\nEOF')).diagnostics.join('\n'), /unquoted delimiter expands shell values/);
+    for (const command of [
+      'cat > notes.md <<\'EOF\'\ngit add secret.js && git commit -m x\nEOF',
+      'gh pr view --json title <<\'EOF\'\ngit commit -m x\nEOF',
+      'python - <<\'EOF\'\nprint("git commit")\nEOF',
+    ]) {
+      assert.notEqual((await evaluate(command)).decision, 'block', command);
+    }
+    assert.equal(staged(), '', 'the replay must not touch the real index');
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});

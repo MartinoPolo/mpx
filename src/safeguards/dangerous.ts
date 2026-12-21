@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const TRUSTED_GIT_CWD = path.dirname(fileURLToPath(import.meta.url));
 import type { PolicyResult } from './contracts.js';
-import { existingDirectoryChange, inspectStaticShell } from './shell.js';
+import { existingDirectoryChange, inspectStaticShell, readHeredocBody } from './shell.js';
 
 interface Word {
   readonly value: string;
@@ -376,6 +376,8 @@ interface Heredoc {
 }
 
 const HEREDOC_PLACEHOLDER = /^<<__mpx_heredoc_(\d+)__$/u;
+// `$(`, a simple command on the same line, then a heredoc that ends the line: `$(cat <<'EOF'`.
+const QUOTED_SUBSTITUTION_HEREDOC = /^\$\(([^\n'"()`$\\<>;&|]*)<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"\\])+)[ \t]*\r?\n/u;
 
 /** Moves heredoc bodies out of the command text, leaving a placeholder word where each one is redirected. */
 function separateHeredocs(command: string, heredocs: Heredoc[]): string {
@@ -395,6 +397,18 @@ function separateHeredocs(command: string, heredocs: Heredoc[]): string {
       continue;
     }
     if (quote === '"') {
+      // `$(` starts a command even inside double quotes, so `-m "$(cat <<'EOF' ... EOF)"` reads a heredoc
+      // whose body, apostrophes included, is data rather than quoting.
+      const substitution = character === '$' ? QUOTED_SUBSTITUTION_HEREDOC.exec(command.slice(index)) : null;
+      const delimiterWord = substitution?.[3] ?? '';
+      const delimiter = delimiterWord.replace(/\\(.)|['"]/gu, '$1');
+      const body = substitution && /^[A-Za-z_]/u.test(delimiter) ? readHeredocBody(command, index + substitution[0].length, delimiter, substitution[2] === '-') : undefined;
+      if (substitution && body?.closed) {
+        output += `$(${substitution[1]} <<__mpx_heredoc_${heredocs.length}__ \n`;
+        heredocs.push({ body: body.text, literal: /['\\]/u.test(delimiterWord) });
+        index = body.end - 1;
+        continue;
+      }
       if (character === '"') quote = undefined;
       output += character;
       continue;
@@ -414,16 +428,9 @@ function separateHeredocs(command: string, heredocs: Heredoc[]): string {
       output += character;
       let cursor = index + 1;
       for (const heredoc of pending) {
-        const lines: string[] = [];
-        while (cursor < command.length) {
-          const end = command.indexOf('\n', cursor);
-          const lineEnd = end < 0 ? command.length : end;
-          const line = command.slice(cursor, lineEnd).replace(/\r$/u, '');
-          cursor = lineEnd + 1;
-          if ((heredoc.stripTabs ? line.replace(/^\t+/u, '') : line) === heredoc.delimiter) break;
-          lines.push(line);
-        }
-        heredocs[heredoc.index] = { body: lines.join('\n'), literal: heredoc.literal };
+        const body = readHeredocBody(command, cursor, heredoc.delimiter, heredoc.stripTabs);
+        cursor = body.end;
+        heredocs[heredoc.index] = { body: body.text, literal: heredoc.literal };
       }
       pending.length = 0;
       index = cursor - 1;
