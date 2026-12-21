@@ -65,6 +65,8 @@ test('PowerShell tool commands keep automatic constants inspectable and preserve
     for (const command of [
       'Remove-Item -Recurse -Force -Confirm:$false -LiteralPath node_modules/.vite',
       "Remove-Item -Recurse -Force -Confirm:$false -LiteralPath 'dist','coverage'",
+      'Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath node_modules/.vite',
+      'Remove-Item dist -Recurse -Force -ea 0 -OutVariable removed',
       "Write-Output 'it''s fine'",
     ]) {
       assert.equal((await evaluateTool({ name: 'PowerShell', input: { command }, cwd }, options)).decision, 'allow', command);
@@ -73,6 +75,7 @@ test('PowerShell tool commands keep automatic constants inspectable and preserve
       'Remove-Item -Recurse -Force -Confirm:$false src',
       'Remove-Item -Recurse -Force $env:TARGET',
       "Remove-Item -Recurse -Force 'node_modules','src'",
+      'Remove-Item -Recurse -Force -ErrorAction SilentlyContinue src',
     ]) {
       assert.equal((await evaluateTool({ name: 'PowerShell', input: { command }, cwd }, options)).decision, 'block', command);
     }

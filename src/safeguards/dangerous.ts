@@ -739,7 +739,12 @@ function removeItemTargets(words: readonly Word[]): { recursive: boolean; force:
   let recursive = false;
   let force = false;
   const targets: Word[] = [];
-  const optionsWithValues = new Set(['-filter', '-include', '-exclude', '-stream']);
+  const optionsWithValues = new Set([
+    '-filter', '-include', '-exclude', '-stream', '-credential',
+    '-erroraction', '-ea', '-warningaction', '-wa', '-informationaction', '-infa', '-progressaction', '-proga',
+    '-errorvariable', '-ev', '-warningvariable', '-wv', '-informationvariable', '-iv', '-outvariable', '-ov',
+    '-outbuffer', '-ob', '-pipelinevariable', '-pv',
+  ]);
   for (let index = 1; index < words.length; index += 1) {
     const word = words[index];
     const value = word?.value.toLowerCase() ?? '';
