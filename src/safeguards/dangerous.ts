@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const TRUSTED_GIT_CWD = path.dirname(fileURLToPath(import.meta.url));
 import type { PolicyResult } from './contracts.js';
-import { inspectStaticShell } from './shell.js';
+import { existingDirectoryChange, inspectStaticShell } from './shell.js';
 
 interface Word {
   readonly value: string;
@@ -211,12 +211,14 @@ const SHELL_CONTROL_WORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 
  * Pipelines, subshells and control flow may skip or scope an assignment, so only those before them count,
  * and any other mention of the name (loops, read, export, eval) may rebind it, so it stays dynamic.
  */
-function literalAssignments(tokens: readonly Token[]): Map<string, string> {
+function literalAssignments(tokens: readonly Token[], cwd: string | undefined): Map<string, string> {
   interface Candidate { readonly name: string; readonly value: string; readonly index: number; validUntil: number }
   const candidates: Candidate[] = [];
   const open: Candidate[] = [];
   let commandStart = 0;
   let previousOperator: string | undefined;
+  // Whether every command since the list start is certain to succeed, so an assignment after `&&` always runs.
+  let chainCertain = true;
   for (let index = 0; index <= tokens.length; index += 1) {
     const token = tokens[index];
     if (token !== undefined && !isOperator(token)) {
@@ -229,13 +231,17 @@ function literalAssignments(tokens: readonly Token[]): Map<string, string> {
     const assignments = words.map(word => word.dynamic ? null : /^([A-Za-z_]\w*)=(.+)$/su.exec(word.value));
     const assignsOnly = words.length > 0 && assignments.every(match => match && LITERAL_VARIABLE_VALUE.test(match[2] ?? ''));
     if (assignsOnly && [undefined, ';', '&&'].includes(previousOperator) && operator !== '|' && operator !== '&' && operator !== '>' && operator !== '>>') {
-      const scoped = previousOperator === '&&';
+      const scoped = previousOperator === '&&' && !chainCertain;
       for (const match of assignments) {
         const candidate = { name: match![1] as string, value: match![2] as string, index: commandStart, validUntil: tokens.length };
         candidates.push(candidate);
         if (scoped) open.push(candidate);
       }
     }
+    const certainDirectoryChange = commandStart === 0 && cwd !== undefined && words.length === 2 && words[0]?.value === 'cd' && !words[0].dynamic
+      && existingDirectoryChange(cwd, words[1] as Word) !== undefined;
+    if (operator === ';' || operator === undefined) chainCertain = true;
+    else if (!(operator === '&&' && (assignsOnly || certainDirectoryChange))) chainCertain = false;
     if (operator === undefined || operator === ';' || operator === '&' || operator === '||') {
       for (const candidate of open) candidate.validUntil = index;
       open.length = 0;
@@ -1187,7 +1193,7 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
   }
   const outer = substitutions.outer;
   const literal = tokenize(outer);
-  const parsed = literal.malformed ? literal : tokenize(outer, literalAssignments(literal.tokens));
+  const parsed = literal.malformed ? literal : tokenize(outer, literalAssignments(literal.tokens, depth === 0 && dialect === 'posix' ? cwd : undefined));
   if (parsed.malformed) {
     blocks.push(block('shell quoting is malformed and cannot be inspected; pass the text through a quoted heredoc (<<\'EOF\') or write a script file and run it'));
     return;

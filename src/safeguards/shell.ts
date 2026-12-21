@@ -256,6 +256,11 @@ function executableName(value: string): string {
   return value.split(/[\\/]/u).at(-1)?.replace(/\.(?:exe|cmd|bat)$/iu, '').toLowerCase() ?? '';
 }
 
+/** The directory a literal `cd` reaches when it exists, so the `cd` is certain to succeed. */
+export function existingDirectoryChange(cwd: string, target: ShellWord): string | undefined {
+  return existingDirectory(resolveDirectory(cwd, target));
+}
+
 function existingDirectory(directory: string | undefined): string | undefined {
   try {
     return directory !== undefined && statSync(directory).isDirectory() ? directory : undefined;

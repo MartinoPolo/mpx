@@ -114,8 +114,10 @@ void test('resolves only literal assignments certain to hold in forced deletion 
         `cd ${root} && ls; S=${root}/x; rm -rf "$S"`,
         `test -d ${root} && S=${root}/x && rm -rf "$S" && echo removed`,
         `S="ls -la ${root}"; $S`,
+        `cd ${root} && P=${root}/x; rm -rf $P`,
+        `cd ${root} && P=python; $P -I tool.py`,
       ], cwd),
-      ['allow', 'allow', 'allow', 'allow', 'allow', 'allow'],
+      ['allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow'],
     );
     for (const command of [
       `S=${root} rm -rf $S/child`,
@@ -128,6 +130,8 @@ void test('resolves only literal assignments certain to hold in forced deletion 
       `rm -rf $S/child; S=${root}`,
       `S=${root}; S=/; rm -rf $S/child`,
       `test -d x && S=${root}; rm -rf $S/child`,
+      `cd ${root}/missing && S=${root}; rm -rf $S/child`,
+      `cd ${root} && ls && S=${root}; rm -rf $S/child`,
       `test -d x || S=${root} && rm -rf $S/child`,
       `false && S=${root} || rm -rf $S/child`,
       `S=${root} | true; rm -rf $S/child`,
