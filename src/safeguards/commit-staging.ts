@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -368,11 +369,21 @@ async function repositoryOf(cwd: string): Promise<{ top: string; index: string }
 
 const UNRESOLVED_REPOSITORY: PolicyResult = { decision: 'block', diagnostics: ['Blocked git commit: the staged-secret scan cannot resolve the repository it commits to. Run it from a literal directory (cd <dir> or git -C <dir>) without -c, --git-dir or --work-tree.'] };
 
+/**
+ * A commit directory that an earlier command in the same call creates does not exist yet; its nearest
+ * existing ancestor finds the same repository.
+ */
+function existingDirectory(directory: string): string {
+  let current = path.resolve(directory);
+  while (!existsSync(current) && path.dirname(current) !== current) current = path.dirname(current);
+  return current;
+}
+
 /** Scan what each commit will record: replay the staging into a copy of the index and scan that. */
 export async function scanPlannedCommits(plan: CommitPlan): Promise<PolicyResult[]> {
   if (plan.commitDirectories.some(directory => !directory)) return [UNRESOLVED_REPOSITORY];
   // A same-call git add can fail or be skipped (`;`, `||`), and the commit then records the index as it is now.
-  const results = await Promise.all([...new Set(plan.commitDirectories as string[])].map(directory => scanStagedSecrets(directory)));
+  const results = await Promise.all([...new Set((plan.commitDirectories as string[]).map(existingDirectory))].map(directory => scanStagedSecrets(directory)));
   if (plan.staging.length === 0) return results;
   const replayFailed: PolicyResult = { decision: 'block', diagnostics: ['The staged-secret scan could not replay this command\'s git add; run git add in a separate tool call before git commit.'] };
   let scratch: string | undefined;
@@ -398,7 +409,7 @@ export async function scanPlannedCommits(plan: CommitPlan): Promise<PolicyResult
         const { index } = await indexOf(step.cwd);
         await runGit(step.cwd, ['-c', 'core.fsmonitor=false', 'add', ...step.args], { ...process.env, GIT_INDEX_FILE: index, GIT_OPTIONAL_LOCKS: '0' });
       }
-      const { top, index } = await indexOf(directory);
+      const { top, index } = await indexOf(existingDirectory(directory));
       results.push(await scanStagedSecrets(top, { indexFile: index }));
     }
     return results;

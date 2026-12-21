@@ -112,12 +112,12 @@ test('explicit partial sync previews without writes, then converges while preser
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
-test('standalone staged scan blocks redacted findings and visibly allows infrastructure warnings', async () => {
+test('standalone staged scan blocks redacted findings and git errors', async () => {
   const f = await fixture();
   try {
     const missingGit = await f.run('check-staged-secrets', join(f.root, 'missing-repository'));
-    assert.equal(missingGit.code, 0);
-    assert.match(missingGit.stdout + missingGit.stderr, /warn.*|incomplete/i);
+    assert.equal(missingGit.code, 1);
+    assert.match(missingGit.stdout + missingGit.stderr, /could not run because git failed/);
     const fake = 'ghp_' + 'B'.repeat(36);
     await writeFile(join(f.root, 'credential.txt'), fake + '\n');
     await exec('git', ['add', '--', 'credential.txt'], { cwd: f.root });

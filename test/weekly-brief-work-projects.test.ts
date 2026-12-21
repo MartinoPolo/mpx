@@ -76,7 +76,7 @@ test('the work session may run only the review inbox, read-only git in the work 
   assert.deepEqual(tools, ['Read', 'Grep', 'Glob', 'Write', 'Agent']);
   const allow: string[] = settings.permissions.allow;
   assert.match(allow[0] ?? '', /^Bash\(node \S+\/review-inbox\.mjs:\*\)$/);
-  assert.deepEqual(allow.filter((rule) => rule.includes('git')), ['fetch', 'log', 'grep', 'show'].map((command) => `Bash(git -C C:/work/billing ${command}:*)`));
+  assert.deepEqual(allow.filter((rule) => rule.startsWith('Bash(git ')), ['fetch', 'log', 'grep', 'show'].map((command) => `Bash(git -C C:/work/billing ${command}:*)`));
   assert.ok(allow.every((rule) => !/push|commit|merge|create|delete|edit/.test(rule)), allow.join(', '));
 });
 

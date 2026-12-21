@@ -239,6 +239,7 @@ test('a commit in the same call as git add is scanned with the staging replayed 
       'git switch -c feature && git add clean.js && git commit -q -m "feat: clean"',
       'mkdir -p notes && touch notes/empty.md && rm -f stale.log && git add -A && git commit -qm "feat: clean"',
       'git restore --staged tracked.js && git reset -q -- tracked.js && git commit -q -m "feat: clean"',
+      'mkdir created-later && git add clean.js && git -C created-later commit -q -m "feat: clean"',
     ]) {
       assert.equal((await evaluate(command)).decision, 'allow', command);
     }
