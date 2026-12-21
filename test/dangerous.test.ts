@@ -575,3 +575,18 @@ void test('never executes inspected command text', async () => {
     await assert.rejects(access(marker), /ENOENT/);
   });
 });
+
+void test('allows forced deletion of globs whose literal parent lies beneath a temp root', async () => {
+  await temporary(async cwd => {
+    const root = cwd.replaceAll('\\', '/');
+    const systemTemp = tmpdir().replaceAll('\\', '/');
+    assert.deepEqual(
+      await decisions([`rm -rf ${root}/stills-*`, `rm -rf ${root}/a/*.png`, 'rm -rf *', 'rm -rf packages/ui/storybook-static', 'rm -rf .vitest .features-gen'], cwd),
+      ['allow', 'allow', 'allow', 'allow', 'allow'],
+    );
+    for (const command of [`rm -rf ${systemTemp}/*`, `rm -rf ${root}/../*`, 'rm -rf src/*', 'rm -rf ~/scratch/*', 'rm -rf /*']) {
+      assert.equal((await evaluateDangerousCommand(command, cwd)).decision, 'block', command);
+    }
+    assert.equal((await evaluateDangerousCommand('rm -rf *', path.resolve('.'))).decision, 'block');
+  });
+});

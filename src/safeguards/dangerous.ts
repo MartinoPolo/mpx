@@ -60,6 +60,13 @@ const GENERATED_COMPONENTS = new Set([
   'target',
   'test-results',
   'playwright-report',
+  'storybook-static',
+  '.vitest',
+  '.features-gen',
+  '.wrangler',
+  '.vercel',
+  '.netlify',
+  '.astro',
 ]);
 const GIT_RECOVERABLE_COMPONENT = '__screenshots__';
 const LITERAL_VARIABLE_VALUE = /^[^\t\n\r$`(){}*?[\]<>|;&!~'"\\]+$/u;
@@ -659,7 +666,8 @@ function beneathTemporaryRoot(resolved: string): boolean {
   };
   const target = normalize(resolved);
   // MPX_TEMP and MPX_TEMP_EXTRA are the machine's declared disposable roots, so their children are as safe to delete as the system temp's.
-  const roots = [tmpdir(), process.env.MPX_TEMP, ...(process.env.MPX_TEMP_EXTRA ?? '').split(path.delimiter)]
+  const systemTemp = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp') : undefined;
+  const roots = [tmpdir(), systemTemp, process.env.MPX_TEMP, ...(process.env.MPX_TEMP_EXTRA ?? '').split(path.delimiter)]
     .filter((root): root is string => Boolean(root?.trim())).map(normalize);
   return roots.some(root => target !== root && target.startsWith(`${root}${path.sep}`));
 }
@@ -690,7 +698,13 @@ function safeForcedDeletionTarget(target: Word, cwd: string): boolean {
   const firstPattern = components.findIndex((component) => /[*?\[]/u.test(component));
   const generated = components.findIndex((component) => GENERATED_COMPONENTS.has(component));
   if (generated >= 0 && (firstPattern < 0 || generated < firstPattern)) return true;
-  if (isBroadTarget(target.value)) return false;
+  if (firstPattern >= 0) {
+    // A glob matches only inside its literal parent directory, so the parent decides.
+    const literalPart = target.value.slice(0, target.value.search(/[*?[]/u));
+    const parent = literalPart.slice(0, Math.max(literalPart.lastIndexOf('/'), literalPart.lastIndexOf('\\')) + 1) || '.';
+    return !isBroadTarget(parent) || parent === '.' ? safeForcedDeletionTarget({ value: parent, dynamic: false }, cwd) : false;
+  }
+  if (isBroadTarget(target.value) && target.value.trim() !== '.') return false;
   const cwdComponents = pathComponents(cwd).map((component) => component.toLowerCase());
   if (!path.isAbsolute(target.value) && !path.win32.isAbsolute(target.value) && cwdComponents.some((component) => GENERATED_COMPONENTS.has(component) && !SCRATCH_COMPONENTS.has(component))) return true;
   const native = /^\/([A-Za-z])(?:\/(.*))?$/u.exec(target.value);
