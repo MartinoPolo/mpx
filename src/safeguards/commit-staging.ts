@@ -212,12 +212,13 @@ function withoutLiteralHeredocs(command: string): PreparedCommand {
 const GIT_COMMIT = /(?:^|[\s;&|()`{"'\\/])git(?:\.exe)?\s+(?:-\S+\s+(?:(?:"[^"]*"|'[^']*'|[^\s"'-]\S*)\s+)?)*commit(?=$|[\s;&|()`}<>])/u;
 const MAXIMUM_PREFIX_ATTEMPTS = 100;
 
-const REDIRECTION = /(?:\d|&)?[<>]{1,2}&?\s*[^\s;&|()<>]*/gu;
+// A redirection with its target, which may be quoted, escaped or concatenated: `>"my log"`, `2>&1`, `>a\ b`.
+const REDIRECTION = /(?:\d|&)?[<>]{1,2}&?\s*(?:"[^"]*"|'[^']*'|\\.|[^\s;&|()<>"'\\])*/gu;
+const QUOTING = /["'\\]/gu;
 
-/** Whether text names a git commit, also once quotes, backslashes and redirections that bash removes are gone. */
+/** Whether text names a git commit, also once redirections, quotes and backslashes that bash removes are gone. */
 function mentionsCommit(text: string): boolean {
-  const unquoted = text.replace(/["'\\]/gu, '');
-  return GIT_COMMIT.test(text) || GIT_COMMIT.test(unquoted) || GIT_COMMIT.test(unquoted.replace(REDIRECTION, ' '));
+  return [text, text.replace(QUOTING, ''), text.replace(REDIRECTION, ' ').replace(QUOTING, '')].some(variant => GIT_COMMIT.test(variant));
 }
 
 /** Where `;`, `&&`, `||` or a line break ends a command list outside quotes, substitutions and groups. */

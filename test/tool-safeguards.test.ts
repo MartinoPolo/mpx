@@ -358,6 +358,7 @@ test('heredoc commit messages are data, and the commit they carry is still scann
       'git commit -m x; (git commit>/dev/null -am y)',
       'git commit -m x; (g"it" co\'mmit\' -am y)',
       'git commit -m x; (git >/dev/null commit -am y)',
+      'git commit -m x; (git >"my log" commit -am y)',
       'cat <<\'EOF\' 2>err | bash\ngit commit -m x\nEOF',
       'cat <<\'EOF\' >/dev/stdout | bash\ngit commit -m x\nEOF',
       'true; git "$(cat <<\'EOF\'\ncommit\nEOF\n)" -m x',
