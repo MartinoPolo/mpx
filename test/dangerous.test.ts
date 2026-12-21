@@ -721,6 +721,7 @@ void test('deletion through a junction or symbolic link is blocked and points to
     await mkdir(path.join(outside, 'src'), { recursive: true });
     await mkdir(path.join(cwd, 'node_modules'));
     symlinkSync(outside, path.join(cwd, 'node_modules', 'link'), 'junction');
+    symlinkSync(outside, path.join(cwd, 'node_modules', '[link]'), 'junction');
     const absolute = cwd.replaceAll('\\', '/');
     for (const command of [
       'rm -rf node_modules/link/src/*',
@@ -729,18 +730,29 @@ void test('deletion through a junction or symbolic link is blocked and points to
       `rm -rf ${absolute}/node_modules/link/src`,
       'rm -rf node_modules/*/src',
       'rm -rf node_modules/l?nk/src/*',
+      'rm -r node_modules/link/src',
+      "rm -rf 'node_modules/[link]/src'",
+      "powershell -Command 'Remove-Item -Recurse -Force node_modules/l*'",
+      'cmd /c rd /s /q node_modules\\link\\src',
     ]) {
       const result = await evaluateDangerousCommand(command, cwd);
       assert.equal(result.decision, 'block', command);
-      assert.match(result.diagnostics.join('\n'), /forced recursive deletion is outside generated/, command);
+      assert.match(result.diagnostics.join('\n'), /follows a junction or symbolic link/, command);
     }
     await mkdir(path.join(cwd, 'node_modules', '.pnpm', 'package', 'cache'), { recursive: true });
     symlinkSync(path.join(cwd, 'node_modules', '.pnpm', 'package'), path.join(cwd, 'node_modules', 'package'), 'junction');
-    // A link into generated content passes; a glob it cannot expand, or one inside a link, fails closed.
+    await mkdir(path.join(cwd, 'node_modules', `${'a'.repeat(180)}b`));
+    // A path through a link into generated content passes, and so does rm on a link it names, which removes
+    // only the link; a glob of a link's contents deletes what its target holds.
+    const started = Date.now();
     assert.deepEqual(
-      await decisions(['rm -rf node_modules/.cache', 'rm -rf node_modules/package/cache', 'rm -rf node_modules/*/cache', 'rm -rf node_modules/a[/src', 'rm -rf node_modules/package/*'], cwd),
-      ['allow', 'allow', 'allow', 'block', 'block'],
+      await decisions(['rm -rf node_modules/.cache', 'rm -rf node_modules/package/cache', 'rm -rf node_modules/*/cache', 'rm -rf node_modules/a[/src', 'rm -rf node_modules/l*', 'rm -rf node_modules/*a*a*a*a*a*a/src', 'rm -rf node_modules/package/*'], cwd),
+      ['allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'block'],
     );
+    assert.ok(Date.now() - started < 3000, 'glob matching stays linear');
+    const linkedCwd = path.join(outside, 'linked-project');
+    symlinkSync(cwd, linkedCwd, 'junction');
+    assert.deepEqual(await decisions(['rm -r notes', 'rm -rf node_modules/package/cache'], linkedCwd), ['allow', 'allow']);
   });
 });
 
