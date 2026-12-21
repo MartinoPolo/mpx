@@ -4,6 +4,8 @@ export interface StaticShellCommand {
   readonly words: readonly ShellWord[];
   readonly cwd: string | undefined;
   readonly hasRedirection: boolean;
+  /** An output redirection targets a file rather than a descriptor or /dev/null. */
+  readonly writesFile: boolean;
 }
 
 export interface ShellWord {
@@ -270,27 +272,32 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
     uninspected.push([{ value: '<command-substitution>', dynamic: true }]);
   }
 
-  interface Segment { words: ShellWord[]; separator: string | undefined; hasRedirection: boolean }
+  interface Segment { words: ShellWord[]; separator: string | undefined; hasRedirection: boolean; writesFile: boolean }
   const segments: Segment[] = [];
   let segment: ShellWord[] = [];
   let hasRedirection = false;
+  let writesFile = false;
   let redirectNeedsTarget = false;
+  let pendingRedirection = '';
   let unsupportedStructure = false;
   for (const token of parsed.tokens) {
-    if (isRedirection(token)) { hasRedirection = true; redirectNeedsTarget = true; continue; }
+    if (isRedirection(token)) { hasRedirection = true; redirectNeedsTarget = true; pendingRedirection = token.redirection; continue; }
     if (!isOperator(token)) {
-      if (redirectNeedsTarget) redirectNeedsTarget = false;
-      else segment.push(token);
+      if (redirectNeedsTarget) {
+        redirectNeedsTarget = false;
+        const duplicatesDescriptor = pendingRedirection.endsWith('&') && /^(?:\d+|-)$/u.test(token.value);
+        if (pendingRedirection !== '<' && !duplicatesDescriptor && (token.dynamic || token.value !== '/dev/null')) writesFile = true;
+      } else segment.push(token);
       continue;
     }
     if ('(){}'.includes(token.operator)) unsupportedStructure = true;
     if (redirectNeedsTarget) diagnostics.push('Package-manager inspection skipped malformed shell redirection.');
     redirectNeedsTarget = false;
-    if (segment.length > 0) segments.push({ words: segment, separator: token.operator, hasRedirection });
-    segment = []; hasRedirection = false;
+    if (segment.length > 0) segments.push({ words: segment, separator: token.operator, hasRedirection, writesFile });
+    segment = []; hasRedirection = false; writesFile = false;
   }
-  if (redirectNeedsTarget) diagnostics.push('Package-manager inspection skipped malformed shell redirection.');
-  if (segment.length > 0) segments.push({ words: segment, separator: undefined, hasRedirection });
+  if (redirectNeedsTarget) { diagnostics.push('Package-manager inspection skipped malformed shell redirection.'); writesFile = true; }
+  if (segment.length > 0) segments.push({ words: segment, separator: undefined, hasRedirection, writesFile });
 
   const controlWords = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'case', 'esac', 'do', 'done', 'function']);
   const hasControlFlow = segments.some(item => controlWords.has(executableName(commandWords(item.words).words[0]?.value ?? '')));
@@ -380,7 +387,7 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
             diagnostics.push(`Package-manager inspection skipped unsupported ${name} shell wrapper.`); uninspected.push([...words]);
           } else {
             const nested = inspect(script.value, commandCwd, depth + 1);
-            commands.push(...nested.commands.map(command => ({ ...command, hasRedirection: command.hasRedirection || item.hasRedirection })));
+            commands.push(...nested.commands.map(command => ({ ...command, hasRedirection: command.hasRedirection || item.hasRedirection, writesFile: command.writesFile || item.writesFile })));
             diagnostics.push(...nested.diagnostics);
             uninspected.push(...nested.uninspected.map(fragment => [...fragment]));
             opaqueInputs.push(...nested.opaqueInputs);
@@ -392,7 +399,7 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
           if (['eval', 'source', '.'].includes(name)) { listCwd = undefined; possibleMutation = true; }
           continue;
         }
-        commands.push({ words, cwd: commandCwd, hasRedirection: item.hasRedirection });
+        commands.push({ words, cwd: commandCwd, hasRedirection: item.hasRedirection, writesFile: item.writesFile });
       }
       if (pipeline.separator === '||' && possibleMutation) listCwd = undefined;
       previousConnector = pipeline.separator;

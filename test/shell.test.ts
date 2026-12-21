@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { inspectStaticShell } from '../src/safeguards/shell.js';
-import { gitInvocations, readOnlyPrefix } from '../src/safeguards/git-command.js';
+import { gitInvocations, readOnlyCommand } from '../src/safeguards/git-command.js';
 
 void test('redirections are syntax metadata, not argv or background operators', () => {
   const cwd = path.resolve('fixture');
@@ -11,6 +11,8 @@ void test('redirections are syntax metadata, not argv or background operators', 
     ['pnpm', 'test'], ['echo', 'done'], ['cat'], ['echo', 'x'],
   ]);
   assert.equal(inspected.commands[0]?.hasRedirection, true);
+  assert.deepEqual(inspected.commands.map(command => command.writesFile), [true, true, false, false]);
+  assert.deepEqual(inspectStaticShell('git status 2>&1 >/dev/null | tail -2', cwd).commands.map(command => command.writesFile), [false, false]);
   assert.equal(inspected.commands[1]?.cwd, cwd);
   assert.doesNotMatch(inspected.diagnostics.join('\n'), /pipeline or background/i);
 });
@@ -39,10 +41,10 @@ void test('pipeline and AND-list scopes carry and restore cwd explicitly', () =>
 void test('git parsing retains redirected mutations and redirecting prefixes are not read-only', () => {
   const parsed = gitInvocations('git status >status.log; git add . 2>&1; git commit -m ok', '.');
   assert.deepEqual(parsed.invocations.map(call => call.operation), ['status', 'add', 'commit']);
-  assert.equal(readOnlyPrefix(parsed.invocations[1]!.prefix), false);
+  assert.equal(parsed.invocations[1]!.prefix.every(readOnlyCommand), false);
   const wrapped = gitInvocations(`bash -c 'git status' >output; git push`, '.');
   assert.equal(wrapped.invocations[1]?.prefix[0]?.hasRedirection, true);
-  assert.equal(readOnlyPrefix(wrapped.invocations[1]!.prefix), false);
+  assert.equal(wrapped.invocations[1]!.prefix.every(readOnlyCommand), false);
 });
 
 void test('unsupported heredocs and process substitutions remain uninspectable', () => {
