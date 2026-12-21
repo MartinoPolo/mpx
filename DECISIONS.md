@@ -165,7 +165,9 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
 - **Enforce the actual package manager independently of MPX configuration.** Resolve command
   directories statically; warn on ambiguous transitions rather than apply a potentially wrong manager.
 - **Scan staged additions for high-confidence secrets.** Confirmed findings block even with
-  `--no-verify`; incomplete scans warn and permit without claiming a clean result.
+  `--no-verify`; incomplete scans warn and permit without claiming a clean result. A commit after
+  literal `git add` in the same call is scanned on a copy of the index with that staging replayed;
+  any other change before the commit blocks, because its result cannot be known in advance.
 - **Keep Fallow opt-in and project-owned.** Before push, a valid failing verdict blocks; missing or
   broken tooling warns and permits. Never download tooling or use an ambient global copy.
 - **Leave verification policy to projects.** Global hooks do not guess or run repository checks,

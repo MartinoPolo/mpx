@@ -205,3 +205,54 @@ test('real staged secrets block commits even with no-verify through the thin pol
     }
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
+
+test('a commit in the same call as git add is scanned with the staging replayed into a copy of the index', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'mpx-commit-staging-'));
+  const options = { isTrusted: () => false };
+  const evaluate = (command: string) => evaluateTool({ name: 'Bash', input: { command }, cwd }, options);
+  const staged = () => execFileSync('git', ['-C', cwd, 'diff', '--cached', '--name-only'], { encoding: 'utf8' });
+  try {
+    execFileSync('git', ['init', '-q', cwd]);
+    await writeFile(join(cwd, 'tracked.js'), 'export const value = 1;\n');
+    execFileSync('git', ['-C', cwd, 'add', 'tracked.js']);
+    execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'initial']);
+    await writeFile(join(cwd, 'clean.js'), 'export const clean = true;\n');
+    for (const command of [
+      'git add clean.js && git commit -q -m "feat: add clean"',
+      'git add -A && git status --short && git commit -m "-a looks like a flag but is the message" 2>&1 | tail -2',
+      `cd ${cwd.replaceAll('\\', '/')} && git add clean.js && git diff --cached --stat && git commit -qm "feat: clean" && git push -q`,
+      'git commit -q -m "feat: clean" -- clean.js',
+    ]) {
+      assert.equal((await evaluate(command)).decision, 'allow', command);
+    }
+    assert.equal(staged(), '', 'the replay must not touch the real index');
+    await writeFile(join(cwd, 'secret.js'), `const token = "${'ghp_' + 'b'.repeat(36)}";\n`);
+    await writeFile(join(cwd, 'tracked.js'), `export const token = "${'ghp_' + 'c'.repeat(36)}";\n`);
+    for (const command of [
+      'git add secret.js && git commit -m "feat: secret"',
+      'git add . && git commit -m "feat: everything"',
+      'git commit -am "fix: tracked"',
+      'git commit -qam "fix: tracked"',
+      'git commit -m "fix: tracked" -- tracked.js',
+      'git add clean.js; git commit -m "fix: tracked" tracked.js',
+    ]) {
+      const result = await evaluate(command);
+      assert.equal(result.decision, 'block', command);
+      assert.match(result.diagnostics.join('\n'), /Blocked staged GitHub token/, command);
+      assert.doesNotMatch(result.diagnostics.join('\n'), /ghp_/);
+    }
+    assert.equal(staged(), '');
+    for (const command of [
+      'git add . && pnpm run format && git commit -m x',
+      'git add -p && git commit -m x',
+      'git stash pop && git commit -m x',
+      'git add "$FILE" && git commit -m x',
+      'git add . > add.log 2>&1 && git commit -m x',
+      'git add . && GIT_INDEX_FILE=other git commit -m x',
+    ]) {
+      const result = await evaluate(command);
+      assert.equal(result.decision, 'block', command);
+      assert.match(result.diagnostics.join('\n'), /Finish staging\/index mutations/, command);
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});

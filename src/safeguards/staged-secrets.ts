@@ -288,7 +288,7 @@ export function scanStagedDiff(diff: string): PolicyResult {
 /** Scan added lines in one bounded aggregate staged diff. Runtime transports are intentionally separate. */
 export async function scanStagedSecrets(
   cwd: string,
-  options: { timeoutMs?: number; maxBytes?: number } = {},
+  options: { timeoutMs?: number; maxBytes?: number; indexFile?: string } = {},
 ): Promise<PolicyResult> {
   const timeoutMs = boundedInteger(options.timeoutMs, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
   const maxBytes = Math.max(1, boundedInteger(options.maxBytes, DEFAULT_MAX_BYTES, MAX_MAX_BYTES));
@@ -319,7 +319,7 @@ export async function scanStagedSecrets(
           // Windows executable lookup searches cwd before PATH. Resolve Git from
           // this trusted helper directory, never from the inspected repository.
           cwd: fileURLToPath(new URL('.', import.meta.url)),
-          env: { ...process.env, GIT_DIFF_OPTS: '' },
+          env: { ...process.env, GIT_DIFF_OPTS: '', ...(options.indexFile ? { GIT_INDEX_FILE: options.indexFile } : {}) },
           shell: false,
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'ignore'],
