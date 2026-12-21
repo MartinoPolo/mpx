@@ -102,8 +102,15 @@ function tokenize(command: string, variables: ReadonlyMap<string, string> = new 
   const expandKnownVariable = (index: number): number => {
     const reference = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/u.exec(command.slice(index));
     const replacement = variables.get(reference?.[1] ?? reference?.[2] ?? '');
-    // Unquoted values with spaces would word-split, so only quoted expansions may carry them.
-    if (!reference || replacement === undefined || (quote !== '"' && /\s/u.test(replacement))) return 0;
+    if (!reference || replacement === undefined) return 0;
+    if (quote !== '"' && /\s/u.test(replacement)) {
+      // An unquoted expansion splits into words; it can join only to whole words on both sides.
+      if (value !== '' || dynamic || !/^(?:$|[\s;|&<>()])/u.test(command.slice(index + reference[0].length))) return 0;
+      const parts = replacement.trim().split(/\s+/u);
+      for (const part of parts.slice(0, -1)) tokens.push({ value: part, dynamic: false });
+      value = parts.at(-1) ?? '';
+      return reference[0].length;
+    }
     value += replacement;
     return reference[0].length;
   };
@@ -189,36 +196,55 @@ function tokenize(command: string, variables: ReadonlyMap<string, string> = new 
   return { tokens, malformed };
 }
 
-// Only leading, unconditional assignments are certain to hold when later words expand; any other
-// mention of the name (loops, read, export, eval, subshells) may rebind it, so it stays dynamic.
-function leadingLiteralAssignments(tokens: readonly Token[]): Map<string, string> {
-  const variables = new Map<string, string>();
-  let pending: [string, string][] = [];
-  let settingShellOptions = false;
-  let end = 0;
-  for (; end < tokens.length; end += 1) {
-    const token = tokens[end] as Token;
-    if (isOperator(token)) {
-      if (token.operator !== ';' && token.operator !== '&&') break;
-      for (const [name, value] of pending) variables.set(name, value);
-      pending = [];
-      settingShellOptions = false;
+const SHELL_CONTROL_WORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 'select', 'while', 'until', 'do', 'done', 'case', 'esac', 'function', '{', '}']);
+
+/**
+ * Literal assignments certain to hold wherever the name is expanded. An assignment that starts a command
+ * list always runs; one after `&&` holds only until the list can continue without it (`||`, `;`, `&`).
+ * Pipelines, subshells and control flow may skip or scope an assignment, so only those before them count,
+ * and any other mention of the name (loops, read, export, eval) may rebind it, so it stays dynamic.
+ */
+function literalAssignments(tokens: readonly Token[]): Map<string, string> {
+  interface Candidate { readonly name: string; readonly value: string; readonly index: number; validUntil: number }
+  const candidates: Candidate[] = [];
+  const open: Candidate[] = [];
+  let commandStart = 0;
+  let previousOperator: string | undefined;
+  for (let index = 0; index <= tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token !== undefined && !isOperator(token)) {
+      if (index === commandStart && !token.dynamic && SHELL_CONTROL_WORDS.has(token.value)) break;
       continue;
     }
-    const previous = tokens[end - 1];
-    const startsCommand = previous === undefined || isOperator(previous);
-    if (startsCommand && token.value === 'set' && !token.dynamic) settingShellOptions = true;
-    if (settingShellOptions) continue;
-    const assignment = /^([A-Za-z_]\w*)=(.+)$/su.exec(token.value);
-    if (token.dynamic || !assignment || !LITERAL_VARIABLE_VALUE.test(assignment[2] ?? '')) break;
-    pending.push([assignment[1] as string, assignment[2] as string]);
+    const operator = token?.operator;
+    if (operator === '(' || operator === ')') break;
+    const words = tokens.slice(commandStart, index) as Word[];
+    const assignments = words.map(word => word.dynamic ? null : /^([A-Za-z_]\w*)=(.+)$/su.exec(word.value));
+    const assignsOnly = words.length > 0 && assignments.every(match => match && LITERAL_VARIABLE_VALUE.test(match[2] ?? ''));
+    if (assignsOnly && [undefined, ';', '&&'].includes(previousOperator) && operator !== '|' && operator !== '&' && operator !== '>' && operator !== '>>') {
+      const scoped = previousOperator === '&&';
+      for (const match of assignments) {
+        const candidate = { name: match![1] as string, value: match![2] as string, index: commandStart, validUntil: tokens.length };
+        candidates.push(candidate);
+        if (scoped) open.push(candidate);
+      }
+    }
+    if (operator === undefined || operator === ';' || operator === '&' || operator === '||') {
+      for (const candidate of open) candidate.validUntil = index;
+      open.length = 0;
+    }
+    previousOperator = operator;
+    commandStart = index + 1;
   }
-  for (const name of [...variables.keys()]) {
+  const variables = new Map<string, string>();
+  for (const { name, value, index, validUntil } of candidates) {
     const mention = new RegExp(`(?<!\\w)${name}(?!\\w)`, 'u');
     const reference = new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, 'gu');
-    if (tokens.slice(end).some((token) => !isOperator(token) && mention.test(token.value.replace(reference, '')))) {
-      variables.delete(name);
-    }
+    const mentions = (from: number, to: number, ignoreReferences: boolean): boolean => tokens.slice(from, to)
+      .some(token => !isOperator(token) && mention.test(ignoreReferences ? token.value.replace(reference, '') : token.value));
+    if (candidates.filter(other => other.name === name).length !== 1) continue;
+    if (mentions(0, index, false) || mentions(index + 1, validUntil, true) || mentions(validUntil, tokens.length, false)) continue;
+    variables.set(name, value);
   }
   return variables;
 }
@@ -1079,7 +1105,7 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
   }
   const outer = substitutions.outer;
   const literal = tokenize(outer);
-  const parsed = literal.malformed ? literal : tokenize(outer, leadingLiteralAssignments(literal.tokens));
+  const parsed = literal.malformed ? literal : tokenize(outer, literalAssignments(literal.tokens));
   if (parsed.malformed) {
     blocks.push(block('shell quoting is malformed and cannot be inspected; pass the text through a quoted heredoc (<<\'EOF\') or write a script file and run it'));
     return;

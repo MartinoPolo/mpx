@@ -103,7 +103,7 @@ void test('allows forced deletion beneath MPX_TEMP and MPX_TEMP_EXTRA roots but 
   });
 });
 
-void test('resolves only leading unconditional literal assignments in forced deletion targets', async () => {
+void test('resolves only literal assignments certain to hold in forced deletion targets', async () => {
   await temporary(async cwd => {
     const root = cwd.replaceAll('\\', '/');
     assert.deepEqual(
@@ -111,8 +111,11 @@ void test('resolves only leading unconditional literal assignments in forced del
         `S=${root}; rm -rf $S/child`,
         `S="${root}" && rm -rf "\${S}/child"`,
         `set -euo pipefail; S=${root}; R=${root}/x; rm -rf "$S/child" $R/y`,
+        `cd ${root} && ls; S=${root}/x; rm -rf "$S"`,
+        `test -d ${root} && S=${root}/x && rm -rf "$S" && echo removed`,
+        `S="ls -la ${root}"; $S`,
       ], cwd),
-      ['allow', 'allow', 'allow'],
+      ['allow', 'allow', 'allow', 'allow', 'allow', 'allow'],
     );
     for (const command of [
       `S=${root} rm -rf $S/child`,
@@ -121,7 +124,15 @@ void test('resolves only leading unconditional literal assignments in forced del
       `S=${root}; for S in /; do rm -rf $S/child; done`,
       `S=${root}; eval "export S=/"; rm -rf $S/child`,
       `S=${root}; rm -rf \${S:-/}/child`,
-      `S=${root}/a\\ b; rm -rf $S/child`,
+      `S="${root}/a src"; rm -rf $S`,
+      `rm -rf $S/child; S=${root}`,
+      `S=${root}; S=/; rm -rf $S/child`,
+      `test -d x && S=${root}; rm -rf $S/child`,
+      `test -d x || S=${root} && rm -rf $S/child`,
+      `false && S=${root} || rm -rf $S/child`,
+      `S=${root} | true; rm -rf $S/child`,
+      `if true; then S=${root}; fi; rm -rf $S/child`,
+      `S="rm -rf src"; $S`,
       `S=~/scratch; rm -rf $S/child`,
     ]) {
       assert.equal((await evaluateDangerousCommand(command, cwd)).decision, 'block', command);
