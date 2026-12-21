@@ -1206,8 +1206,22 @@ function block(reason: string): string {
   return `Blocked dangerous command: ${reason}.`;
 }
 
-const DELETION_ALTERNATIVE = 'delete only generated/cache or temp paths, or ask the user to remove it';
-const INLINE_DELETION_ALTERNATIVE = 'run the deletion as a literal rm, Remove-Item or command so its target can be inspected, or ask the user';
+const LINK_REMOVAL = 'remove a junction or symbolic link with remove-link <path>, which never touches its target';
+const DELETION_ALTERNATIVE = `delete only generated/cache or temp paths, or ask the user to remove it; ${LINK_REMOVAL}`;
+const INLINE_DELETION_ALTERNATIVE = `run the deletion as a literal rm, Remove-Item or command so its target can be inspected, or ask the user; ${LINK_REMOVAL}`;
+
+/**
+ * Windows PowerShell's recursive Remove-Item, and rm given a trailing separator, descend through a
+ * junction or symbolic link and delete what its target holds.
+ */
+function deletionFollowsLink(kind: string, details: { recursive: boolean; targets: readonly Word[] }, cwd: string): Word | undefined {
+  if (!details.recursive || (kind !== 'PowerShell ' && kind !== '')) return undefined;
+  return details.targets.find(target => {
+    if (target.dynamic || /[*?[]/u.test(target.value) || (kind === '' && !/[\\/]\.?$/u.test(target.value))) return false;
+    const resolved = resolvedTarget(target.value, cwd).replace(/(?<=[^\\/:])[\\/]+\.?$/u, '');
+    try { return lstatSync(resolved, { throwIfNoEntry: false })?.isSymbolicLink() === true; } catch { return false; }
+  });
+}
 
 async function inspectSubstitutions(inner: readonly string[], cwd: string, depth: number, blocks: string[], dialect: ShellDialect, heredocs: Heredoc[]): Promise<void> {
   for (const command of inner) {
@@ -1287,7 +1301,10 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
   const unquoted = commandText.replace(/(['"])(?:\\.|(?!\1)[^\\])*\1/gu, '');
   if (/:\s*\(\s*\)\s*\{[^}]*:\s*\|\s*:[^}]*\}/u.test(unquoted)) blocks.push(block('fork bomb; run a bounded command instead'));
   const memberHazard = dialect === 'powershell' ? powerShellHazard(outer) : undefined;
-  if (memberHazard) blocks.push(block(`PowerShell ${memberHazard.replace(/\s+/gu, ' ')} can delete data or start processes; use a literal cmdlet such as Remove-Item, or write a script file`));
+  if (memberHazard) {
+    const alternative = /delete/iu.test(memberHazard) ? `${LINK_REMOVAL}; otherwise use a literal cmdlet such as Remove-Item` : 'use a literal cmdlet such as Remove-Item';
+    blocks.push(block(`PowerShell ${memberHazard.replace(/\s+/gu, ' ')} can delete data or start processes; ${alternative}, or write a script file`));
+  }
   if (/SetEnvironmentVariable\s*\(\s*(['"]?)PATH\1\s*[,)]/iu.test(commandText)) blocks.push(block('persistent Windows PATH mutation via PowerShell; change $env:PATH for the session only or ask the user'));
   if (/>\s*(?:\/dev\/(?:sd[a-z]\d*|nvme\d+n\d+(?:p\d+)?|mmcblk\d+(?:p\d+)?)|\\\\\.\\PhysicalDrive\d+)/iu.test(unquoted)) {
     blocks.push(block('a redirect targets a raw device; redirect to a file instead'));
@@ -1391,6 +1408,8 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
       const shown = unsafeTarget === '' ? '' : ` (${unsafeTarget.replaceAll(SUBSTITUTION_PLACEHOLDER, '$(...)').slice(0, 120)})`;
       blocks.push(block(`${deletion.kind}forced recursive deletion is outside generated/cache or scratch/temp roots${shown}; ${DELETION_ALTERNATIVE}`));
     }
+    const followedLink = deletion && deletionFollowsLink(deletion.kind, deletion.details, deletionCwd);
+    if (followedLink) blocks.push(block(`${deletion.kind}recursive deletion of ${followedLink.value.slice(0, 120)} follows a junction or symbolic link into its target; ${LINK_REMOVAL}`));
 
     if (name === 'git') {
       const git = parseGit(words, effectiveCwd ?? cwd);

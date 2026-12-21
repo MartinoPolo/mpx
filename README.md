@@ -106,6 +106,7 @@ Run from Git Bash in your project:
 | `mpx sync --preview` | Preview account-resource synchronization |
 | `mpx project setup . --preview` | Preview optional project setup |
 | `mpx project config <directory>` | Inspect resolved project configuration |
+| `remove-link <path>...` | Remove a junction or symbolic link and keep its target; Windows PowerShell's `Remove-Item -Recurse` deletes the target's contents |
 
 The account shortcuts require MPX's `bin/` to precede native launchers on `PATH`. Check with
 `type -a pi`; use `mpx launch pi personal` to bypass a shadowed `pi` shortcut.

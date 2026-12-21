@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { symlinkSync } from 'node:fs';
 import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -690,5 +691,25 @@ void test('a first cd into an existing directory sets the deletion directory eve
     ]) {
       assert.equal((await evaluateDangerousCommand(command, elsewhere)).decision, 'block', command);
     }
+  });
+});
+
+void test('deletion through a junction or symbolic link is blocked and points to remove-link', async () => {
+  await temporary(async cwd => {
+    const target = path.join(cwd, 'target');
+    const link = path.join(cwd, 'link').replaceAll('\\', '/');
+    await mkdir(target);
+    symlinkSync(target, link, 'junction');
+    for (const command of [
+      `powershell -Command 'Remove-Item -Recurse -Force ${link}'`,
+      `rm -rf ${link}/`,
+      `powershell -Command '[IO.Directory]::Delete("${link}", $false)'`,
+      `powershell -Command '(Get-Item ${link}).Delete()'`,
+    ]) {
+      const result = await evaluateDangerousCommand(command, cwd);
+      assert.equal(result.decision, 'block', command);
+      assert.match(result.diagnostics.join('\n'), /remove-link <path>/, command);
+    }
+    assert.deepEqual(await decisions([`rm -rf ${link}`, `remove-link ${link}`, `powershell -Command 'remove-link ${link}'`], cwd), ['allow', 'allow', 'allow']);
   });
 });
