@@ -10,6 +10,8 @@ import { inspectStaticShell } from './shell.js';
 interface Word {
   readonly value: string;
   readonly dynamic: boolean;
+  /** The word starts with a quote, so PowerShell reads it as a string, never as a command name. */
+  readonly quoted?: boolean;
 }
 
 type Token = Word | { readonly operator: string };
@@ -89,11 +91,13 @@ function tokenize(command: string, variables: ReadonlyMap<string, string> = new 
   let dynamic = false;
   let quote: "'" | '"' | undefined;
   let malformed = false;
+  let quoted = false;
 
   const finishWord = (): void => {
-    if (value !== '' || dynamic) tokens.push({ value, dynamic });
+    if (value !== '' || dynamic) tokens.push(quoted ? { value, dynamic, quoted } : { value, dynamic });
     value = '';
     dynamic = false;
+    quoted = false;
   };
   const expandKnownVariable = (index: number): number => {
     const reference = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/u.exec(command.slice(index));
@@ -134,6 +138,7 @@ function tokenize(command: string, variables: ReadonlyMap<string, string> = new 
       continue;
     }
     if (character === "'" || character === '"') {
+      if (value === '' && !dynamic) quoted = true;
       quote = character;
       continue;
     }
@@ -403,21 +408,24 @@ function interpreterFamily(name: string): 'node' | 'python' | undefined {
   return /^(?:python(?:\d+(?:\.\d+)*)?|pythonw|py)$/u.test(name) ? 'python' : undefined;
 }
 
-const POWERSHELL_AUTOMATIC_VARIABLES = new Set(['_', 'psitem', 'this', 'args', 'input', 'matches', 'true', 'false', 'null', 'pwd', 'home', 'pid', 'psscriptroot', 'pscommandpath', 'lastexitcode', 'error', 'host', 'psversiontable']);
-const POWERSHELL_SAFE_METHODS = new Set(['substring', 'replace', 'split', 'trim', 'trimstart', 'trimend', 'tostring', 'tolower', 'toupper', 'tolowerinvariant', 'toupperinvariant', 'contains', 'startswith', 'endswith', 'indexof', 'lastindexof', 'padleft', 'padright', 'equals', 'compareto', 'gettype']);
+const POWERSHELL_HAZARDOUS_MEMBERS = /(?:\.|::)\s*(?:Delete\w*|Kill|Start|Invoke\w*|AddScript|AddCommand|Exec\w*|Run|ShellExecute)\s*\(|\[scriptblock\]\s*::\s*Create|(?:ForEach-Object|%)\s+(?:-MemberName\s+)?(?:Delete\w*|Kill|Start|Invoke\w*)\b/iu;
 
-// A standalone PowerShell property read cannot invoke the value. Keep call operators and methods separate.
-function powerShellValueExpression(segment: Segment): boolean {
-  const { words, terminator } = segment;
-  const value = words[0]!.value;
-  if (words.length === 1 && terminator !== '(' && /^\$[A-Za-z_]\w*(?:\.\w+|\[\d+\])*$/u.test(value)) return true;
-  // A subexpression's commands were inspected on their own; at a statement start it only yields a value.
-  if (value.startsWith(SUBSTITUTION_PLACEHOLDER)) return terminator !== '(';
-  const match = /^\$(?:([A-Za-z_]\w*)|env:\w+)((?:\.\w+|\[[^\]]*\])*)(.*)$/su.exec(value);
-  if (!match || (match[1] !== undefined && !POWERSHELL_AUTOMATIC_VARIABLES.has(match[1].toLowerCase()))) return false;
-  if (terminator !== '(') return true;
-  const method = /\.(\w+)$/u.exec(match[2] ?? '')?.[1];
-  return match[3] === '' && method !== undefined && POWERSHELL_SAFE_METHODS.has(method.toLowerCase());
+/**
+ * PowerShell runs a statement as a command only when it starts with a bare word or a call operator; one
+ * that starts with a variable, string, number, type or array is an expression. An assignment inside it
+ * (`$item.Name = Get-Thing`) still runs its right-hand side, so those words are returned for inspection.
+ */
+function powerShellExpression(words: readonly Word[]): readonly Word[] | undefined {
+  const first = words[0];
+  if (!first || (!first.quoted && !/^[$\d@[,]/u.test(first.value))) return undefined;
+  const assignment = words.findIndex(word => !word.quoted && /^[-+*/%]?=(?!=)/u.test(word.value));
+  if (assignment < 0) return [];
+  const remainder = words[assignment]!.value.replace(/^[-+*/%]?=/u, '');
+  return [...(remainder ? [{ value: remainder, dynamic: /[$`]/u.test(remainder) }] : []), ...words.slice(assignment + 1)];
+}
+
+function powerShellHazard(script: string): string | undefined {
+  return POWERSHELL_HAZARDOUS_MEMBERS.exec(script.replace(/'(?:[^']|'')*'|"[^"]*"/gu, "''"))?.[0];
 }
 
 interface Segment {
@@ -1080,6 +1088,8 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
 
   const unquoted = commandText.replace(/(['"])(?:\\.|(?!\1)[^\\])*\1/gu, '');
   if (/:\s*\(\s*\)\s*\{[^}]*:\s*\|\s*:[^}]*\}/u.test(unquoted)) blocks.push(block('fork bomb; run a bounded command instead'));
+  const memberHazard = dialect === 'powershell' ? powerShellHazard(outer) : undefined;
+  if (memberHazard) blocks.push(block(`PowerShell ${memberHazard.replace(/\s+/gu, ' ')} can delete data or start processes; use a literal cmdlet such as Remove-Item, or write a script file`));
   if (/SetEnvironmentVariable\s*\(\s*(['"]?)PATH\1\s*[,)]/iu.test(commandText)) blocks.push(block('persistent Windows PATH mutation via PowerShell; change $env:PATH for the session only or ask the user'));
   if (/>\s*(?:\/dev\/(?:sd[a-z]\d*|nvme\d+n\d+(?:p\d+)?|mmcblk\d+(?:p\d+)?)|\\\\\.\\PhysicalDrive\d+)/iu.test(unquoted)) {
     blocks.push(block('a redirect targets a raw device; redirect to a file instead'));
@@ -1123,9 +1133,9 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
       const value = reference ? powerShellLiterals.get((reference[1] as string).toLowerCase()) : undefined;
       return value === undefined ? word : { value, dynamic: false };
     });
-    const words = unwrap(rawWords);
+    const expression = dialect === 'powershell' && rawWords[0] === segment.words[0] && !invoked.has(rawWords[0]!) ? powerShellExpression(rawWords) : undefined;
+    const words = unwrap(expression ?? rawWords);
     if (words.length === 0) continue;
-    if (dialect === 'powershell' && words[0]?.dynamic && words[0] === segment.words[0] && !invoked.has(words[0]) && powerShellValueExpression(segment)) continue;
     if (words[0]?.dynamic || (dialect === 'powershell' && words[0]?.value === '.' && words[1]?.dynamic)) {
       const shown = (words[0]?.value === '.' ? words[1] : words[0])?.value.replaceAll(SUBSTITUTION_PLACEHOLDER, '$(...)').slice(0, 60) ?? '';
       blocks.push(block(`the executable is dynamic and cannot be inspected (${shown}); call it by its literal name or path`));

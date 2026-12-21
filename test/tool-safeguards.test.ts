@@ -142,19 +142,32 @@ test('PowerShell automatic variables are values in scriptblocks but never an inv
       'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.CommandLine.Substring(0, [Math]::Min(170, $_.CommandLine.Length)))" }',
       'Get-ChildItem | ForEach-Object { if ($_.Length -gt 330) { $_.Name.Substring(0,330) } else { $_ } }',
       "Invoke-Expression 'Get-ChildItem'",
+      "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $bmp.Save('C:\\shots\\screen.png')",
+      '"exit $LASTEXITCODE"',
+      '$process.WaitForExit(5000)',
+      'Get-CimInstance Win32_Process | ForEach-Object { "{0} {1}" -f $_.ProcessId, $_.CommandLine.Substring(0,[Math]::Min(170,$_.CommandLine.Length)) }',
+      '$result.Items | Select-Object -First 3',
+      "$list.Add('x') | Out-Null",
+      "Write-Output 'call .Delete() on it'",
     ]) {
       assert.equal((await evaluate(command)).decision, 'allow', command);
     }
     for (const [command, reason] of [
       ['Get-ChildItem | ForEach-Object { & $_ }', /executable is dynamic/],
       ['Get-ChildItem *.ps1 | ForEach-Object { . $_ }', /executable is dynamic/],
-      ['Get-ChildItem | ForEach-Object { $_.Delete() }', /executable is dynamic/],
+      ['Get-ChildItem | ForEach-Object { $_.Delete() }', /PowerShell \.Delete\( can delete data/],
       ['Get-ChildItem | ForEach-Object { Invoke-Expression $_ }', /Invoke-Expression/],
       ['Get-Content cmds.txt | ForEach-Object { iex $_ }', /Invoke-Expression/],
       ["Invoke-Expression 'Remove-Item -Recurse -Force src'", /forced recursive deletion/],
       ['Get-ChildItem | ForEach-Object { Remove-Item -Recurse -Force src }', /forced recursive deletion/],
       ['Get-ChildItem | ForEach-Object { $(Remove-Item -Recurse -Force src) }', /forced recursive deletion/],
-      ['$target.Delete()', /executable is dynamic/],
+      ['$target.Delete()', /PowerShell \.Delete\( can delete data/],
+      ["$item.Name = Remove-Item -Recurse -Force src", /forced recursive deletion/],
+      ["[System.IO.Directory]::Delete('C:\\data', $true)", /PowerShell ::Delete\(/],
+      ["[Diagnostics.Process]::Start('cmd.exe', '/c rd /s /q C:\\data')", /PowerShell ::Start\(/],
+      ["$shell.Run('cmd /c rd /s /q C:\\data')", /PowerShell \.Run\(/],
+      ['Get-ChildItem C:\\data | ForEach-Object Delete', /ForEach-Object Delete/],
+      ['[scriptblock]::Create($text)', /scriptblock/],
     ] as const) {
       const result = await evaluate(command);
       assert.equal(result.decision, 'block', command);
