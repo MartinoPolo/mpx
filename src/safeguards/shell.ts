@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import path from 'node:path';
 
 export interface StaticShellCommand {
@@ -255,7 +256,15 @@ function executableName(value: string): string {
   return value.split(/[\\/]/u).at(-1)?.replace(/\.(?:exe|cmd|bat)$/iu, '').toLowerCase() ?? '';
 }
 
-function inspect(input: string, initialCwd: string | undefined, depth: number): StaticShellInspection {
+function existingDirectory(directory: string | undefined): string | undefined {
+  try {
+    return directory !== undefined && statSync(directory).isDirectory() ? directory : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function inspect(input: string, initialCwd: string | undefined, depth: number, trustFirstDirectoryChange = false): StaticShellInspection {
   const commands: StaticShellCommand[] = [];
   const diagnostics: string[] = [];
   const uninspected: ShellWord[][] = [];
@@ -341,10 +350,11 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
   }
 
   let parentCwd = initialCwd;
-  for (const list of lists) {
+  for (const [listIndex, list] of lists.entries()) {
     const entryCwd = parentCwd;
     let listCwd = entryCwd;
-    let possibleMutation = false;
+    let mutations = 0;
+    let certainExitCwd: string | undefined;
     let previousConnector: string | undefined;
     for (const pipeline of list.pipelines) {
       const preparedStages = pipeline.stages.map(item => ({ item, prepared: commandWords(item.words) }));
@@ -352,7 +362,7 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
         !prepared.envWrapped && ['cd', 'pushd', 'popd'].includes((prepared.words[0]?.value ?? '').toLowerCase()),
       );
       const pipelineCwd = directMutation && pipeline.stages.length > 1 ? undefined : listCwd;
-      if (directMutation && pipeline.stages.length > 1) { listCwd = undefined; possibleMutation = true; }
+      if (directMutation && pipeline.stages.length > 1) { listCwd = undefined; mutations += 1; }
 
       for (const { item, prepared } of preparedStages) {
         if (prepared.unsupportedEnvOption) {
@@ -366,19 +376,24 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
         const shellBuiltin = (executable?.value ?? '').toLowerCase();
         if (executable?.dynamic) {
           diagnostics.push('Package-manager inspection skipped a command with a dynamic executable.');
-          uninspected.push([...words]); listCwd = undefined; possibleMutation = true; continue;
+          uninspected.push([...words]); listCwd = undefined; mutations += 1; continue;
         }
         if (!prepared.envWrapped && (shellBuiltin === 'cd' || shellBuiltin === 'pushd')) {
-          possibleMutation = true;
-          if (pipeline.stages.length === 1 && pipeline.separator === '&&' && previousConnector !== '||') {
-            let targetIndex = 1;
-            while (words[targetIndex] && ['-L', '-P', '-e'].includes(words[targetIndex]?.value ?? '')) targetIndex += 1;
-            if (words[targetIndex]?.value === '--') targetIndex += 1;
+          mutations += 1;
+          let targetIndex = 1;
+          while (words[targetIndex] && ['-L', '-P', '-e'].includes(words[targetIndex]?.value ?? '')) targetIndex += 1;
+          if (words[targetIndex]?.value === '--') targetIndex += 1;
+          // Nothing runs before the first command, so a directory that exists now is where it moves to.
+          const certain = trustFirstDirectoryChange && listIndex === 0 && previousConnector === undefined && pipeline.stages.length === 1
+            ? existingDirectory(resolveDirectory(listCwd, words[targetIndex]))
+            : undefined;
+          if (certain) { listCwd = certain; certainExitCwd = certain; }
+          else if (pipeline.stages.length === 1 && pipeline.separator === '&&' && previousConnector !== '||') {
             listCwd = resolveDirectory(listCwd, words[targetIndex]);
           } else listCwd = undefined;
           continue;
         }
-        if (!prepared.envWrapped && shellBuiltin === 'popd') { listCwd = undefined; possibleMutation = true; continue; }
+        if (!prepared.envWrapped && shellBuiltin === 'popd') { listCwd = undefined; mutations += 1; continue; }
         const commandCwd = prepared.envChdir ? resolveDirectory(pipelineCwd, prepared.envChdir) : pipelineCwd;
         if (['bash', 'sh', 'zsh', 'dash', 'ksh'].includes(name)) {
           const optionIndex = words.findIndex((entry, index) => index > 0 && /^-[A-Za-z]*c[A-Za-z]*$/u.test(entry.value));
@@ -396,22 +411,22 @@ function inspect(input: string, initialCwd: string | undefined, depth: number): 
         }
         if (['cmd', 'powershell', 'pwsh', 'sudo', 'eval', 'source', '.', '!'].includes(name)) {
           diagnostics.push(`Package-manager inspection skipped unsupported ${name} shell wrapper.`); uninspected.push([...words]);
-          if (['eval', 'source', '.'].includes(name)) { listCwd = undefined; possibleMutation = true; }
+          if (['eval', 'source', '.'].includes(name)) { listCwd = undefined; mutations += 1; }
           continue;
         }
         commands.push({ words, cwd: commandCwd, hasRedirection: item.hasRedirection, writesFile: item.writesFile });
       }
-      if (pipeline.separator === '||' && possibleMutation) listCwd = undefined;
+      if (pipeline.separator === '||' && mutations > 0) listCwd = undefined;
       previousConnector = pipeline.separator;
     }
     if (list.terminator === '&') parentCwd = entryCwd;
-    else if (possibleMutation) parentCwd = undefined;
+    else if (mutations > 0) parentCwd = mutations === 1 ? certainExitCwd : undefined;
     else parentCwd = entryCwd;
   }
   return { commands, diagnostics: [...new Set(diagnostics)], uninspected, opaqueInputs };
 }
 
 /** Inspect simple, literal Git-Bash command lists without executing them. */
-export function inspectStaticShell(command: string, cwd: string): StaticShellInspection {
-  return inspect(command, path.resolve(cwd), 0);
+export function inspectStaticShell(command: string, cwd: string, options: { trustFirstDirectoryChange?: boolean } = {}): StaticShellInspection {
+  return inspect(command, path.resolve(cwd), 0, options.trustFirstDirectoryChange);
 }

@@ -1135,7 +1135,9 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
     blocks.push(block('a redirect targets a raw device; redirect to a file instead'));
   }
 
-  const directories = [...inspectStaticShell(outer, cwd).commands];
+  // A heredoc only feeds the command's input; the placeholder keeps the shell parser from giving up on it.
+  const withoutHeredocBodies = outer.replace(/<<__mpx_heredoc_\d+__/gu, '</dev/null');
+  const directories = [...inspectStaticShell(withoutHeredocBodies, cwd, { trustFirstDirectoryChange: depth === 0 }).commands];
   const segments = dialect === 'powershell' ? splitPowerShellBlocks(commandSegments(parsed.tokens)) : commandSegments(parsed.tokens);
   // A leading call operator has no preceding segment. Keep its actual operand across block splitting.
   const invoked = new Set(dialect === 'powershell' ? parsed.tokens.filter((_, index) => {

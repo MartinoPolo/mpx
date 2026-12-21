@@ -590,3 +590,25 @@ void test('allows forced deletion of globs whose literal parent lies beneath a t
     assert.equal((await evaluateDangerousCommand('rm -rf *', path.resolve('.'))).decision, 'block');
   });
 });
+
+void test('a first cd into an existing directory sets the deletion directory even after ; or a heredoc', async () => {
+  await temporary(async cwd => {
+    const root = cwd.replaceAll('\\', '/');
+    await mkdir(path.join(cwd, 'child'));
+    const elsewhere = path.resolve('.');
+    const heredoc = `cd ${root}/child && cat > notes.md <<'EOF'\nrm -rf src\nEOF\nrm -rf output`;
+    assert.deepEqual(
+      await decisions([`cd ${root}/child; rm -rf output`, `cd ${root}/child && ls; rm -rf output stills-*`, heredoc], elsewhere),
+      ['allow', 'allow', 'allow'],
+    );
+    for (const command of [
+      `cd ${root}/missing; rm -rf output`,
+      `ls; cd ${root}/child; rm -rf output`,
+      `cd ${root}/child; cd ${elsewhere.replaceAll('\\', '/')}; rm -rf output`,
+      `true && cd ${root}/child; rm -rf output`,
+      `bash -c "cd ${root}/child; rm -rf output"`,
+    ]) {
+      assert.equal((await evaluateDangerousCommand(command, elsewhere)).decision, 'block', command);
+    }
+  });
+});
