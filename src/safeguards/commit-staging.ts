@@ -82,8 +82,8 @@ const HEREDOC_PLACEHOLDER = /__mpx_heredoc_[0-9a-f]+_(?:input|text)_\d+__/gu;
 const HEREDOC_OPERATOR = /^<<(-?)[ \t]*(?:'([A-Za-z_][\w.-]*)'|"([A-Za-z_][\w.-]*)"|(\\?)([A-Za-z_][\w.-]*))(?=[\s;&|<>()]|$)/u;
 const HEREDOC_TEXT_SUBSTITUTION = /^\$\([ \t]*cat[ \t]*(<<-?[ \t]*(?:'[\w.-]+'|"[\w.-]+"|\\?[\w.-]+))[ \t]*\r?\n/u;
 const EXPANDING_HEREDOC = 'a heredoc with an unquoted delimiter expands shell values';
-// Commands that send heredoc text away as data, and commands that pass it on, which is data only when they
-// write it to a file: piped on, it can reach a shell. Anything else may run a commit written in it.
+// Commands that send heredoc text away as data, and commands that pass it on, which is data unless their
+// output is piped into something other than git commit. Anything else may run a commit written in it.
 const HEREDOC_SENDERS = new Set(['gh', 'glab']);
 const HEREDOC_PASSTHROUGH = new Set(['cat', 'echo', 'printf', 'grep', 'head', 'tail', 'wc', 'jq', 'sort']);
 // A git option whose value is a message: `-m`, `--message`, or a cluster of value-free flags ending in m.
@@ -212,12 +212,13 @@ function withoutLiteralHeredocs(command: string): PreparedCommand {
 const GIT_COMMIT = /(?:^|[\s;&|()`{"'\\/])git(?:\.exe)?\s+(?:-\S+\s+(?:(?:"[^"]*"|'[^']*'|[^\s"'-]\S*)\s+)?)*commit(?=$|[\s;&|()`}<>])/u;
 const MAXIMUM_PREFIX_ATTEMPTS = 100;
 
-const REDIRECTION = /(?:\d|&)?[<>]{1,2}&?\s*[^\s;&|()<>]*/gu;
+// A redirection with its target, which may be quoted, escaped or concatenated: `>"my \" log"`, `>|x`, `2>&1`, `>a\ b`.
+const REDIRECTION = /(?:\d|&)?[<>]{1,2}[&|]?\s*(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s;&|()<>"'\\])*/gu;
+const QUOTING = /["'\\]/gu;
 
-/** Whether text names a git commit, also once quotes, backslashes and redirections that bash removes are gone. */
+/** Whether text names a git commit, also once redirections, quotes and backslashes that bash removes are gone. */
 function mentionsCommit(text: string): boolean {
-  const unquoted = text.replace(/["'\\]/gu, '');
-  return GIT_COMMIT.test(text) || GIT_COMMIT.test(unquoted) || GIT_COMMIT.test(unquoted.replace(REDIRECTION, ' '));
+  return [text, text.replace(QUOTING, ''), text.replace(REDIRECTION, ' ').replace(QUOTING, '')].some(variant => GIT_COMMIT.test(variant));
 }
 
 /** Where `;`, `&&`, `||` or a line break ends a command list outside quotes, substitutions and groups. */
@@ -255,7 +256,11 @@ function readsHeredocAsData(call: StaticShellCommand, index: number, input: bool
     return GIT_MESSAGE_OPTION.test(call.words[index - 1]?.value ?? '') || GIT_ATTACHED_MESSAGE.test(word) && !word.startsWith(HEREDOC_PLACEHOLDER_PREFIX);
   }
   const program = path.basename(call.words[0]?.value ?? '').replace(/\.exe$/iu, '');
-  return HEREDOC_SENDERS.has(program) || HEREDOC_PASSTHROUGH.has(program) && call.writesFile;
+  if (HEREDOC_SENDERS.has(program)) return true;
+  if (!HEREDOC_PASSTHROUGH.has(program)) return false;
+  if (call.stdout.kind !== 'pipe') return true;
+  const consumer = gitCall({ words: call.stdout.into, cwd: undefined, hasRedirection: false, writesFile: false, stdout: { kind: 'inherited' } });
+  return consumer?.operation === 'commit' && !consumer.configured;
 }
 
 function inspectPart(text: string, cwd: string, heredocs: readonly LiteralHeredoc[]): InspectedPart {

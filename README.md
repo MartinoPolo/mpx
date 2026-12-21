@@ -333,7 +333,9 @@ MPX safeguards prevent accidents; they are not a security sandbox. Forced recurs
 allowed for generated and cache folders, children of the system temp, `MPX_TEMP`, and
 `MPX_TEMP_EXTRA`, orphaned worktree leftovers, and `__screenshots__` folders git can restore.
 Deletion targets must be literal paths or variables assigned a literal at the start of the command
-(in PowerShell, by one earlier `$name = 'literal'`). Commands inside `$(...)`, backticks, and
+(in PowerShell, by one earlier `$name = 'literal'`). A recursive deletion is also judged by where the
+junctions and symbolic links on its path lead, and blocks when it would delete a link's target contents.
+Commands inside `$(...)`, backticks, and
 `<(...)` are inspected under the same rules. Inline `node -e`/`-p` and `python -c` scripts run unless
 they delete files, spawn processes, or evaluate dynamic code; such work belongs in a script file.
 A quoted heredoc (`<<'EOF'`) body is data, but the same rules check it when a shell, interpreter, or

@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, type Dirent } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync, type Dirent } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1218,30 +1218,124 @@ const LINK_REMOVAL = 'remove a junction or symbolic link with remove-link <path>
 const DELETION_ALTERNATIVE = `delete only generated/cache or temp paths, or ask the user to remove it; ${LINK_REMOVAL}`;
 const INLINE_DELETION_ALTERNATIVE = `run the deletion as a literal rm, Remove-Item or command so its target can be inspected, or ask the user; ${LINK_REMOVAL}`;
 
+const LINK_WALK_DEPTH = 3;
+const LINK_WALK_ENTRIES = 5_000;
+
+type GlobToken =
+  | { readonly kind: 'any' }
+  | { readonly kind: 'one' }
+  | { readonly kind: 'set'; readonly members: string; readonly negated: boolean }
+  | { readonly kind: 'literal'; readonly character: string };
+
+/** Glob tokens for one path component; a `[` without a closing `]` is literal, as in bash. */
+function globTokens(pattern: string): GlobToken[] {
+  const tokens: GlobToken[] = [];
+  for (let index = 0; index < pattern.length; index += 1) {
+    const character = pattern[index] ?? '';
+    if (character === '*') { if (tokens.at(-1)?.kind !== 'any') tokens.push({ kind: 'any' }); continue; }
+    if (character === '?') { tokens.push({ kind: 'one' }); continue; }
+    if (character === '[') {
+      const negated = pattern[index + 1] === '!' || pattern[index + 1] === '^';
+      const start = index + (negated ? 2 : 1);
+      const end = pattern.indexOf(']', start + 1);
+      if (end > 0) { tokens.push({ kind: 'set', members: pattern.slice(start, end), negated }); index = end; continue; }
+    }
+    tokens.push({ kind: 'literal', character });
+  }
+  return tokens;
+}
+
+function tokenMatches(token: GlobToken, character: string): boolean {
+  if (token.kind === 'one') return true;
+  if (token.kind === 'literal') return token.character === character;
+  if (token.kind !== 'set') return false;
+  let member = false;
+  for (let index = 0; index < token.members.length; index += 1) {
+    const low = token.members[index] ?? '';
+    const high = token.members[index + 1] === '-' && index + 2 < token.members.length ? token.members[index + 2] ?? '' : undefined;
+    if (high !== undefined) { member ||= character >= low && character <= high; index += 2; } else member ||= character === low;
+  }
+  return member !== token.negated;
+}
+
+/** Whether a name matches glob tokens, in time bounded by the product of their lengths. */
+function matchesGlob(tokens: readonly GlobToken[], name: string): boolean {
+  let token = 0;
+  let position = 0;
+  let star = -1;
+  let resume = 0;
+  while (position < name.length) {
+    const current = tokens[token];
+    if (current && current.kind !== 'any' && tokenMatches(current, name[position] ?? '')) { token += 1; position += 1; }
+    else if (current?.kind === 'any') { star = token; token += 1; resume = position; }
+    else if (star >= 0) { token = star + 1; resume += 1; position = resume; }
+    else return false;
+  }
+  while (tokens[token]?.kind === 'any') token += 1;
+  return token === tokens.length;
+}
+
+function containsPath(ancestor: string, descendant: string): boolean {
+  const relative = path.relative(ancestor, path.resolve(descendant));
+  return !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
 function isLink(target: string): boolean {
   try { return lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() === true; } catch { return false; }
 }
 
 /**
- * Windows PowerShell's recursive Remove-Item, and rm given a trailing separator, descend through a
- * junction or symbolic link and delete what its target holds. A link inside a relative path, which the
- * generated-path rules judge by name, leads the deletion into its target as well.
+ * Whether a recursive deletion of `value` reaches through a junction or symbolic link: into the target of
+ * a link it names (when `entersFinalLink`, or through a final glob), or past a link in one of its directories to a real location the
+ * deletion rules would not allow by name. Wildcards are expanded as the shell would, also matching a
+ * component literally since quoting is not known here; past the budget the deletion fails closed.
+ */
+function followsLink(value: string, cwd: string, entersFinalLink: boolean, budget = { entries: LINK_WALK_ENTRIES }, depth = 0): boolean {
+  const resolved = resolvedTarget(value, cwd);
+  const root = path.parse(resolved).root;
+  const components = resolved.slice(root.length).split(/[\\/]+/u).filter(Boolean);
+  const insensitive = process.platform === 'win32';
+  const expand = (directory: string, pattern: string): string[] | undefined => {
+    let entries: string[];
+    try { entries = readdirSync(directory); } catch { return []; }
+    budget.entries -= entries.length;
+    if (budget.entries < 0) return undefined;
+    const tokens = globTokens(insensitive ? pattern.toLowerCase() : pattern);
+    return entries.filter(entry => {
+      const name = insensitive ? entry.toLowerCase() : entry;
+      return name === (insensitive ? pattern.toLowerCase() : pattern) || matchesGlob(tokens, name);
+    });
+  };
+  const walk = (current: string, index: number): boolean => {
+    const component = components[index];
+    if (component === undefined) return false;
+    const names = /[*?[]/u.test(component) ? expand(current, component) : [component];
+    if (!names) return true;
+    return names.some(name => {
+      const next = path.join(current, name);
+      // A link the working directory itself is reached through changes nothing the deletion is judged by.
+      if (!isLink(next) || containsPath(next, cwd)) return walk(next, index + 1);
+      if (index === components.length - 1) return entersFinalLink;
+      // A final glob under a link names what its target holds, like a trailing separator.
+      if (index === components.length - 2 && /[*?[]/u.test(components[index + 1] ?? '')) return true;
+      if (depth >= LINK_WALK_DEPTH) return true;
+      let real: string;
+      try { real = realpathSync.native(next); } catch { return true; }
+      const realTarget = path.join(real, ...components.slice(index + 1));
+      return !safeForcedDeletionTarget({ value: realTarget, dynamic: false }, cwd) || followsLink(realTarget, cwd, entersFinalLink, budget, depth + 1);
+    });
+  };
+  return walk(root, 0);
+}
+
+/**
+ * The first target a recursive deletion reaches through a link. Windows PowerShell's recursive
+ * Remove-Item, and rm given a trailing separator, descend into a link they name and delete what its
+ * target holds; cmd's rd removes the link itself.
  */
 function deletionFollowsLink(kind: string, details: { recursive: boolean; targets: readonly Word[] }, cwd: string): Word | undefined {
-  if (!details.recursive || (kind !== 'PowerShell ' && kind !== '')) return undefined;
-  return details.targets.find(target => {
-    if (target.dynamic) return false;
-    const pattern = target.value.search(/[*?[]/u);
-    // A glob expands to the children of its literal parent, which are inside the target when that parent is a link.
-    const literal = pattern < 0 ? target.value : target.value.slice(0, Math.max(target.value.lastIndexOf('/', pattern), target.value.lastIndexOf('\\', pattern)) + 1);
-    if (literal === '') return false;
-    // Without a trailing separator rm removes a link itself; with one, or through a glob, it enters the target.
-    const entersTarget = kind === 'PowerShell ' || pattern >= 0 || /[\\/]\.?$/u.test(literal);
-    if (entersTarget && isLink(resolvedTarget(literal, cwd).replace(/(?<=[^\\/:])[\\/]+\.?$/u, ''))) return true;
-    if (path.isAbsolute(literal) || path.win32.isAbsolute(literal) || /^\/[A-Za-z](?:\/|$)/u.test(literal)) return false;
-    const components = literal.split(/[\\/]+/u).filter(Boolean);
-    return components.slice(0, -1).some((_, index) => isLink(resolvedTarget(components.slice(0, index + 1).join('/'), cwd)));
-  });
+  if (!details.recursive) return undefined;
+  return details.targets.find(target => !target.dynamic && followsLink(target.value, cwd, kind === 'PowerShell ' || (kind === '' && /[\\/]\.?$/u.test(target.value))));
 }
 
 async function inspectSubstitutions(inner: readonly string[], cwd: string, depth: number, blocks: string[], dialect: ShellDialect, heredocs: Heredoc[]): Promise<void> {

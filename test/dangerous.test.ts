@@ -716,15 +716,43 @@ void test('deletion through a junction or symbolic link is blocked and points to
       assert.match(result.diagnostics.join('\n'), /remove-link <path>/, command);
     }
     assert.deepEqual(await decisions([`rm -rf ${link}`, `remove-link ${link}`, `powershell -Command 'remove-link ${link}'`], cwd), ['allow', 'allow', 'allow']);
-    await mkdir(path.join(target, 'src'));
+    // `target` is itself a generated-directory name, so the linked-to folder needs a neutral one.
+    const outside = path.join(cwd, 'outside');
+    await mkdir(path.join(outside, 'src'), { recursive: true });
     await mkdir(path.join(cwd, 'node_modules'));
-    symlinkSync(target, path.join(cwd, 'node_modules', 'link'), 'junction');
-    for (const command of ['rm -rf node_modules/link/src/*', 'rm -rf node_modules/link/src', "powershell -Command 'Remove-Item -Recurse -Force node_modules/link/src'"]) {
+    symlinkSync(outside, path.join(cwd, 'node_modules', 'link'), 'junction');
+    symlinkSync(outside, path.join(cwd, 'node_modules', '[link]'), 'junction');
+    const absolute = cwd.replaceAll('\\', '/');
+    for (const command of [
+      'rm -rf node_modules/link/src/*',
+      'rm -rf node_modules/link/src',
+      "powershell -Command 'Remove-Item -Recurse -Force node_modules/link/src'",
+      `rm -rf ${absolute}/node_modules/link/src`,
+      'rm -rf node_modules/*/src',
+      'rm -rf node_modules/l?nk/src/*',
+      'rm -r node_modules/link/src',
+      "rm -rf 'node_modules/[link]/src'",
+      "powershell -Command 'Remove-Item -Recurse -Force node_modules/l*'",
+      'cmd /c rd /s /q node_modules\\link\\src',
+    ]) {
       const result = await evaluateDangerousCommand(command, cwd);
       assert.equal(result.decision, 'block', command);
       assert.match(result.diagnostics.join('\n'), /follows a junction or symbolic link/, command);
     }
-    assert.equal((await evaluateDangerousCommand('rm -rf node_modules/.cache', cwd)).decision, 'allow');
+    await mkdir(path.join(cwd, 'node_modules', '.pnpm', 'package', 'cache'), { recursive: true });
+    symlinkSync(path.join(cwd, 'node_modules', '.pnpm', 'package'), path.join(cwd, 'node_modules', 'package'), 'junction');
+    await mkdir(path.join(cwd, 'node_modules', `${'a'.repeat(180)}b`));
+    // A path through a link into generated content passes, and so does rm on a link it names, which removes
+    // only the link; a glob of a link's contents deletes what its target holds.
+    const started = Date.now();
+    assert.deepEqual(
+      await decisions(['rm -rf node_modules/.cache', 'rm -rf node_modules/package/cache', 'rm -rf node_modules/*/cache', 'rm -rf node_modules/a[/src', 'rm -rf node_modules/l*', 'rm -rf node_modules/*a*a*a*a*a*a/src', 'rm -rf node_modules/package/*'], cwd),
+      ['allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'block'],
+    );
+    assert.ok(Date.now() - started < 3000, 'glob matching stays linear');
+    const linkedCwd = path.join(outside, 'linked-project');
+    symlinkSync(cwd, linkedCwd, 'junction');
+    assert.deepEqual(await decisions(['rm -r notes', 'rm -rf node_modules/package/cache'], linkedCwd), ['allow', 'allow']);
   });
 });
 
