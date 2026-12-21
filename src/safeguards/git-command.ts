@@ -37,8 +37,9 @@ export function readOnlyCommand(call: StaticShellCommand): boolean {
     const args = call.words.slice(1);
     if (args.some(word => /[<>]/u.test(word.value))) return false;
     // sort -o and uniq's second operand write files; rg --pre runs a command on every file.
-    if (tool === 'sort' && args.some(word => /^(?:-[^-]*o|--output|--outp)/u.test(word.value))) return false;
-    if (tool === 'uniq' && args.filter(word => !word.value.startsWith('-')).length > 1) return false;
+    // GNU long options accept any unambiguous prefix, so --o already means --output.
+    if (tool === 'sort' && args.some(word => /^(?:-[^-]*o|--o)/u.test(word.value))) return false;
+    if (tool === 'uniq' && args.filter(word => word.value === '-' || !word.value.startsWith('-')).length > 1) return false;
     if (tool === 'rg' && args.some(word => /^--pre(?:=|$)|^--search-zip$|^-z$/u.test(word.value))) return false;
     return true;
   }

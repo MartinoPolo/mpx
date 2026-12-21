@@ -669,7 +669,10 @@ function scriptParts(family: ScriptFamily, script: string): { code: string; stri
         else if (next === ']') inClass = false;
       }
       if (cursor >= script.length) return undefined;
-      code += ' regex ';
+      // `/` after `}` or `)` may be division, so the text stays visible both as code and as a string.
+      const text = script.slice(index + 1, cursor);
+      strings.push(text);
+      code += ` "" ${text} "" `;
       index = cursor + 1;
       continue;
     }
@@ -687,7 +690,7 @@ function scriptParts(family: ScriptFamily, script: string): { code: string; stri
         cursor += length;
       }
       strings.push(text);
-      code += interpolates ? ` ${text} ` : ' "" ';
+      code += interpolates ? ` "" ${text} "" ` : ' "" ';
       index = cursor + delimiter.length;
       continue;
     }

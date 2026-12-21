@@ -275,6 +275,9 @@ test('a commit in the same call as git add is scanned with the staging replayed 
       'git restore --staged -sHEAD~1 -- tracked.js && git commit -m x',
       'sort clean.js -o tracked.js && git add tracked.js && git commit -m x',
       'uniq clean.js tracked.js && git add tracked.js && git commit -m x',
+      'cat clean.js | uniq - tracked.js && git add tracked.js && git commit -m x',
+      'sort clean.js --out=tracked.js && git add tracked.js && git commit -m x',
+      "git rm -q -- ':(top).gitignore' && git add . && git commit -m x",
     ]) {
       const result = await evaluate(command);
       assert.equal(result.decision, 'block', command);

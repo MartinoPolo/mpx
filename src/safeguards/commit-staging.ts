@@ -45,7 +45,8 @@ export interface CommitPlan {
 }
 
 // Ignore and attribute files decide what `git add` stages, so a step that touches one changes the replay's result.
-const GIT_CONTROL_FILE = /(?:^|[\\/])\.git(?:ignore|attributes|modules)?(?:$|[\\/])/iu;
+// A pathspec with magic (`:(top).gitignore`) can name one without a plain path.
+const GIT_CONTROL_FILE = /(?:^|[\\/):])\.git(?:ignore|attributes|modules)?(?:$|[\\/])|^:/iu;
 
 function commitStaging(args: readonly string[]): { all: boolean; pathspecs: string[]; unsupported?: string } {
   let all = false;
