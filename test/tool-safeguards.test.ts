@@ -355,6 +355,11 @@ test('heredoc commit messages are data, and the commit they carry is still scann
       'cat <<\'EOF\'x\nx\nEOF\'x\'\ngit add secret.js\nEOF\ngit commit -m x',
       'git commit -m x; (git commit>/dev/null -am y)',
       'git commit -m x; (g"it" co\'mmit\' -am y)',
+      'git commit -m x; (git >/dev/null commit -am y)',
+      'true; git "$(cat <<\'EOF\'\ncommit\nEOF\n)" -m x',
+      'cat <<\'EOF\' | bash\ngit commit -m x\nEOF',
+      'git commit -m $(cat <<\'EOF\'\nx -a\nEOF\n)',
+      'git add clean.js __mpx_here\'\'doc_input_0__ && git commit -F - <<\'EOF\'\nx\nEOF',
     ]) {
       const result = await evaluate(command);
       assert.equal(result.decision, 'block', command);

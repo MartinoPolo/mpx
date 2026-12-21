@@ -233,6 +233,7 @@ void test('applies forced-recursive cleanup policy to PowerShell and cmd arrange
       "pwsh -Command 'Remove-Item src -Force -Recurse'",
       "powershell -Command 'Remove-Item node_modules,src -Recurse -Force'",
       "powershell -Command 'Remove-Item -Rec -Fo src'",
+      "pwsh -Command 'Remove-Item \u2013Rec -Force src'",
       "powershell -Command 'Remove-Item -Pa src -Recurse:$true -Force'",
       "cmd /c 'rd /s /q src'",
       'cmd /c rd /s /q src',
@@ -715,6 +716,15 @@ void test('deletion through a junction or symbolic link is blocked and points to
       assert.match(result.diagnostics.join('\n'), /remove-link <path>/, command);
     }
     assert.deepEqual(await decisions([`rm -rf ${link}`, `remove-link ${link}`, `powershell -Command 'remove-link ${link}'`], cwd), ['allow', 'allow', 'allow']);
+    await mkdir(path.join(target, 'src'));
+    await mkdir(path.join(cwd, 'node_modules'));
+    symlinkSync(target, path.join(cwd, 'node_modules', 'link'), 'junction');
+    for (const command of ['rm -rf node_modules/link/src/*', 'rm -rf node_modules/link/src', "powershell -Command 'Remove-Item -Recurse -Force node_modules/link/src'"]) {
+      const result = await evaluateDangerousCommand(command, cwd);
+      assert.equal(result.decision, 'block', command);
+      assert.match(result.diagnostics.join('\n'), /follows a junction or symbolic link/, command);
+    }
+    assert.equal((await evaluateDangerousCommand('rm -rf node_modules/.cache', cwd)).decision, 'allow');
   });
 });
 

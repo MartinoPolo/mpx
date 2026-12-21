@@ -959,7 +959,8 @@ function removeItemTargets(words: readonly Word[]): { recursive: boolean; force:
   ]);
   for (let index = 1; index < words.length; index += 1) {
     const word = words[index];
-    const value = word?.value.toLowerCase() ?? '';
+    // PowerShell also reads an en dash, em dash or horizontal bar as a parameter's dash.
+    const value = word?.value.toLowerCase().replace(/^[\u2013\u2014\u2015]/u, '-') ?? '';
     if (powerShellParameter(value, 'recurse', 1)) recursive = true;
     else if (powerShellParameter(value, 'force', 2)) force = true;
     else if (powerShellParameter(value, 'path', 2) || powerShellParameter(value, 'literalpath', 1) || value === '-lp' || value === '-pspath') {
@@ -1217,9 +1218,14 @@ const LINK_REMOVAL = 'remove a junction or symbolic link with remove-link <path>
 const DELETION_ALTERNATIVE = `delete only generated/cache or temp paths, or ask the user to remove it; ${LINK_REMOVAL}`;
 const INLINE_DELETION_ALTERNATIVE = `run the deletion as a literal rm, Remove-Item or command so its target can be inspected, or ask the user; ${LINK_REMOVAL}`;
 
+function isLink(target: string): boolean {
+  try { return lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() === true; } catch { return false; }
+}
+
 /**
  * Windows PowerShell's recursive Remove-Item, and rm given a trailing separator, descend through a
- * junction or symbolic link and delete what its target holds.
+ * junction or symbolic link and delete what its target holds. A link inside a relative path, which the
+ * generated-path rules judge by name, leads the deletion into its target as well.
  */
 function deletionFollowsLink(kind: string, details: { recursive: boolean; targets: readonly Word[] }, cwd: string): Word | undefined {
   if (!details.recursive || (kind !== 'PowerShell ' && kind !== '')) return undefined;
@@ -1228,9 +1234,13 @@ function deletionFollowsLink(kind: string, details: { recursive: boolean; target
     const pattern = target.value.search(/[*?[]/u);
     // A glob expands to the children of its literal parent, which are inside the target when that parent is a link.
     const literal = pattern < 0 ? target.value : target.value.slice(0, Math.max(target.value.lastIndexOf('/', pattern), target.value.lastIndexOf('\\', pattern)) + 1);
-    if (literal === '' || (kind === '' && pattern < 0 && !/[\\/]\.?$/u.test(literal))) return false;
-    const resolved = resolvedTarget(literal, cwd).replace(/(?<=[^\\/:])[\\/]+\.?$/u, '');
-    try { return lstatSync(resolved, { throwIfNoEntry: false })?.isSymbolicLink() === true; } catch { return false; }
+    if (literal === '') return false;
+    // Without a trailing separator rm removes a link itself; with one, or through a glob, it enters the target.
+    const entersTarget = kind === 'PowerShell ' || pattern >= 0 || /[\\/]\.?$/u.test(literal);
+    if (entersTarget && isLink(resolvedTarget(literal, cwd).replace(/(?<=[^\\/:])[\\/]+\.?$/u, ''))) return true;
+    if (path.isAbsolute(literal) || path.win32.isAbsolute(literal) || /^\/[A-Za-z](?:\/|$)/u.test(literal)) return false;
+    const components = literal.split(/[\\/]+/u).filter(Boolean);
+    return components.slice(0, -1).some((_, index) => isLink(resolvedTarget(components.slice(0, index + 1).join('/'), cwd)));
   });
 }
 
