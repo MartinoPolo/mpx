@@ -194,7 +194,7 @@ function commandWords(segment: readonly ShellWord[]): PreparedCommand {
   let index = 0;
   while (segment[index] && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(segment[index]?.value ?? '')) index += 1;
   let words = segment.slice(index);
-  while (['command', 'exec', 'time'].includes(words[0]?.value ?? '')) words = words.slice(1);
+  while (['command', 'builtin', 'exec', 'time'].includes(words[0]?.value ?? '')) words = words.slice(1);
   if (words[0]?.value !== 'env') return { words };
 
   let envIndex = 1;

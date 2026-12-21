@@ -619,6 +619,7 @@ void test('a first cd into an existing directory sets the deletion directory eve
       `cd ${root}/missing; rm -rf output`,
       `ls; cd ${root}/child; rm -rf output`,
       `cd ${root}/child; cd ${elsewhere.replaceAll('\\', '/')}; rm -rf output`,
+      `cd ${root}/child && builtin cd ${elsewhere.replaceAll('\\', '/')} && rm -rf output`,
       `true && cd ${root}/child; rm -rf output`,
       `bash -c "cd ${root}/child; rm -rf output"`,
     ]) {
