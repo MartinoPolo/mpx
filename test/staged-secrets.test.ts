@@ -287,9 +287,22 @@ void test('a git error blocks the commit, names the error and shows no staged co
     const result = await scanStagedSecrets(cwd);
     assert.equal(result.decision, 'block');
     const diagnostics = result.diagnostics.join('\n');
-    assert.match(diagnostics, /^Blocked git commit: the staged-secret scan could not run because git failed \(.*\)\. Fix that git error, or run git commit as a plain command from inside the repository\.$/mu);
+    assert.match(diagnostics, /^Blocked git commit: the staged-secret scan could not run because git failed\. Fix the git error, or run git commit as a plain command from inside the repository\. Git error: \S/mu);
+    assert.ok(result.diagnostics.every(diagnostic => diagnostic.length <= 300));
     assert.doesNotMatch(diagnostics, /must not be shown/u);
   });
+});
+
+void test('a git error that echoes a token-like path does not show the token', async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'mpx-staged-secrets-'));
+  try {
+    const result = await scanStagedSecrets(path.join(cwd, githubToken));
+    assert.equal(result.decision, 'block');
+    assert.match(result.diagnostics.join('\n'), /Git error: .*\*\*\*/u);
+    assert.doesNotMatch(result.diagnostics.join('\n'), /ghp_/u);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 });
 
 void test('a directory outside any repository blocks as a git error', async () => {
