@@ -732,17 +732,25 @@ function isBroadTarget(value: string): boolean {
     /^[A-Za-z]:$/u.test(normalized) || /[*?\[]/u.test(value);
 }
 
-function beneathTemporaryRoot(resolved: string): boolean {
-  const normalize = (candidate: string): string => {
-    const result = path.resolve(candidate);
-    return process.platform === 'win32' ? result.toLowerCase() : result;
-  };
-  const target = normalize(resolved);
+function normalizedPath(candidate: string): string {
+  const result = path.resolve(candidate).replace(/[\\/]+$/u, '') || path.sep;
+  return process.platform === 'win32' ? result.toLowerCase() : result;
+}
+
+function temporaryRoots(): string[] {
   // MPX_TEMP and MPX_TEMP_EXTRA are the machine's declared disposable roots, so their children are as safe to delete as the system temp's.
   const systemTemp = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp') : undefined;
-  const roots = [tmpdir(), systemTemp, process.env.MPX_TEMP, ...(process.env.MPX_TEMP_EXTRA ?? '').split(path.delimiter)]
-    .filter((root): root is string => Boolean(root?.trim())).map(normalize);
-  return roots.some(root => target !== root && target.startsWith(`${root}${path.sep}`));
+  return [tmpdir(), systemTemp, process.env.MPX_TEMP, ...(process.env.MPX_TEMP_EXTRA ?? '').split(path.delimiter)]
+    .filter((root): root is string => Boolean(root?.trim())).map(normalizedPath);
+}
+
+function temporaryRoot(resolved: string): boolean {
+  return temporaryRoots().includes(normalizedPath(resolved));
+}
+
+function beneathTemporaryRoot(resolved: string): boolean {
+  const target = normalizedPath(resolved);
+  return temporaryRoots().some(root => target !== root && target.startsWith(`${root}${path.sep}`));
 }
 
 // Snapshot folders may hold committed baselines, so they are deletable only when git can restore every
@@ -775,21 +783,25 @@ function safeForcedDeletionTarget(target: Word, cwd: string): boolean {
     // A glob matches only inside its literal parent directory, so the parent decides.
     const literalPart = target.value.slice(0, target.value.search(/[*?[]/u));
     const parent = literalPart.slice(0, Math.max(literalPart.lastIndexOf('/'), literalPart.lastIndexOf('\\')) + 1) || '.';
+    // With a literal name prefix, a glob in a temp root matches only that root's children, which are each deletable.
+    if (literalPart !== parent && temporaryRoot(resolvedTarget(parent, cwd))) return safeForcedDeletionTarget({ value: literalPart, dynamic: false }, cwd);
     return !isBroadTarget(parent) || parent === '.' ? safeForcedDeletionTarget({ value: parent, dynamic: false }, cwd) : false;
   }
   if (isBroadTarget(target.value) && target.value.trim() !== '.') return false;
   const cwdComponents = pathComponents(cwd).map((component) => component.toLowerCase());
   if (!path.isAbsolute(target.value) && !path.win32.isAbsolute(target.value) && cwdComponents.some((component) => GENERATED_COMPONENTS.has(component) && !SCRATCH_COMPONENTS.has(component))) return true;
-  const native = /^\/([A-Za-z])(?:\/(.*))?$/u.exec(target.value);
-  const literal = native ? `${native[1]?.toUpperCase()}:/${native[2] ?? ''}` : target.value;
-  const resolved = path.isAbsolute(literal) || path.win32.isAbsolute(literal)
-    ? path.normalize(literal)
-    : path.resolve(cwd, literal);
+  const resolved = resolvedTarget(target.value, cwd);
   if (components.includes(GIT_RECOVERABLE_COMPONENT) && !components.includes('.git') && gitRecoverable(resolved)) return true;
   if (components.some((component) => PROTECTED_DELETE_COMPONENTS.has(component) && !WORKTREE_CONTAINER_COMPONENTS.has(component))) return false;
   if (orphanedWorktreeLeftover(resolved)) return true;
   if (components.some((component) => WORKTREE_CONTAINER_COMPONENTS.has(component))) return false;
   return beneathTemporaryRoot(resolved);
+}
+
+function resolvedTarget(value: string, cwd: string): string {
+  const native = /^\/([A-Za-z])(?:\/(.*))?$/u.exec(value);
+  const literal = native ? `${native[1]?.toUpperCase()}:/${native[2] ?? ''}` : value;
+  return path.isAbsolute(literal) || path.win32.isAbsolute(literal) ? path.normalize(literal) : path.resolve(cwd, literal);
 }
 
 function mayContainGitEntry(directory: string): boolean {
