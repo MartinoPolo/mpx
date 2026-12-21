@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, type Dirent } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync, type Dirent } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -991,7 +991,53 @@ function unsafeForcedDeletion(
 ): string | undefined {
   if (!details.recursive || !details.force) return undefined;
   if (details.targets.length === 0) return '';
-  return details.targets.find((target) => !safeForcedDeletionTarget(target, cwd))?.value;
+  return details.targets.find((target) => !safeForcedDeletionTarget(target, cwd) || !target.dynamic && reachesUnsafeThroughLink(target.value, cwd))?.value;
+}
+
+const LINK_EXPANSION_DEPTH = 3;
+const LINK_EXPANSION_MATCHES = 500;
+
+/** A matcher for one glob path component, or undefined when it is too complex to expand safely. */
+function globComponent(pattern: string): RegExp | undefined {
+  const collapsed = pattern.replace(/\*+/gu, '*');
+  if ((collapsed.match(/\*/gu)?.length ?? 0) > 4) return undefined;
+  const source = collapsed.replace(/[.+^${}()|\\]/gu, '\\$&').replaceAll('*', '.*').replaceAll('?', '.').replaceAll('[!', '[^');
+  try { return new RegExp(`^${source}$`, process.platform === 'win32' ? 'iu' : 'u'); } catch { return undefined; }
+}
+
+/**
+ * Whether a deletion path, judged safe by its name, reaches an unsafe real location through a junction
+ * or symbolic link in one of its directories, including one a wildcard directory expands to. A link that
+ * is the last component is the deletion's own target, which `deletionFollowsLink` judges.
+ */
+function reachesUnsafeThroughLink(value: string, cwd: string, depth = 0): boolean {
+  const resolved = resolvedTarget(value, cwd);
+  const root = path.parse(resolved).root;
+  const components = resolved.slice(root.length).split(/[\\/]+/u).filter(Boolean);
+  let current = root;
+  for (const [index, component] of components.entries()) {
+    const rest = components.slice(index + 1);
+    if (rest.length === 0) return false;
+    if (/[*?[]/u.test(component)) {
+      if (depth >= LINK_EXPANSION_DEPTH) return true;
+      let entries: string[];
+      try { entries = readdirSync(current); } catch { return false; }
+      const matcher = globComponent(component);
+      if (!matcher) return true;
+      const matches = entries.filter(entry => matcher.test(entry));
+      if (matches.length > LINK_EXPANSION_MATCHES) return true;
+      return matches.some(match => reachesUnsafeThroughLink(path.join(current, match, ...rest), cwd, depth + 1));
+    }
+    const next = path.join(current, component);
+    if (isLink(next)) {
+      let real: string;
+      try { real = realpathSync.native(next); } catch { return true; }
+      const realTarget = path.join(real, ...rest);
+      return depth >= LINK_EXPANSION_DEPTH || !safeForcedDeletionTarget({ value: realTarget, dynamic: false }, cwd) || reachesUnsafeThroughLink(realTarget, cwd, depth + 1);
+    }
+    current = next;
+  }
+  return false;
 }
 
 function branchName(refspec: string): string | undefined {
@@ -1224,8 +1270,7 @@ function isLink(target: string): boolean {
 
 /**
  * Windows PowerShell's recursive Remove-Item, and rm given a trailing separator, descend through a
- * junction or symbolic link and delete what its target holds. A link inside a relative path, which the
- * generated-path rules judge by name, leads the deletion into its target as well.
+ * junction or symbolic link and delete what its target holds.
  */
 function deletionFollowsLink(kind: string, details: { recursive: boolean; targets: readonly Word[] }, cwd: string): Word | undefined {
   if (!details.recursive || (kind !== 'PowerShell ' && kind !== '')) return undefined;
@@ -1237,10 +1282,7 @@ function deletionFollowsLink(kind: string, details: { recursive: boolean; target
     if (literal === '') return false;
     // Without a trailing separator rm removes a link itself; with one, or through a glob, it enters the target.
     const entersTarget = kind === 'PowerShell ' || pattern >= 0 || /[\\/]\.?$/u.test(literal);
-    if (entersTarget && isLink(resolvedTarget(literal, cwd).replace(/(?<=[^\\/:])[\\/]+\.?$/u, ''))) return true;
-    if (path.isAbsolute(literal) || path.win32.isAbsolute(literal) || /^\/[A-Za-z](?:\/|$)/u.test(literal)) return false;
-    const components = literal.split(/[\\/]+/u).filter(Boolean);
-    return components.slice(0, -1).some((_, index) => isLink(resolvedTarget(components.slice(0, index + 1).join('/'), cwd)));
+    return entersTarget && isLink(resolvedTarget(literal, cwd).replace(/(?<=[^\\/:])[\\/]+\.?$/u, ''));
   });
 }
 

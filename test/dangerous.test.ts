@@ -716,15 +716,31 @@ void test('deletion through a junction or symbolic link is blocked and points to
       assert.match(result.diagnostics.join('\n'), /remove-link <path>/, command);
     }
     assert.deepEqual(await decisions([`rm -rf ${link}`, `remove-link ${link}`, `powershell -Command 'remove-link ${link}'`], cwd), ['allow', 'allow', 'allow']);
-    await mkdir(path.join(target, 'src'));
+    // `target` is itself a generated-directory name, so the linked-to folder needs a neutral one.
+    const outside = path.join(cwd, 'outside');
+    await mkdir(path.join(outside, 'src'), { recursive: true });
     await mkdir(path.join(cwd, 'node_modules'));
-    symlinkSync(target, path.join(cwd, 'node_modules', 'link'), 'junction');
-    for (const command of ['rm -rf node_modules/link/src/*', 'rm -rf node_modules/link/src', "powershell -Command 'Remove-Item -Recurse -Force node_modules/link/src'"]) {
+    symlinkSync(outside, path.join(cwd, 'node_modules', 'link'), 'junction');
+    const absolute = cwd.replaceAll('\\', '/');
+    for (const command of [
+      'rm -rf node_modules/link/src/*',
+      'rm -rf node_modules/link/src',
+      "powershell -Command 'Remove-Item -Recurse -Force node_modules/link/src'",
+      `rm -rf ${absolute}/node_modules/link/src`,
+      'rm -rf node_modules/*/src',
+      'rm -rf node_modules/l?nk/src/*',
+    ]) {
       const result = await evaluateDangerousCommand(command, cwd);
       assert.equal(result.decision, 'block', command);
-      assert.match(result.diagnostics.join('\n'), /follows a junction or symbolic link/, command);
+      assert.match(result.diagnostics.join('\n'), /forced recursive deletion is outside generated/, command);
     }
-    assert.equal((await evaluateDangerousCommand('rm -rf node_modules/.cache', cwd)).decision, 'allow');
+    await mkdir(path.join(cwd, 'node_modules', '.pnpm', 'package', 'cache'), { recursive: true });
+    symlinkSync(path.join(cwd, 'node_modules', '.pnpm', 'package'), path.join(cwd, 'node_modules', 'package'), 'junction');
+    // A link into generated content passes; a glob it cannot expand, or one inside a link, fails closed.
+    assert.deepEqual(
+      await decisions(['rm -rf node_modules/.cache', 'rm -rf node_modules/package/cache', 'rm -rf node_modules/*/cache', 'rm -rf node_modules/a[/src', 'rm -rf node_modules/package/*'], cwd),
+      ['allow', 'allow', 'allow', 'block', 'block'],
+    );
   });
 });
 
