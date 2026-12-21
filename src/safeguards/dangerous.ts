@@ -766,12 +766,14 @@ function cmdDeletion(words: readonly Word[]): { recursive: boolean; force: boole
   return { recursive, force, targets };
 }
 
+/** The first target a forced recursive deletion may not remove, `''` when it names none, or undefined when it is safe. */
 function unsafeForcedDeletion(
   details: { recursive: boolean; force: boolean; targets: readonly Word[] },
   cwd: string,
-): boolean {
-  return details.recursive && details.force &&
-    (details.targets.length === 0 || details.targets.some((target) => !safeForcedDeletionTarget(target, cwd)));
+): string | undefined {
+  if (!details.recursive || !details.force) return undefined;
+  if (details.targets.length === 0) return '';
+  return details.targets.find((target) => !safeForcedDeletionTarget(target, cwd))?.value;
 }
 
 function branchName(refspec: string): string | undefined {
@@ -1120,7 +1122,8 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
     if (words.length === 0) continue;
     if (dialect === 'powershell' && words[0]?.dynamic && words[0] === segment.words[0] && !invoked.has(words[0]) && powerShellValueExpression(segment)) continue;
     if (words[0]?.dynamic || (dialect === 'powershell' && words[0]?.value === '.' && words[1]?.dynamic)) {
-      blocks.push(block('the executable is dynamic and cannot be inspected; call it by its literal name or path'));
+      const shown = (words[0]?.value === '.' ? words[1] : words[0])?.value.replaceAll(SUBSTITUTION_PLACEHOLDER, '$(...)').slice(0, 60) ?? '';
+      blocks.push(block(`the executable is dynamic and cannot be inspected (${shown}); call it by its literal name or path`));
       continue;
     }
     const name = executableName(words[0]?.value ?? '');
@@ -1149,12 +1152,13 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
       continue;
     }
 
-    if (name === 'rm' && unsafeForcedDeletion(rmTargets(words), deletionCwd)) {
-      blocks.push(block(`forced recursive deletion is outside generated/cache or scratch/temp roots; ${DELETION_ALTERNATIVE}`));
-    } else if (name === 'remove-item' && unsafeForcedDeletion(removeItemTargets(words), deletionCwd)) {
-      blocks.push(block(`PowerShell forced recursive deletion is outside generated/cache or scratch/temp roots; ${DELETION_ALTERNATIVE}`));
-    } else if (['rmdir', 'rd', 'del', 'erase'].includes(name) && unsafeForcedDeletion(cmdDeletion(words), deletionCwd)) {
-      blocks.push(block(`Windows forced recursive deletion is outside generated/cache or scratch/temp roots; ${DELETION_ALTERNATIVE}`));
+    const deletion = name === 'rm' ? { kind: '', details: rmTargets(words) }
+      : name === 'remove-item' ? { kind: 'PowerShell ', details: removeItemTargets(words) }
+        : ['rmdir', 'rd', 'del', 'erase'].includes(name) ? { kind: 'Windows ', details: cmdDeletion(words) } : undefined;
+    const unsafeTarget = deletion && unsafeForcedDeletion(deletion.details, deletionCwd);
+    if (deletion && unsafeTarget !== undefined) {
+      const shown = unsafeTarget === '' ? '' : ` (${unsafeTarget.replaceAll(SUBSTITUTION_PLACEHOLDER, '$(...)').slice(0, 120)})`;
+      blocks.push(block(`${deletion.kind}forced recursive deletion is outside generated/cache or scratch/temp roots${shown}; ${DELETION_ALTERNATIVE}`));
     }
 
     if (name === 'git') {
