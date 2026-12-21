@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const TRUSTED_GIT_CWD = path.dirname(fileURLToPath(import.meta.url));
 import type { PolicyResult } from './contracts.js';
-import { existingDirectoryChange, inspectStaticShell } from './shell.js';
+import { existingDirectoryChange, inspectStaticShell, readHeredocBody } from './shell.js';
 
 interface Word {
   readonly value: string;
@@ -376,6 +376,9 @@ interface Heredoc {
 }
 
 const HEREDOC_PLACEHOLDER = /^<<__mpx_heredoc_(\d+)__$/u;
+// `$(`, a simple command on the same line, then a heredoc that ends the line: `$(cat <<'EOF'`.
+// A `#` could start a comment that hides the operator, so it never matches.
+const QUOTED_SUBSTITUTION_HEREDOC = /^\$\(([^\n'"()`$\\<>;&|#]*)<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"\\])+)[ \t]*\r?\n/u;
 
 /** Moves heredoc bodies out of the command text, leaving a placeholder word where each one is redirected. */
 function separateHeredocs(command: string, heredocs: Heredoc[]): string {
@@ -395,6 +398,18 @@ function separateHeredocs(command: string, heredocs: Heredoc[]): string {
       continue;
     }
     if (quote === '"') {
+      // `$(` starts a command even inside double quotes, so `-m "$(cat <<'EOF' ... EOF)"` reads a heredoc
+      // whose body, apostrophes included, is data rather than quoting.
+      const substitution = character === '$' ? QUOTED_SUBSTITUTION_HEREDOC.exec(command.slice(index)) : null;
+      const delimiterWord = substitution?.[3] ?? '';
+      const delimiter = delimiterWord.replace(/\\(.)|['"]/gu, '$1');
+      const body = substitution && /^[A-Za-z_]/u.test(delimiter) ? readHeredocBody(command, index + substitution[0].length, delimiter, substitution[2] === '-') : undefined;
+      if (substitution && body?.closed) {
+        output += `$(${substitution[1]} <<__mpx_heredoc_${heredocs.length}__ \n`;
+        heredocs.push({ body: body.text, literal: /['\\]/u.test(delimiterWord) });
+        index = body.end - 1;
+        continue;
+      }
       if (character === '"') quote = undefined;
       output += character;
       continue;
@@ -414,16 +429,9 @@ function separateHeredocs(command: string, heredocs: Heredoc[]): string {
       output += character;
       let cursor = index + 1;
       for (const heredoc of pending) {
-        const lines: string[] = [];
-        while (cursor < command.length) {
-          const end = command.indexOf('\n', cursor);
-          const lineEnd = end < 0 ? command.length : end;
-          const line = command.slice(cursor, lineEnd).replace(/\r$/u, '');
-          cursor = lineEnd + 1;
-          if ((heredoc.stripTabs ? line.replace(/^\t+/u, '') : line) === heredoc.delimiter) break;
-          lines.push(line);
-        }
-        heredocs[heredoc.index] = { body: lines.join('\n'), literal: heredoc.literal };
+        const body = readHeredocBody(command, cursor, heredoc.delimiter, heredoc.stripTabs);
+        cursor = body.end;
+        heredocs[heredoc.index] = { body: body.text, literal: heredoc.literal };
       }
       pending.length = 0;
       index = cursor - 1;
@@ -933,6 +941,12 @@ function rmTargets(words: readonly Word[]): { recursive: boolean; force: boolean
   return { recursive, force, targets };
 }
 
+/** PowerShell accepts any unambiguous prefix of a parameter name, and `-Name:value` for switches. */
+function powerShellParameter(option: string, name: string, shortest: number): boolean {
+  const given = option.split(':')[0]?.slice(1) ?? '';
+  return option.startsWith('-') && given.length >= shortest && name.startsWith(given);
+}
+
 function removeItemTargets(words: readonly Word[]): { recursive: boolean; force: boolean; targets: Word[] } {
   let recursive = false;
   let force = false;
@@ -945,10 +959,11 @@ function removeItemTargets(words: readonly Word[]): { recursive: boolean; force:
   ]);
   for (let index = 1; index < words.length; index += 1) {
     const word = words[index];
-    const value = word?.value.toLowerCase() ?? '';
-    if (value === '-recurse' || value === '-r') recursive = true;
-    else if (value === '-force' || value === '-fo') force = true;
-    else if (value === '-path' || value === '-literalpath') {
+    // PowerShell also reads an en dash, em dash or horizontal bar as a parameter's dash.
+    const value = word?.value.toLowerCase().replace(/^[\u2013\u2014\u2015]/u, '-') ?? '';
+    if (powerShellParameter(value, 'recurse', 1)) recursive = true;
+    else if (powerShellParameter(value, 'force', 2)) force = true;
+    else if (powerShellParameter(value, 'path', 2) || powerShellParameter(value, 'literalpath', 1) || value === '-lp' || value === '-pspath') {
       if (words[index + 1]) targets.push(words[++index] as Word);
     } else if (optionsWithValues.has(value)) index += 1;
     else if (!value.startsWith('-') && word) targets.push(word);
@@ -1199,8 +1214,35 @@ function block(reason: string): string {
   return `Blocked dangerous command: ${reason}.`;
 }
 
-const DELETION_ALTERNATIVE = 'delete only generated/cache or temp paths, or ask the user to remove it';
-const INLINE_DELETION_ALTERNATIVE = 'run the deletion as a literal rm, Remove-Item or command so its target can be inspected, or ask the user';
+const LINK_REMOVAL = 'remove a junction or symbolic link with remove-link <path>, which never touches its target';
+const DELETION_ALTERNATIVE = `delete only generated/cache or temp paths, or ask the user to remove it; ${LINK_REMOVAL}`;
+const INLINE_DELETION_ALTERNATIVE = `run the deletion as a literal rm, Remove-Item or command so its target can be inspected, or ask the user; ${LINK_REMOVAL}`;
+
+function isLink(target: string): boolean {
+  try { return lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() === true; } catch { return false; }
+}
+
+/**
+ * Windows PowerShell's recursive Remove-Item, and rm given a trailing separator, descend through a
+ * junction or symbolic link and delete what its target holds. A link inside a relative path, which the
+ * generated-path rules judge by name, leads the deletion into its target as well.
+ */
+function deletionFollowsLink(kind: string, details: { recursive: boolean; targets: readonly Word[] }, cwd: string): Word | undefined {
+  if (!details.recursive || (kind !== 'PowerShell ' && kind !== '')) return undefined;
+  return details.targets.find(target => {
+    if (target.dynamic) return false;
+    const pattern = target.value.search(/[*?[]/u);
+    // A glob expands to the children of its literal parent, which are inside the target when that parent is a link.
+    const literal = pattern < 0 ? target.value : target.value.slice(0, Math.max(target.value.lastIndexOf('/', pattern), target.value.lastIndexOf('\\', pattern)) + 1);
+    if (literal === '') return false;
+    // Without a trailing separator rm removes a link itself; with one, or through a glob, it enters the target.
+    const entersTarget = kind === 'PowerShell ' || pattern >= 0 || /[\\/]\.?$/u.test(literal);
+    if (entersTarget && isLink(resolvedTarget(literal, cwd).replace(/(?<=[^\\/:])[\\/]+\.?$/u, ''))) return true;
+    if (path.isAbsolute(literal) || path.win32.isAbsolute(literal) || /^\/[A-Za-z](?:\/|$)/u.test(literal)) return false;
+    const components = literal.split(/[\\/]+/u).filter(Boolean);
+    return components.slice(0, -1).some((_, index) => isLink(resolvedTarget(components.slice(0, index + 1).join('/'), cwd)));
+  });
+}
 
 async function inspectSubstitutions(inner: readonly string[], cwd: string, depth: number, blocks: string[], dialect: ShellDialect, heredocs: Heredoc[]): Promise<void> {
   for (const command of inner) {
@@ -1280,7 +1322,10 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
   const unquoted = commandText.replace(/(['"])(?:\\.|(?!\1)[^\\])*\1/gu, '');
   if (/:\s*\(\s*\)\s*\{[^}]*:\s*\|\s*:[^}]*\}/u.test(unquoted)) blocks.push(block('fork bomb; run a bounded command instead'));
   const memberHazard = dialect === 'powershell' ? powerShellHazard(outer) : undefined;
-  if (memberHazard) blocks.push(block(`PowerShell ${memberHazard.replace(/\s+/gu, ' ')} can delete data or start processes; use a literal cmdlet such as Remove-Item, or write a script file`));
+  if (memberHazard) {
+    const alternative = /delete/iu.test(memberHazard) ? `${LINK_REMOVAL}; otherwise use a literal cmdlet such as Remove-Item` : 'use a literal cmdlet such as Remove-Item';
+    blocks.push(block(`PowerShell ${memberHazard.replace(/\s+/gu, ' ')} can delete data or start processes; ${alternative}, or write a script file`));
+  }
   if (/SetEnvironmentVariable\s*\(\s*(['"]?)PATH\1\s*[,)]/iu.test(commandText)) blocks.push(block('persistent Windows PATH mutation via PowerShell; change $env:PATH for the session only or ask the user'));
   if (/>\s*(?:\/dev\/(?:sd[a-z]\d*|nvme\d+n\d+(?:p\d+)?|mmcblk\d+(?:p\d+)?)|\\\\\.\\PhysicalDrive\d+)/iu.test(unquoted)) {
     blocks.push(block('a redirect targets a raw device; redirect to a file instead'));
@@ -1384,6 +1429,8 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
       const shown = unsafeTarget === '' ? '' : ` (${unsafeTarget.replaceAll(SUBSTITUTION_PLACEHOLDER, '$(...)').slice(0, 120)})`;
       blocks.push(block(`${deletion.kind}forced recursive deletion is outside generated/cache or scratch/temp roots${shown}; ${DELETION_ALTERNATIVE}`));
     }
+    const followedLink = deletion && deletionFollowsLink(deletion.kind, deletion.details, deletionCwd);
+    if (followedLink) blocks.push(block(`${deletion.kind}recursive deletion of ${followedLink.value.slice(0, 120)} follows a junction or symbolic link into its target; ${LINK_REMOVAL}`));
 
     if (name === 'git') {
       const git = parseGit(words, effectiveCwd ?? cwd);

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { symlinkSync } from 'node:fs';
 import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -231,6 +232,9 @@ void test('applies forced-recursive cleanup policy to PowerShell and cmd arrange
     for (const command of [
       "pwsh -Command 'Remove-Item src -Force -Recurse'",
       "powershell -Command 'Remove-Item node_modules,src -Recurse -Force'",
+      "powershell -Command 'Remove-Item -Rec -Fo src'",
+      "pwsh -Command 'Remove-Item \u2013Rec -Force src'",
+      "powershell -Command 'Remove-Item -Pa src -Recurse:$true -Force'",
       "cmd /c 'rd /s /q src'",
       'cmd /c rd /s /q src',
       "cmd /c 'del src\\* /q /f /s'",
@@ -597,6 +601,8 @@ void test('treats quoted heredoc bodies as data unless an interpreter or shell r
       'python - <<EOF\nprint("$HOME")\nEOF',
       "x=$(cat <<'EOF'\nit's a `body`\nEOF\n)",
       "git commit -F - <<'EOF'\nfeat: it's `done`\nEOF",
+      "git commit -m \"$(cat <<'EOF'\nfeat: it's \"done\"\n\nrm -rf src\nEOF\n)\"",
+      "git commit -m \"$(cat <<-EOF\n\tfeat: don't expand\n\tEOF\n)\" && git log -1",
       'cat > out.txt <<EOF\nhead $(git rev-parse HEAD) isn\'t quoted\nEOF',
       "echo $((1<<2))",
     ]) {
@@ -614,6 +620,9 @@ void test('treats quoted heredoc bodies as data unless an interpreter or shell r
       ['cat > out.txt <<EOF\nnow $(rm -rf src)\nEOF', /forced recursive deletion/],
       ["cat > out.txt <<EOF\nit's '$(rm -rf src)'\nEOF", /forced recursive deletion/],
       ["cat > notes.md <<'EOF'\ntext\nEOF\nrm -rf src", /forced recursive deletion/],
+      ['git commit -m "$(cat <<EOF\nfeat: $(rm -rf src)\nEOF\n)"', /forced recursive deletion/],
+      ["echo \"$(bash <<'EOF'\nrm -rf src\nEOF\n)\"", /forced recursive deletion/],
+      ["echo \"$(cat <<'EOF'\nit's\nEOF\n) $(rm -rf src)\"", /forced recursive deletion/],
     ] as const) {
       const result = await evaluateDangerousCommand(command, cwd);
       assert.equal(result.decision, 'block', command);
@@ -685,5 +694,43 @@ void test('a first cd into an existing directory sets the deletion directory eve
     ]) {
       assert.equal((await evaluateDangerousCommand(command, elsewhere)).decision, 'block', command);
     }
+  });
+});
+
+void test('deletion through a junction or symbolic link is blocked and points to remove-link', async () => {
+  await temporary(async cwd => {
+    const target = path.join(cwd, 'target');
+    const link = path.join(cwd, 'link').replaceAll('\\', '/');
+    await mkdir(target);
+    symlinkSync(target, link, 'junction');
+    for (const command of [
+      `powershell -Command 'Remove-Item -Recurse -Force ${link}'`,
+      `rm -rf ${link}/`,
+      `powershell -Command '[IO.Directory]::Delete("${link}", $false)'`,
+      `powershell -Command '(Get-Item ${link}).Delete()'`,
+      `rm -rf ${link}/*`,
+      `powershell -Command 'Remove-Item -Rec ${link}'`,
+    ]) {
+      const result = await evaluateDangerousCommand(command, cwd);
+      assert.equal(result.decision, 'block', command);
+      assert.match(result.diagnostics.join('\n'), /remove-link <path>/, command);
+    }
+    assert.deepEqual(await decisions([`rm -rf ${link}`, `remove-link ${link}`, `powershell -Command 'remove-link ${link}'`], cwd), ['allow', 'allow', 'allow']);
+    await mkdir(path.join(target, 'src'));
+    await mkdir(path.join(cwd, 'node_modules'));
+    symlinkSync(target, path.join(cwd, 'node_modules', 'link'), 'junction');
+    for (const command of ['rm -rf node_modules/link/src/*', 'rm -rf node_modules/link/src', "powershell -Command 'Remove-Item -Recurse -Force node_modules/link/src'"]) {
+      const result = await evaluateDangerousCommand(command, cwd);
+      assert.equal(result.decision, 'block', command);
+      assert.match(result.diagnostics.join('\n'), /follows a junction or symbolic link/, command);
+    }
+    assert.equal((await evaluateDangerousCommand('rm -rf node_modules/.cache', cwd)).decision, 'allow');
+  });
+});
+
+void test('a heredoc operator after a comment inside a quoted substitution is not trusted as data', async () => {
+  await temporary(async cwd => {
+    const result = await evaluateDangerousCommand('echo "$(true # <<\'true\'\nrm -rf src\ntrue\n)"', cwd);
+    assert.equal(result.decision, 'block');
   });
 });
