@@ -10,6 +10,8 @@ const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_MAX_BYTES = 8 * 1024 * 1024;
 const MAX_DIAGNOSTICS = 24;
 const MAX_DIAGNOSTIC_LENGTH = 300;
+const MAX_GIT_ERROR_BYTES = 4 * 1024;
+const MAX_GIT_ERROR_LENGTH = 160;
 
 type Severity = 'warn' | 'block';
 type FindingType =
@@ -248,7 +250,18 @@ class StagedDiffParser {
   }
 }
 
-function resultFrom(parser: StagedDiffParser, infrastructure: readonly string[] = []): PolicyResult {
+/** A failed git run, which blocks; size and time limits only make a scan incomplete. */
+interface GitFailure {
+  readonly message: string | undefined;
+}
+
+/** The first line git wrote to standard error, without control characters or URL credentials. */
+function gitErrorLine(standardError: string): string | undefined {
+  const line = standardError.split(/\r?\n/u).map(text => text.replace(/\p{Cc}/gu, '').trim()).find(Boolean);
+  return line?.replace(/(\w+:\/\/)[^\s/@]+@/gu, '$1***@').slice(0, MAX_GIT_ERROR_LENGTH);
+}
+
+function resultFrom(parser: StagedDiffParser, infrastructure: readonly string[] = [], gitFailure?: GitFailure): PolicyResult {
   const findingDiagnostic = (finding: Finding): string => {
     const prefix = finding.severity === 'block' ? 'Blocked' : 'Warning:';
     return `${prefix} staged ${finding.type} in ${finding.path}.`;
@@ -263,8 +276,11 @@ function resultFrom(parser: StagedDiffParser, infrastructure: readonly string[] 
   if (parser.unreadable) incomplete.add('diff was unreadable');
   if (parser.malformed) incomplete.add('diff was malformed');
   const failures = [...incomplete].map((reason) => `Staged-secret scan incomplete: ${reason}.`);
+  const gitFailures = gitFailure
+    ? [`Blocked git commit: the staged-secret scan could not run because git failed${gitFailure.message ? ` (${gitFailure.message})` : ''}. Fix that git error, or run git commit as a plain command from inside the repository.`]
+    : [];
 
-  const ordered = [...new Set([...blocking, ...failures, ...warnings])];
+  const ordered = [...new Set([...blocking, ...gitFailures, ...failures, ...warnings])];
   const diagnostics = ordered.length <= MAX_DIAGNOSTICS
     ? ordered
     : [
@@ -272,7 +288,7 @@ function resultFrom(parser: StagedDiffParser, infrastructure: readonly string[] 
         `${ordered.length - (MAX_DIAGNOSTICS - 1)} additional diagnostics omitted.`,
       ];
   const bounded = diagnostics.map((diagnostic) => diagnostic.slice(0, MAX_DIAGNOSTIC_LENGTH));
-  if (blocking.length > 0) return { decision: 'block', diagnostics: bounded };
+  if (blocking.length > 0 || gitFailure) return { decision: 'block', diagnostics: bounded };
   if (warnings.length > 0 || incomplete.size > 0) return { decision: 'warn', diagnostics: bounded };
   return { decision: 'allow', diagnostics: [] };
 }
@@ -322,27 +338,34 @@ export async function scanStagedSecrets(
           env: { ...process.env, GIT_DIFF_OPTS: '', ...(options.indexFile ? { GIT_INDEX_FILE: options.indexFile } : {}) },
           shell: false,
           windowsHide: true,
-          stdio: ['ignore', 'pipe', 'ignore'],
+          stdio: ['ignore', 'pipe', 'pipe'],
         },
       );
     } catch {
-      resolve(resultFrom(parser, ['Git process failed']));
+      resolve(resultFrom(parser, [], { message: undefined }));
       return;
     }
+
+    let standardError = '';
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (text: string) => {
+      if (standardError.length < MAX_GIT_ERROR_BYTES) standardError += text.slice(0, MAX_GIT_ERROR_BYTES - standardError.length);
+    });
+    child.stderr?.on('error', () => undefined);
 
     let bytes = 0;
     let settled = false;
     let stoppingReason: string | undefined;
     let timer: NodeJS.Timeout | undefined;
     let killFallback: NodeJS.Timeout | undefined;
-    const complete = (reason?: string): void => {
+    const complete = (reason?: string, gitFailed = false): void => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
       if (killFallback) clearTimeout(killFallback);
       parser.feed(decoder.end());
       parser.finish();
-      resolve(resultFrom(parser, reason ? [reason] : []));
+      resolve(resultFrom(parser, reason ? [reason] : [], gitFailed ? { message: gitErrorLine(standardError) } : undefined));
     };
     const stop = (reason: string): void => {
       if (settled || stoppingReason) return;
@@ -350,6 +373,7 @@ export async function scanStagedSecrets(
       if (timer) clearTimeout(timer);
       child.stdout?.removeAllListeners('data');
       child.stdout?.destroy();
+      child.stderr?.destroy();
       child.kill();
       // Normally `close` follows immediately. Preserve a hard sub-five-second return budget
       // even if an unusual platform process cannot report closure after termination.
@@ -365,10 +389,8 @@ export async function scanStagedSecrets(
       if (bytes > maxBytes) stop('diff exceeded the size limit');
     });
     child.stdout?.on('error', () => stop('diff was unreadable'));
-    child.once('error', () => complete(stoppingReason ?? 'Git process failed'));
-    child.once('close', (code) =>
-      complete(stoppingReason ?? (code === 0 ? undefined : 'Git process failed')),
-    );
+    child.once('error', () => complete(stoppingReason, !stoppingReason));
+    child.once('close', (code) => complete(stoppingReason, !stoppingReason && code !== 0));
 
     const remainingTime = Math.max(0, timeoutMs - (Date.now() - started));
     if (remainingTime === 0) {

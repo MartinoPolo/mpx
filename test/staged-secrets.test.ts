@@ -213,10 +213,12 @@ void test('timeout and oversized scans visibly warn and allow when no finding ex
     async (cwd) => {
       const timedOut = await scanStagedSecrets(cwd, { timeoutMs: 0 });
       assert.equal(timedOut.decision, 'warn');
+      assert.doesNotMatch(timedOut.diagnostics.join('\n'), /git failed/u);
       assert.match(timedOut.diagnostics.join('\n'), /incomplete.*timed out/i);
 
       const oversized = await scanStagedSecrets(cwd, { maxBytes: 128 });
       assert.equal(oversized.decision, 'warn');
+      assert.doesNotMatch(oversized.diagnostics.join('\n'), /git failed/u);
       assert.match(oversized.diagnostics.join('\n'), /incomplete.*size limit/i);
     },
   );
@@ -272,7 +274,30 @@ void test('a finding emitted before a real Git object failure still blocks', asy
     const result = await scanStagedSecrets(cwd);
     assert.equal(result.decision, 'block');
     assert.match(result.diagnostics.join('\n'), /GitHub token.*a-secret\.txt/i);
-    assert.match(result.diagnostics.join('\n'), /incomplete.*Git process failed/i);
+    assert.match(result.diagnostics.join('\n'), /scan could not run because git failed/i);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+void test('a git error blocks the commit, names the error and shows no staged content', async () => {
+  await inRepository({ 'unreadable.txt': 'staged content that must not be shown\n' }, async (cwd) => {
+    const object = git(cwd, 'hash-object', 'unreadable.txt');
+    await unlink(path.join(cwd, '.git', 'objects', object.slice(0, 2), object.slice(2)));
+    const result = await scanStagedSecrets(cwd);
+    assert.equal(result.decision, 'block');
+    const diagnostics = result.diagnostics.join('\n');
+    assert.match(diagnostics, /^Blocked git commit: the staged-secret scan could not run because git failed \(.*\)\. Fix that git error, or run git commit as a plain command from inside the repository\.$/mu);
+    assert.doesNotMatch(diagnostics, /must not be shown/u);
+  });
+});
+
+void test('a directory outside any repository blocks as a git error', async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'mpx-staged-secrets-'));
+  try {
+    const result = await scanStagedSecrets(path.join(cwd, 'missing'));
+    assert.equal(result.decision, 'block');
+    assert.match(result.diagnostics.join('\n'), /could not run because git failed/u);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

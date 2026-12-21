@@ -168,10 +168,11 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
 - **Enforce the actual package manager independently of MPX configuration.** Resolve command
   directories statically; warn on ambiguous transitions rather than apply a potentially wrong manager.
 - **Scan staged additions for high-confidence secrets.** Confirmed findings block even with
-  `--no-verify`; a scan that fails or exceeds its limits warns and permits without claiming a clean
-  result, but a commit whose repository cannot be resolved blocks. A commit after literal `git add`
-  in the same call is scanned on a copy of the index with that staging replayed, and on the current
-  index, since the add can be skipped. Steps that add no content may also precede it; any other
+  `--no-verify`. A scan that exceeds its size or time limit warns and permits without claiming a
+  clean result, since large legitimate commits hit those limits; a git error during the scan, or a
+  commit whose repository cannot be resolved, blocks and names the cause, since it is fixable. A
+  commit after literal `git add` in the same call is scanned on a copy of the index with that
+  staging replayed, and on the current index, since the add can be skipped. Steps that add no content may also precede it; any other
   change blocks, because its result cannot be known in advance. Literal heredocs are data, so a
   heredoc message keeps a commit scannable, unless `cat` or `echo` pipes them into anything but
   `git commit`; a commit the shell parser cannot reach, such as one in a loop, group, wrapper or
