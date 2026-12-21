@@ -315,7 +315,8 @@ function inspect(input: string, initialCwd: string | undefined, depth: number, t
         if (pendingRedirection !== '<' && !duplicatesDescriptor && (token.dynamic || token.value !== '/dev/null')) writesFile = true;
         // A device such as /dev/stdout or /proc/self/fd/1 can lead back into a pipe, so only a plain file or /dev/null counts.
         const plainFile = !token.dynamic && (token.value === '/dev/null' || !/^\/(?:dev|proc)\//u.test(token.value));
-        if (/^&?>/u.test(pendingRedirection) && !duplicatesDescriptor && plainFile && (pendingRedirection.startsWith('&') || (pendingDescriptor ?? '1') === '1')) stdoutToFile = true;
+        // Redirections apply in order, so the last one to standard output decides; `1>&3` can restore a pipe.
+        if (/^&?>/u.test(pendingRedirection) && (pendingRedirection.startsWith('&') || (pendingDescriptor ?? '1') === '1')) stdoutToFile = !duplicatesDescriptor && plainFile;
       } else segment.push(token);
       continue;
     }
