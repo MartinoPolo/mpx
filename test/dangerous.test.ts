@@ -605,21 +605,26 @@ void test('allows forced deletion of globs whose literal parent lies beneath a t
   });
 });
 
-void test('a first cd into an existing directory sets the deletion directory even after ; or a heredoc', async () => {
+void test('a first cd into an existing directory sets the deletion directory even after ;, a heredoc or control flow', async () => {
   await temporary(async cwd => {
     const root = cwd.replaceAll('\\', '/');
     await mkdir(path.join(cwd, 'child'));
     const elsewhere = path.resolve('.');
     const heredoc = `cd ${root}/child && cat > notes.md <<'EOF'\nrm -rf src\nEOF\nrm -rf output`;
     assert.deepEqual(
-      await decisions([`cd ${root}/child; rm -rf output`, `cd ${root}/child && ls; rm -rf output stills-*`, heredoc], elsewhere),
-      ['allow', 'allow', 'allow'],
+      await decisions([
+        `cd ${root}/child; rm -rf output`, `cd ${root}/child && ls; rm -rf output stills-*`, heredoc,
+        `cd ${root}/child; for name in a b; do echo $name; done; rm -rf output`,
+      ], elsewhere),
+      ['allow', 'allow', 'allow', 'allow'],
     );
     for (const command of [
       `cd ${root}/missing; rm -rf output`,
       `ls; cd ${root}/child; rm -rf output`,
       `cd ${root}/child; cd ${elsewhere.replaceAll('\\', '/')}; rm -rf output`,
       `cd ${root}/child && builtin cd ${elsewhere.replaceAll('\\', '/')} && rm -rf output`,
+      `cd ${root}/child; for name in a b; do cd ${elsewhere.replaceAll('\\', '/')}; done; rm -rf output`,
+      `cd ${root}/child; if true; then source ./x.sh; fi; rm -rf output`,
       `true && cd ${root}/child; rm -rf output`,
       `bash -c "cd ${root}/child; rm -rf output"`,
     ]) {

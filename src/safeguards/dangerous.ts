@@ -1211,7 +1211,8 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
 
   // A heredoc only feeds the command's input; the placeholder keeps the shell parser from giving up on it.
   const withoutHeredocBodies = outer.replace(/<<__mpx_heredoc_\d+__/gu, '</dev/null');
-  const directories = [...inspectStaticShell(withoutHeredocBodies, cwd, { trustFirstDirectoryChange: depth === 0 }).commands];
+  const directoryInspection = inspectStaticShell(withoutHeredocBodies, cwd, { trustFirstDirectoryChange: depth === 0 });
+  const directories = [...directoryInspection.commands];
   const segments = dialect === 'powershell' ? splitPowerShellBlocks(commandSegments(parsed.tokens)) : commandSegments(parsed.tokens);
   // A leading call operator has no preceding segment. Keep its actual operand across block splitting.
   const invoked = new Set(dialect === 'powershell' ? parsed.tokens.filter((_, index) => {
@@ -1260,7 +1261,7 @@ async function inspect(command: string, cwd: string, depth: number, blocks: stri
     const name = executableName(words[0]?.value ?? '');
     const match = directories.findIndex(call => call.words.map(word => word.value).join('\0') === words.map(word => word.value).join('\0'));
     const effectiveCwd = match >= 0 ? directories.splice(match, 1)[0]?.cwd : undefined;
-    const deletionCwd = effectiveCwd ?? path.parse(cwd).root;
+    const deletionCwd = effectiveCwd ?? directoryInspection.controlFlowCwd ?? path.parse(cwd).root;
     const wrapper = wrapperScript(words);
     if (wrapper) {
       // Expanded values are unknown, but the literal text around them still shows what the script does.

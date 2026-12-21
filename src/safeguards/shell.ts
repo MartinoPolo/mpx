@@ -20,6 +20,8 @@ export interface StaticShellInspection {
   readonly diagnostics: readonly string[];
   readonly uninspected: readonly (readonly ShellWord[])[];
   readonly opaqueInputs: readonly string[];
+  /** Where every command of an uninspected control-flow command runs: set only after a certain first `cd` that nothing else can undo. */
+  readonly controlFlowCwd?: string;
 }
 
 type Token = ShellWord | { readonly operator: string } | { readonly redirection: string };
@@ -269,6 +271,9 @@ function existingDirectory(directory: string | undefined): string | undefined {
   }
 }
 
+// Commands that change the directory, or can run code that does, in the shell that runs them.
+const DIRECTORY_CHANGERS = new Set(['cd', 'pushd', 'popd', 'source', '.', 'eval', 'exec', 'set-location', 'sl', 'chdir', 'push-location', 'pop-location']);
+
 function inspect(input: string, initialCwd: string | undefined, depth: number, trustFirstDirectoryChange = false): StaticShellInspection {
   const commands: StaticShellCommand[] = [];
   const diagnostics: string[] = [];
@@ -326,10 +331,17 @@ function inspect(input: string, initialCwd: string | undefined, depth: number, t
       const prepared = commandWords(body);
       return [...(prepared.unsupportedEnvOption ? body : prepared.words)];
     }).filter(words => words.length > 0);
+    const first = segments[0] ? commandWords(segments[0].words) : undefined;
+    const movesDirectory = (words: readonly ShellWord[]): boolean => words[0]?.dynamic === true || DIRECTORY_CHANGERS.has(executableName(words[0]?.value ?? ''));
+    const controlFlowCwd = trustFirstDirectoryChange && first && !first.envWrapped && first.words.length === 2 && first.words[0]?.value === 'cd'
+      && (segments[0]?.separator === ';' || segments[0]?.separator === '&&') && !candidates.slice(1).some(movesDirectory)
+      ? existingDirectory(resolveDirectory(initialCwd, first.words[1]))
+      : undefined;
     return {
       commands,
       diagnostics: [unsupportedStructure ? 'Package-manager inspection skipped unsupported shell grouping.' : 'Package-manager inspection skipped unsupported shell control-flow grammar.'],
       uninspected: [...uninspected, ...candidates], opaqueInputs,
+      ...(controlFlowCwd ? { controlFlowCwd } : {}),
     };
   }
 
