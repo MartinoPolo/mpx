@@ -73,16 +73,24 @@ function commitStaging(args: readonly string[]): { all: boolean; pathspecs: stri
   return { all, pathspecs };
 }
 
-// Stands in for a heredoc that feeds a command's standard input, so the shell parser keeps the command.
-const HEREDOC_INPUT = '__mpx_heredoc_input__';
-// Stands in for `$(cat <<'EOF' ... EOF)`, whose only effect is to produce literal text.
-const HEREDOC_TEXT = 'heredoc-text';
-const HEREDOC_OPERATOR = /^<<(-?)[ \t]*(?:'([A-Za-z_][\w.-]*)'|"([A-Za-z_][\w.-]*)"|(\\?)([A-Za-z_][\w.-]*))/u;
+// Stand in for literal heredocs so the shell parser keeps the commands around them. Each is numbered so
+// its body can be checked where it lands; a command that already contains the prefix is left unchanged.
+const HEREDOC_PLACEHOLDER_PREFIX = '__mpx_heredoc_';
+const HEREDOC_PLACEHOLDER = /__mpx_heredoc_(?:input|text)_\d+__/gu;
+// The delimiter must end the word: bash reads <<'EOF'x or <<EOF+ as a different delimiter.
+const HEREDOC_OPERATOR = /^<<(-?)[ \t]*(?:'([A-Za-z_][\w.-]*)'|"([A-Za-z_][\w.-]*)"|(\\?)([A-Za-z_][\w.-]*))(?=[\s;&|<>()]|$)/u;
 const HEREDOC_TEXT_SUBSTITUTION = /^\$\([ \t]*cat[ \t]*(<<-?[ \t]*(?:'[\w.-]+'|"[\w.-]+"|\\?[\w.-]+))[ \t]*\r?\n/u;
 const EXPANDING_HEREDOC = 'a heredoc with an unquoted delimiter expands shell values';
+// Commands that only read heredoc text as data; anything else may run a commit written in it.
+const HEREDOC_DATA_READERS = new Set(['cat', 'echo', 'printf', 'gh', 'glab', 'grep', 'head', 'tail', 'wc', 'jq', 'sort']);
+// A git option whose value is a message: `-m`, `--message`, or a cluster of value-free flags ending in m.
+const GIT_MESSAGE_OPTION = /^(?:--message|-[aqvsen]*m)$/u;
+const GIT_ATTACHED_MESSAGE = /^(?:--message=|-[aqvsen]*m)./u;
 export const COMMIT_FORM_HINT = 'Run git commit as a plain command, outside loops, conditionals, groups and shell wrappers, after at most literal git add, git rm or git mv; pass a multi-line message through a heredoc with a quoted delimiter: git commit -m "$(cat <<\'EOF\' ... EOF)" or git commit -F - <<\'EOF\'.';
 
 interface HeredocStart { readonly delimiter: string; readonly stripTabs: boolean; readonly literal: boolean; readonly length: number }
+interface LiteralHeredoc { readonly placeholder: string; readonly body: string; readonly input: boolean }
+interface PreparedCommand { readonly text: string; readonly heredocs: readonly LiteralHeredoc[]; readonly problem?: string }
 
 function heredocStart(text: string): HeredocStart | undefined {
   const operator = HEREDOC_OPERATOR.exec(text);
@@ -104,16 +112,20 @@ function expandsShellValues(heredoc: HeredocStart, body: string): boolean {
 
 /**
  * The command with literal heredocs taken out, so the shell parser sees the commands around them: a body
- * fed to a command's input becomes a placeholder argument, and `$(cat <<'EOF' ... EOF)` becomes a literal
- * word. Their bodies are data, never commands. When a heredoc cannot be taken out safely the command is
- * returned unchanged, so inspection fails closed, with `problem` naming why.
+ * fed to a command's input becomes a placeholder argument, and `$(cat <<'EOF' ... EOF)` becomes a
+ * placeholder word. Bodies are never parsed as commands; `inspectPart` checks where each one lands. When a
+ * heredoc cannot be taken out safely the command is returned unchanged, so inspection fails closed, with
+ * `problem` naming why.
  */
-function withoutLiteralHeredocs(command: string): { text: string; problem?: string } {
+function withoutLiteralHeredocs(command: string): PreparedCommand {
   let output = '';
   let quote: "'" | '"' | undefined;
   let problem: string | undefined;
-  const pending: HeredocStart[] = [];
-  const unchanged = (reason?: string): { text: string; problem?: string } => ({ text: command, ...(reason ?? problem ? { problem: reason ?? problem } : {}) });
+  const heredocs: LiteralHeredoc[] = [];
+  const pending: { heredoc: HeredocStart; placeholder: string }[] = [];
+  const unchanged = (reason?: string): PreparedCommand => ({ text: command, heredocs: [], ...(reason ?? problem ? { problem: reason ?? problem } : {}) });
+  const placeholder = (kind: 'input' | 'text'): string => `${HEREDOC_PLACEHOLDER_PREFIX}${kind}_${heredocs.length + pending.length}__`;
+  if (command.includes(HEREDOC_PLACEHOLDER_PREFIX)) return unchanged();
   for (let index = 0; index < command.length; index += 1) {
     const character = command[index] ?? '';
     if (quote === "'") {
@@ -126,7 +138,7 @@ function withoutLiteralHeredocs(command: string): { text: string; problem?: stri
       index += 1;
       continue;
     }
-    if (character === '$' && command[index + 1] === '(') {
+    if (character === '$' && command[index + 1] === '(' && pending.length === 0) {
       const substitution = HEREDOC_TEXT_SUBSTITUTION.exec(command.slice(index));
       const heredoc = substitution ? heredocStart(substitution[1] ?? '') : undefined;
       const body = substitution && heredoc ? closedBody(command, index + substitution[0].length, heredoc) : undefined;
@@ -134,7 +146,9 @@ function withoutLiteralHeredocs(command: string): { text: string; problem?: stri
       if (heredoc && body && closing) {
         if (expandsShellValues(heredoc, body.text)) problem = EXPANDING_HEREDOC;
         else {
-          output += HEREDOC_TEXT;
+          const word = placeholder('text');
+          heredocs.push({ placeholder: word, body: body.text, input: false });
+          output += word;
           index = body.end + closing[0].length - 1;
           continue;
         }
@@ -158,10 +172,11 @@ function withoutLiteralHeredocs(command: string): { text: string; problem?: stri
     }
     if (character === '\n' && pending.length > 0) {
       let cursor = index + 1;
-      for (const heredoc of pending) {
+      for (const { heredoc, placeholder: word } of pending) {
         const body = closedBody(command, cursor, heredoc);
         if (!body) return unchanged('a heredoc has no closing delimiter line');
         if (expandsShellValues(heredoc, body.text)) return unchanged(EXPANDING_HEREDOC);
+        heredocs.push({ placeholder: word, body: body.text, input: true });
         cursor = body.end;
       }
       pending.length = 0;
@@ -172,8 +187,9 @@ function withoutLiteralHeredocs(command: string): { text: string; problem?: stri
     if (character === '<' && command[index + 1] === '<' && command[index + 2] !== '<' && command[index - 1] !== '<') {
       const heredoc = heredocStart(command.slice(index));
       if (!heredoc) return unchanged();
-      pending.push(heredoc);
-      output += ` ${HEREDOC_INPUT} `;
+      const word = placeholder('input');
+      pending.push({ heredoc, placeholder: word });
+      output += ` ${word} `;
       index += heredoc.length - 1;
       continue;
     }
@@ -183,15 +199,17 @@ function withoutLiteralHeredocs(command: string): { text: string; problem?: stri
   // Nested quotes inside an expansion can end a quote where this scan does not, so with any expansion left
   // the scan may have misplaced a heredoc; the original command then fails inspection instead.
   if (output !== command && /\$[({]|`/u.test(output)) return unchanged();
-  return { text: output, ...(problem ? { problem } : {}) };
+  return { text: output, heredocs, ...(problem ? { problem } : {}) };
 }
 
-// `git`, its global options, then `commit`: a commit the shell parser could not reach is still recognised.
-const GIT_COMMIT = /(?:^|[\s;&|()`{"'\\/])git(?:\.exe)?["']?\s+(?:(?:-[Cc]|--git-dir|--work-tree|--namespace|--config-env|--exec-path)\s+(?:"[^"]*"|'[^']*'|\S+)\s+|-\S+\s+)*["']?commit(?=$|[\s;&|()`}"'])/u;
+// `git`, options with an optional value that cannot start with `-` (so each word has one reading and the
+// match stays linear), then `commit`: a commit the shell parser could not reach is still recognised.
+const GIT_COMMIT = /(?:^|[\s;&|()`{"'\\/])git(?:\.exe)?\s+(?:-\S+\s+(?:(?:"[^"]*"|'[^']*'|[^\s"'-]\S*)\s+)?)*commit(?=$|[\s;&|()`}<>])/u;
 const MAXIMUM_PREFIX_ATTEMPTS = 100;
 
+/** Whether text names a git commit, also once quotes and backslashes that bash would remove are gone. */
 function mentionsCommit(text: string): boolean {
-  return GIT_COMMIT.test(text) || GIT_COMMIT.test(text.replaceAll('\\', ''));
+  return GIT_COMMIT.test(text) || GIT_COMMIT.test(text.replace(/["'\\]/gu, ''));
 }
 
 /** Where `;`, `&&`, `||` or a line break ends a command list outside quotes, substitutions and groups. */
@@ -212,14 +230,47 @@ function listSeparators(text: string): number[] {
   return separators;
 }
 
-interface InspectedPart { readonly text: string; readonly commands: readonly StaticShellCommand[]; readonly complete: boolean }
+interface InspectedPart {
+  readonly text: string;
+  readonly commands: readonly StaticShellCommand[];
+  readonly complete: boolean;
+  /** A heredoc that may run as code names a git commit, or heredoc text decides what git runs. */
+  readonly hidesCommit: boolean;
+}
 
-function inspectPart(text: string, cwd: string): InspectedPart {
+/** Whether heredoc text at `index` of a call is read as data, never as a command, git operation or path. */
+function readsHeredocAsData(call: StaticShellCommand, index: number, input: boolean): boolean {
+  if (index === 0) return false;
+  if (gitCall(call)) {
+    if (input) return true;
+    const word = call.words[index]?.value ?? '';
+    return GIT_MESSAGE_OPTION.test(call.words[index - 1]?.value ?? '') || GIT_ATTACHED_MESSAGE.test(word) && !word.startsWith(HEREDOC_PLACEHOLDER_PREFIX);
+  }
+  return HEREDOC_DATA_READERS.has(path.basename(call.words[0]?.value ?? '').replace(/\.exe$/iu, ''));
+}
+
+function inspectPart(text: string, cwd: string, heredocs: readonly LiteralHeredoc[]): InspectedPart {
   const inspected = inspectStaticShell(text, cwd, { trustFirstDirectoryChange: true });
-  const commands = inspected.commands.map(call => call.words.some(word => word.value === HEREDOC_INPUT)
-    ? { ...call, words: call.words.filter(word => word.value !== HEREDOC_INPUT) }
+  const placed = heredocs.filter(heredoc => text.includes(heredoc.placeholder));
+  const asData = new Set<string>();
+  let runsHeredoc = false;
+  for (const call of inspected.commands) {
+    for (const [index, word] of call.words.entries()) {
+      for (const [found] of word.value.matchAll(HEREDOC_PLACEHOLDER)) {
+        const heredoc = placed.find(candidate => candidate.placeholder === found);
+        if (!heredoc) continue;
+        if (readsHeredocAsData(call, index, heredoc.input)) asData.add(found);
+        else if (index === 0 || gitCall(call)) runsHeredoc = true;
+      }
+    }
+  }
+  const hidesCommit = runsHeredoc || placed.some(heredoc => !asData.has(heredoc.placeholder) && mentionsCommit(heredoc.body));
+  const inputs = new Set(placed.filter(heredoc => heredoc.input).map(heredoc => heredoc.placeholder));
+  const commands = inspected.commands.map(call => call.words.some(word => inputs.has(word.value))
+    ? { ...call, words: call.words.filter(word => !inputs.has(word.value)) }
     : call);
-  return { text, commands, complete: inspected.diagnostics.length === 0 && inspected.uninspected.length === 0 };
+  const complete = !hidesCommit && inspected.diagnostics.length === 0 && inspected.uninspected.length === 0;
+  return { text, commands, complete, hidesCommit };
 }
 
 const isCommit = (call: StaticShellCommand): boolean => gitCall(call)?.operation === 'commit';
@@ -229,10 +280,12 @@ const isCommit = (call: StaticShellCommand): boolean => gitCall(call)?.operation
  * what runs after the last commit cannot change what it records. A cut inside a quote or group leaves the
  * prefix uninspectable, so a misplaced cut is never trusted.
  */
-function throughLastCommit(text: string, cwd: string): InspectedPart | undefined {
+function throughLastCommit(prepared: PreparedCommand, cwd: string): InspectedPart | undefined {
+  const { text, heredocs } = prepared;
   for (const separator of listSeparators(text).reverse().slice(0, MAXIMUM_PREFIX_ATTEMPTS)) {
-    if (mentionsCommit(text.slice(separator))) return undefined;
-    const prefix = inspectPart(text.slice(0, separator), cwd);
+    const rest = text.slice(separator);
+    if (mentionsCommit(rest) || heredocs.some(heredoc => rest.includes(heredoc.placeholder) && mentionsCommit(heredoc.body))) return undefined;
+    const prefix = inspectPart(text.slice(0, separator), cwd, heredocs);
     if (prefix.complete) return prefix;
   }
   return undefined;
@@ -246,12 +299,12 @@ function throughLastCommit(text: string, cwd: string): InspectedPart | undefined
  */
 export function plannedCommitStaging(command: string, cwd: string): CommitPlan | { reason: string } | { unscannable: string } | undefined {
   const prepared = withoutLiteralHeredocs(command);
-  const whole = inspectPart(prepared.text, cwd);
+  const whole = inspectPart(prepared.text, cwd, prepared.heredocs);
   let scope: InspectedPart | undefined = whole;
   if (!whole.complete) {
-    if (!whole.commands.some(isCommit) && !mentionsCommit(prepared.text)) return undefined;
-    scope = throughLastCommit(prepared.text, cwd);
-    if (!scope) return { unscannable: prepared.problem ?? 'the shell parser cannot follow the commands up to the commit' };
+    if (!whole.commands.some(isCommit) && !whole.hidesCommit && !mentionsCommit(prepared.text)) return undefined;
+    scope = throughLastCommit(prepared, cwd);
+    if (!scope) return { unscannable: prepared.problem ?? (whole.hidesCommit ? 'heredoc text may run a git commit' : 'the shell parser cannot follow the commands up to the commit') };
   }
   const calls = scope.commands;
   const lastCommit = calls.findLastIndex(isCommit);
@@ -299,17 +352,14 @@ async function repositoryOf(cwd: string): Promise<{ top: string; index: string }
   return { top: path.resolve(top), index: path.resolve(cwd, index) };
 }
 
+const UNRESOLVED_REPOSITORY: PolicyResult = { decision: 'block', diagnostics: ['Blocked git commit: the staged-secret scan cannot resolve the repository it commits to. Run it from a literal directory (cd <dir> or git -C <dir>) without -c, --git-dir or --work-tree.'] };
+
 /** Scan what each commit will record: replay the staging into a copy of the index and scan that. */
 export async function scanPlannedCommits(plan: CommitPlan): Promise<PolicyResult[]> {
-  const results: PolicyResult[] = [];
-  if (plan.staging.length === 0) {
-    for (const directory of new Set(plan.commitDirectories)) {
-      results.push(directory
-        ? await scanStagedSecrets(directory)
-        : { decision: 'warn', diagnostics: ['Staged-secret scan incomplete: commit directory is unresolved. Use a literal directory and retry the standalone scan; no clean verdict is claimed.'] });
-    }
-    return results;
-  }
+  if (plan.commitDirectories.some(directory => !directory)) return [UNRESOLVED_REPOSITORY];
+  // A same-call git add can fail or be skipped (`;`, `||`), and the commit then records the index as it is now.
+  const results = await Promise.all([...new Set(plan.commitDirectories as string[])].map(directory => scanStagedSecrets(directory)));
+  if (plan.staging.length === 0) return results;
   const replayFailed: PolicyResult = { decision: 'block', diagnostics: ['The staged-secret scan could not replay this command\'s git add; run git add in a separate tool call before git commit.'] };
   let scratch: string | undefined;
   try {
@@ -328,7 +378,7 @@ export async function scanPlannedCommits(plan: CommitPlan): Promise<PolicyResult
     // Each commit records the index as it stands then, so scan it at every commit, not only after the last staging.
     let replayed = 0;
     for (const [commit, directory] of plan.commitDirectories.entries()) {
-      if (!directory) return [replayFailed];
+      if (!directory) return [UNRESOLVED_REPOSITORY];
       for (; replayed < (plan.stagedBeforeCommit[commit] ?? plan.staging.length); replayed += 1) {
         const step = plan.staging[replayed] as StagingStep;
         const { index } = await indexOf(step.cwd);

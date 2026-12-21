@@ -342,10 +342,37 @@ test('heredoc commit messages are data, and the commit they carry is still scann
     for (const command of [
       'cat > notes.md <<\'EOF\'\ngit add secret.js && git commit -m x\nEOF',
       'gh pr view --json title <<\'EOF\'\ngit commit -m x\nEOF',
-      'python - <<\'EOF\'\nprint("git commit")\nEOF',
+      'python - <<\'EOF\'\nprint("done")\nEOF',
+      'gh pr create --title x --body "$(cat <<\'EOF\'\nRun git commit -m x first.\nEOF\n)"',
     ]) {
       assert.notEqual((await evaluate(command)).decision, 'block', command);
     }
+    for (const command of [
+      'git "$(cat <<\'EOF\'\ncommit\nEOF\n)" -m x',
+      'bash <<\'EOF\'\ngit commit -m x\nEOF',
+      'python - <<\'EOF\'\nimport os; os.system("git commit -m x")\nEOF',
+      'cat <<EOF+\nx\nEOF+\ngit add secret.js\nEOF\ngit commit -m x',
+      'cat <<\'EOF\'x\nx\nEOF\'x\'\ngit add secret.js\nEOF\ngit commit -m x',
+      'git commit -m x; (git commit>/dev/null -am y)',
+      'git commit -m x; (g"it" co\'mmit\' -am y)',
+    ]) {
+      const result = await evaluate(command);
+      assert.equal(result.decision, 'block', command);
+      assert.match(result.diagnostics.join('\n'), /staged-secret scan cannot inspect/, command);
+    }
+    const configured = await evaluate('git -c user.name=x commit -m x');
+    assert.equal(configured.decision, 'block');
+    assert.match(configured.diagnostics.join('\n'), /cannot resolve the repository/);
+    await writeFile(join(cwd, '__mpx_heredoc_input__'), `const token = "${'ghp_' + 'f'.repeat(36)}";\n`);
+    assert.match((await evaluate('git add clean.js __mpx_heredoc_input__ && git commit -m x')).diagnostics.join('\n'), /Blocked staged GitHub token in __mpx_heredoc_input__/);
+    const started = Date.now();
+    await evaluate(`if git ${'-c '.repeat(5000)}status; then git commit -m x; fi`);
+    assert.ok(Date.now() - started < 5000, 'commit detection stays linear in the number of git options');
     assert.equal(staged(), '', 'the replay must not touch the real index');
+    execFileSync('git', ['-C', cwd, 'add', 'secret.js']);
+    await writeFile(join(cwd, 'secret.js'), 'const token = process.env.TOKEN;\n');
+    const skipped = await evaluate('true || git add secret.js; git commit -m x');
+    assert.equal(skipped.decision, 'block', 'a skipped git add leaves the staged secret in the commit');
+    assert.match(skipped.diagnostics.join('\n'), /Blocked staged GitHub token in secret.js/);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
