@@ -13,7 +13,22 @@ const REPLAY_TIMEOUT_MS = 4_000;
 const COMMIT_VALUE_OPTIONS = new Set(['-m', '--message', '-F', '--file', '-C', '--reuse-message', '-c', '--reedit-message', '--fixup', '--squash', '--author', '--date', '-t', '--template', '--cleanup', '--trailer']);
 const COMMIT_SHORT_VALUE_FLAGS = new Set(['m', 'F', 'C', 'c', 't']);
 const INTERACTIVE_STAGING = new Set(['-p', '--patch', '-i', '--interactive', '-e', '--edit', '--pathspec-from-file', '--pathspec-file-nul']);
-const UNSTAGING_GIT = new Set(['rm', 'mv']);
+const CONTENT_FREE_TOOLS = new Set(['rm', 'rmdir', 'mkdir', 'touch']);
+
+/** Git operations that cannot add content to the index, so leaving them out of the replay only widens the scan. */
+function addsNoContent(operation: string, args: readonly string[]): boolean {
+  if (operation === 'rm' || operation === 'mv') return true;
+  if (operation === 'restore') return args.some(arg => arg === '--staged' || arg === '-S') && !args.some(arg => /^(?:-s|--source|-W|--worktree)(?:=|$)/u.test(arg));
+  // Without a commit, reset only unstages; a ref would move HEAD, which the scan compares against.
+  if (operation === 'reset') {
+    const end = args.indexOf('--');
+    return (end < 0 ? args : args.slice(0, end)).every(arg => arg === '-q' || arg === '--quiet');
+  }
+  // A new branch at HEAD leaves the index and HEAD's tree as they are.
+  if (operation === 'switch') return args.length === 2 && ['-c', '-C', '--create', '--force-create'].includes(args[0] ?? '');
+  if (operation === 'checkout') return args.length === 2 && ['-b', '-B'].includes(args[0] ?? '');
+  return false;
+}
 
 /** A `git add` the command runs before a commit, replayed into a copy of the index to see what the commit records. */
 export interface StagingStep { readonly cwd: string; readonly args: readonly string[] }
@@ -46,15 +61,15 @@ function commitStaging(args: readonly string[]): { all: boolean; pathspecs: stri
 
 /**
  * The staging a command's commits depend on, or why it cannot be determined. Commands before the last
- * commit may only read, stage literal paths, or remove and rename tracked files; removals and renames
- * add no content, so leaving them out of the replay only widens the scan.
+ * commit may only read, stage literal paths, or run steps that add no content, such as creating a
+ * branch, unstaging, removing files or creating directories and empty files.
  */
 export function plannedCommitStaging(command: string, cwd: string): CommitPlan | { reason: string } | undefined {
-  const inspected = inspectStaticShell(command, cwd);
+  const inspected = inspectStaticShell(command, cwd, { trustFirstDirectoryChange: true });
   const calls = inspected.commands;
   const lastCommit = calls.findLastIndex(call => gitCall(call)?.operation === 'commit');
   if (lastCommit < 0) return undefined;
-  if (inspected.diagnostics.length > 0 || /(?:\.git[\\/]index|GIT_INDEX_FILE)\s*(?:=|[<>])/iu.test(command)) return { reason: 'the command cannot be fully inspected' };
+  if (inspected.diagnostics.length > 0 || /\.git[\\/]index\s*[<>]|\bGIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR)\b/iu.test(command)) return { reason: 'the command cannot be fully inspected' };
   const commitDirectories: (string | undefined)[] = [];
   const staging: StagingStep[] = [];
   for (const [index, call] of calls.slice(0, lastCommit + 1).entries()) {
@@ -71,7 +86,7 @@ export function plannedCommitStaging(command: string, cwd: string): CommitPlan |
       if (!git.cwd || git.configured || call.words.some(word => word.dynamic)) return { reason: 'git add has an unresolved directory or dynamic paths' };
       if (git.args.some(arg => INTERACTIVE_STAGING.has(arg.split('=')[0] ?? ''))) return { reason: 'git add stages interactively or from a file' };
       staging.push({ cwd: git.cwd, args: git.args });
-    } else if (!(git && !git.configured && UNSTAGING_GIT.has(git.operation)) && !readOnlyCommand(call)) {
+    } else if (git ? git.configured || !addsNoContent(git.operation, git.args) && !readOnlyCommand(call) : !readOnlyCommand(call) && !(CONTENT_FREE_TOOLS.has(call.words[0]?.value ?? '') && !call.writesFile)) {
       return { reason: `${call.words[0]?.value ?? 'a command'} may change files or the index before the commit` };
     }
   }

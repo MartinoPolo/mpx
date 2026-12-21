@@ -235,6 +235,10 @@ test('a commit in the same call as git add is scanned with the staging replayed 
       'git add -A && git status --short && git commit -m "-a looks like a flag but is the message" 2>&1 | tail -2',
       `cd ${cwd.replaceAll('\\', '/')} && git add clean.js && git diff --cached --stat && git commit -qm "feat: clean" && git push -q`,
       'git commit -q -m "feat: clean" -- clean.js',
+      `cd ${cwd.replaceAll('\\', '/')}; git add -A && git commit -q -m "feat: clean"`,
+      'git switch -c feature && git add clean.js && git commit -q -m "feat: clean"',
+      'mkdir -p notes && touch notes/empty.md && rm -f stale.log && git add -A && git commit -qm "feat: clean"',
+      'git restore --staged tracked.js && git reset -q -- tracked.js && git commit -q -m "feat: clean"',
     ]) {
       assert.equal((await evaluate(command)).decision, 'allow', command);
     }
@@ -262,6 +266,10 @@ test('a commit in the same call as git add is scanned with the staging replayed 
       'git add "$FILE" && git commit -m x',
       'git add . > add.log 2>&1 && git commit -m x',
       'git add . && GIT_INDEX_FILE=other git commit -m x',
+      'git restore --staged --source=HEAD~1 tracked.js && git commit -m x',
+      'git reset HEAD~1 && git commit -m x',
+      'git checkout other -- tracked.js && git commit -m x',
+      'echo x > tracked.js && git commit -am x',
     ]) {
       const result = await evaluate(command);
       assert.equal(result.decision, 'block', command);
