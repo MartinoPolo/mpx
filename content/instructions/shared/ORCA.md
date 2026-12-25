@@ -72,7 +72,8 @@ orca orchestration worker-start --environment local --worktree current --agent <
 ```
 
 - Always pass `--launch-profile`. For Pi: `default` (personal account), and `piw` only under `MPX_WORK`.
-  For Claude: `ccw` under `MPX_WORK`, otherwise the personal profile.
+  For Claude: `ccw` under `MPX_WORK`, otherwise `default` (personal account).
+  Outside `MPX_WORK`, use a work account only when the user asks for it for that task.
   When an account's weekly limit is nearly used up, say so and name the account; never switch accounts silently.
   Profiles are in Orca Settings; a missing one fails the start with the configured names.
 - Take model ids from `content/runtime-profiles.json` roles: a Claude alias, or a Pi `provider/id`.
@@ -80,8 +81,10 @@ orca orchestration worker-start --environment local --worktree current --agent <
   `worker_done`. Read more with `orca orchestration worker-read --source auto`.
 - Until [orca#24](https://github.com/MartinoPolo/orca/issues/24) is fixed, a `pi` worker started
   with a launch profile leaves its spec unsubmitted: send `orca terminal send --terminal <handle>
-  --enter` once after the start. Until [orca#25](https://github.com/MartinoPolo/orca/issues/25) is
-  fixed, close its terminal with `orca terminal close` after `worker_done`.
+  --enter` once after the start.
+- Never close a finished worker's terminal yourself: Orca releases it about two minutes after
+  `worker_done`, and closing it earlier loses the link to its transcript. When `worker-show` reports
+  `release_unknown`, run `orca orchestration worker-release --dispatch <id>`.
 
 ## Beyond this file
 
