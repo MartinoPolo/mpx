@@ -1219,7 +1219,8 @@ const DELETION_ALTERNATIVE = `delete only generated/cache or temp paths, or ask 
 const INLINE_DELETION_ALTERNATIVE = `run the deletion as a literal rm, Remove-Item or command so its target can be inspected, or ask the user; ${LINK_REMOVAL}`;
 
 const LINK_WALK_DEPTH = 3;
-const LINK_WALK_ENTRIES = 5_000;
+// Large enough for a busy temp root: running out blocks every glob deletion there, although no link was found.
+const LINK_WALK_ENTRIES = 20_000;
 
 type GlobToken =
   | { readonly kind: 'any' }
