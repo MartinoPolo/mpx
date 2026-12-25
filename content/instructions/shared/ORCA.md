@@ -54,6 +54,13 @@ only when the user or the running workflow asks; leave terminals and worktrees y
 - `worktree rm` stops the worktree's sessions and deregisters it; `--delete-branch` deletes the branch
   only when it is provably merged.
 
+## Coordinating workers
+
+Prefer event-driven coordination. After dispatching workers, continue independent work or end your
+turn and wait for Orca to wake you. Workers report completion, blockers, decisions and necessary
+handoffs. Avoid routine progress messages and repeated status checks. Check manually when delivery
+is uncertain, a deadline passes or a worker appears unhealthy.
+
 ## Cross-provider workers
 
 A role that needs another provider's model (Claude ↔ Codex through Pi) runs as a supervised worker,
@@ -69,8 +76,8 @@ orca orchestration worker-start --environment local --worktree current --agent <
   When an account's weekly limit is nearly used up, say so and name the account; never switch accounts silently.
   Profiles are in Orca Settings; a missing one fails the start with the configured names.
 - Take model ids from `content/runtime-profiles.json` roles: a Claude alias, or a Pi `provider/id`.
-- The worker opens as a background tab and closes when it finishes. End your turn: Orca wakes you
-  with `worker_done`; read more with `orca orchestration worker-read --source auto`.
+- The worker opens as a background tab and closes when it finishes. Orca wakes you with
+  `worker_done`. Read more with `orca orchestration worker-read --source auto`.
 - Until [orca#24](https://github.com/MartinoPolo/orca/issues/24) is fixed, a `pi` worker started
   with a launch profile leaves its spec unsubmitted: send `orca terminal send --terminal <handle>
   --enter` once after the start. Until [orca#25](https://github.com/MartinoPolo/orca/issues/25) is
