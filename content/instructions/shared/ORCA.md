@@ -63,25 +63,25 @@ is uncertain, a deadline passes or a worker appears unhealthy.
 
 ## Cross-provider workers
 
-A role that needs another provider's model (Claude ↔ Codex through Pi) runs as a supervised worker,
+A role that needs another provider's model (Claude ↔ Codex) runs as a supervised worker,
 never as a brief typed into a raw terminal:
 
 ```bash
-orca orchestration worker-start --environment local --worktree current --agent <claude|pi> \
+orca orchestration worker-start --environment local --worktree current --agent <claude|codex|pi> \
   --launch-profile <profile> --model <id> --effort <level> --task-title '<title>' --spec-file <brief>
 ```
 
-- Always pass `--launch-profile`. For Pi: `default` (personal account), and `piw` only under `MPX_WORK`.
-  For Claude: `ccw` under `MPX_WORK`, otherwise `default` (personal account).
+- For a Codex model, use `--agent codex` (personal account); under `MPX_WORK`, use `--agent pi`, because
+  Codex has no work profile in Orca.
+- Always pass `--launch-profile`: `default` is the personal account. Under `MPX_WORK`, pass `ccw` for
+  Claude and `piw` for Pi.
   Outside `MPX_WORK`, use a work account only when the user asks for it for that task.
   When an account's weekly limit is nearly used up, say so and name the account; never switch accounts silently.
   Profiles are in Orca Settings; a missing one fails the start with the configured names.
-- Take model ids from `content/runtime-profiles.json` roles: a Claude alias, or a Pi `provider/id`.
+- Take model ids from `content/runtime-profiles.json` roles: a Claude alias, or a Pi `provider/id`;
+  for Codex, pass only the `id` part.
 - The worker opens as a background tab and closes when it finishes. Orca wakes you with
   `worker_done`. Read more with `orca orchestration worker-read --source auto`.
-- Until [orca#24](https://github.com/MartinoPolo/orca/issues/24) is fixed, a `pi` worker started
-  with a launch profile leaves its spec unsubmitted: send `orca terminal send --terminal <handle>
-  --enter` once after the start.
 - Never close a finished worker's terminal yourself: Orca releases it about two minutes after
   `worker_done`, and closing it earlier loses the link to its transcript. When `worker-show` reports
   `release_unknown`, run `orca orchestration worker-release --dispatch <id>`.
