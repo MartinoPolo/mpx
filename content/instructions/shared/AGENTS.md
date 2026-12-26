@@ -106,13 +106,20 @@ Invoke MPX skills with their native command: `/skill:mpx-<name>` in Pi and `/mpx
 When the user addresses or mentions Alfred, their personal assistant (dictation may write Alfredo, Elfred
 or Alfréd), read and follow `C:\_ALFRED\AGENTS.md`.
 
+## Agent communication
+
+Give each delegated task a clear scope, expected result and completion criteria.
+Prefer completion events over polling and continue independent work while waiting.
+Report only completed results, blockers, decisions and necessary handoffs.
+Verify receipt before assuming delivery and never duplicate a task solely because its recipient is silent.
+
 ## Sub-agents
 
 Delegate broad discovery to the exploration agent using direct tools for known paths and small
 lookups. Exploration agents only locate files, symbols, references, and supporting evidence; never
 ask them to diagnose root causes, evaluate correctness, recommend changes, or make implementation
 decisions. The parent or a reasoning-capable specialist synthesizes their findings. Give delegates
-the task scope, relevant constraints, stopping condition, and required evidence. The parent evaluates
+relevant constraints and required evidence. The parent evaluates
 findings and owns decisions. Prefer declared agent model and effort defaults; use supported overrides
 only when needed. Native sub-agents stay on your own provider: for another provider's model
 (Claude ↔ Codex), start an Orca cross-provider worker as `ORCA.md` describes. Run Astra models at
