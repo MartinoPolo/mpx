@@ -56,10 +56,8 @@ only when the user or the running workflow asks; leave terminals and worktrees y
 
 ## Coordinating workers
 
-Prefer event-driven coordination. After dispatching workers, continue independent work or end your
-turn and wait for Orca to wake you. Workers report completion, blockers, decisions and necessary
-handoffs. Avoid routine progress messages and repeated status checks. Check manually when delivery
-is uncertain, a deadline passes or a worker appears unhealthy.
+When independent work runs out, end your turn and let Orca wake you. Check manually when
+delivery is uncertain, a deadline passes or a worker appears unhealthy.
 
 ## Cross-provider workers
 
