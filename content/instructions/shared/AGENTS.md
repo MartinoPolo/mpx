@@ -111,7 +111,10 @@ or Alfréd), read and follow `C:\_ALFRED\AGENTS.md`.
 Give each delegated task a clear scope, expected result and completion criteria.
 Prefer completion events over polling and continue independent work while waiting.
 Report only completed results, blockers, decisions and necessary handoffs.
-Verify receipt before assuming delivery and never duplicate a task solely because its recipient is silent.
+For handoffs, verify the target session and account. Continue independent work while checking
+for the exact message in the recipient transcript or an equivalent provider receipt. Report receipt,
+work started and completion separately. A queued message alone does not confirm receipt.
+Resolve uncertain delivery before retrying. Never duplicate a task solely because its recipient is silent.
 
 ## Sub-agents
 

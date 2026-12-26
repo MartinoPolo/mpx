@@ -59,6 +59,10 @@ only when the user or the running workflow asks; leave terminals and worktrees y
 When independent work runs out, end your turn and let Orca wake you. Check manually when
 delivery is uncertain, a deadline passes or a worker appears unhealthy.
 
+For independent one-shot Claude tasks within the same provider, prefer a headless run when the
+launcher preserves account, subscription and project safeguards. Return the result directly.
+Use supervised workers for cross-provider tasks or when follow-up or recovery matters.
+
 ## Cross-provider workers
 
 A role that needs another provider's model (Claude ↔ Codex) runs as a supervised worker,
