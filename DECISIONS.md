@@ -28,6 +28,9 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
 
 - **Author once and compile deterministic projections.** `content/` is canonical; ignored `dist/`
   is reproducible output, avoiding independently maintained harness copies and generated review churn.
+- **Start the launcher and Claude hooks from bundles.** Loading each source module separately is slow
+  where antivirus scans every open, and hooks run on every prompt and tool call. `bin/run.mjs` falls back
+  to source whenever a bundle is missing or older than `src/`, so a pull without a build never runs old code.
 - **Build self-contained skill bundles.** Copy dependencies and rewrite links into each bundle;
   use native skill-relative references rather than symlinks or MPX environment expansion internally.
 - **Inline essential instructions at compile time.** Explicit includes, including transitive

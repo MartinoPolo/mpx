@@ -6,4 +6,4 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && { pwd -W 2>/dev/null || 
 if [[ -n ${MSYSTEM-} && ${1-} == launch* ]]; then
   export MPX_CALLER_MSYS2_ARG_CONV_EXCL="${MSYS2_ARG_CONV_EXCL-}" MSYS2_ARG_CONV_EXCL='*'
 fi
-exec node "$root/node_modules/tsx/dist/cli.mjs" "$root/src/cli.ts" "$@"
+exec node "$root/bin/run.mjs" cli "$@"

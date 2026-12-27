@@ -107,7 +107,7 @@ export function buildPreparedLaunchCommand(
   const confirmationCommand = [
     process.execPath,
     fileURLToPath(new URL('../node_modules/tsx/dist/cli.mjs', import.meta.url)),
-    fileURLToPath(new URL('./confirm-launch-cli.ts', import.meta.url)),
+    fileURLToPath(new URL('../src/confirm-launch-cli.ts', import.meta.url)),
     JSON.stringify(launch.spec.warnings),
   ].map(shellQuote).join(' ');
   const statements = [
