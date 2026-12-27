@@ -104,10 +104,8 @@ function canonicalizeOwnedRegistration(value: unknown): unknown {
 function ownedRegistrationEquals(left: unknown, right: unknown): boolean {
   return isDeepStrictEqual(canonicalizeOwnedRegistration(left), canonicalizeOwnedRegistration(right));
 }
-function buildClaudeHookEntries(root: string, legacy = false): Record<string, unknown[]> {
-  const loader = path.join(root, 'node_modules/tsx/dist/loader.mjs');
-  const loaderSpecifier = legacy ? loader.replaceAll('\\', '/') : pathToFileURL(loader).href;
-  const prefix = `${quote(canonicalNodePath())} --import ${quote(loaderSpecifier)} ${quote(path.join(root, 'src/claude-hooks.ts').replaceAll('\\', '/'))}`;
+function buildClaudeHookEntries(invocation: string, failClosed = true): Record<string, unknown[]> {
+  const prefix = `${quote(canonicalNodePath())} ${invocation}`;
   return Object.fromEntries([
     ['PreToolUse', 'Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|apply_patch', 40],
     ['PostToolUse', 'Write|Edit|MultiEdit|NotebookEdit|apply_patch', 6],
@@ -116,10 +114,19 @@ function buildClaudeHookEntries(root: string, legacy = false): Record<string, un
     ['UserPromptSubmit', undefined, 5],
     ['Stop', undefined, 5],
     ['StopFailure', 'rate_limit', 5],
-  ].map(([event, matcher, timeout]) => [event, [{ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: `${prefix} ${event}${!legacy && event === 'PreToolUse' ? ' || exit 2' : ''}`, timeout }] }]]));
+  ].map(([event, matcher, timeout]) => [event, [{ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: `${prefix} ${event}${failClosed && event === 'PreToolUse' ? ' || exit 2' : ''}`, timeout }] }]]));
 }
 export function claudeHookEntries(root: string): Record<string, unknown[]> {
-  return buildClaudeHookEntries(root);
+  return buildClaudeHookEntries(`${quote(path.join(root, 'bin/run.mjs').replaceAll('\\', '/'))} claude-hooks`);
+}
+/** Registrations of earlier MPX versions, which ran the hook source through the tsx loader. */
+function previousClaudeHookEntries(root: string): Record<string, unknown[]>[] {
+  const loader = path.join(root, 'node_modules/tsx/dist/loader.mjs');
+  const invocation = (loaderSpecifier: string) => `--import ${quote(loaderSpecifier)} ${quote(path.join(root, 'src/claude-hooks.ts').replaceAll('\\', '/'))}`;
+  return [
+    buildClaudeHookEntries(invocation(pathToFileURL(loader).href)),
+    buildClaudeHookEntries(invocation(loader.replaceAll('\\', '/')), false),
+  ];
 }
 
 export function claudeStatusLineEntries(root: string): Record<'statusLine' | 'subagentStatusLine', Record<string, string>> {
@@ -215,11 +222,11 @@ async function runRuntime(root: string, config: UserConfig, preview: boolean, sc
         const permissions = (current.permissions ?? {}) as Record<string, unknown>;
         if (permissions.defaultMode !== undefined && typeof permissions.defaultMode !== 'string') throw new Error('invalid permissions.defaultMode; preserved');
         const hooks = (current.hooks ?? {}) as Record<string, unknown>;
-        const previousRegistrations = buildClaudeHookEntries(root, true);
+        const previousRegistrations = previousClaudeHookEntries(root);
         for (const [event, expected] of Object.entries(claudeHookEntries(root))) {
           const existing = hooks[event] ?? [];
           if (!Array.isArray(existing)) throw new Error(`invalid ${event} registrations; preserved`);
-          const isOwned = (value: unknown) => previousRegistrations[event]?.some(previous => ownedRegistrationEquals(value, previous)) || expected.some(entry => ownedRegistrationEquals(value, entry));
+          const isOwned = (value: unknown) => previousRegistrations.some(registrations => registrations[event]?.some(previous => ownedRegistrationEquals(value, previous))) || expected.some(entry => ownedRegistrationEquals(value, entry));
           const firstOwnedIndex = existing.findIndex(isOwned);
           const upgraded = existing.flatMap((value, index) => !isOwned(value) ? [value] : index === firstOwnedIndex ? [expected[0]] : []);
           hooks[event] = [...upgraded, ...expected.filter(entry => !upgraded.some(value => ownedRegistrationEquals(value, entry)))];

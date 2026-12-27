@@ -81,6 +81,8 @@ pnpm status
   use `(unset PSModulePath; PATH="/usr/bin:/bin:$PATH" pnpm test)` so Windows PowerShell can
   load its own modules in the migration checks.
 - Run `pnpm build` after content changes and before launching a harness or running content tests.
+  It also bundles the launcher and Claude hooks; after a change in `src/` they run from source, which
+  starts slower, until the next build.
   Generated `dist/` files are ignored: never edit or commit them.
 - Agent metadata selects a semantic model class; `content/runtime-profiles.json` maps classes to
   harness models and capabilities to tools. Its `mcpServers` map gives Claude agents with a capability their own

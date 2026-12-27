@@ -54,6 +54,8 @@ async function main(): Promise<number> {
     case 'build': {
       const result = await build(root);
       console.log(`Built ${result.files.length} projections; ${result.changed.length} changed.`);
+      const { bundleRuntime } = await import('./bundle-runtime.js');
+      console.log(`Bundled ${(await bundleRuntime(root)).join(', ')}.`);
       return 0;
     }
     case 'status': {

@@ -124,10 +124,13 @@ async function writeState(statePath: string, state: LimitResumeState): Promise<v
   await rename(temporary, statePath);
 }
 
+// Named through the root because `import.meta.url` is the hook's bundle when bundled into it.
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const WAITER_SCRIPT = path.join(root, 'src/claude-limit-resume.ts');
+
 function startDetachedWaiter(statePath: string, token: string): void {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const loader = pathToFileURL(path.join(root, 'node_modules/tsx/dist/loader.mjs')).href;
-  spawn(process.execPath, ['--import', loader, fileURLToPath(import.meta.url), 'wait', statePath, token], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  spawn(process.execPath, ['--import', loader, WAITER_SCRIPT, 'wait', statePath, token], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
 }
 
 function runOrca(argumentsList: string[]): Promise<unknown> {
@@ -190,4 +193,4 @@ async function main(): Promise<void> {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) void main();
+if (process.argv[1] && path.resolve(process.argv[1]) === WAITER_SCRIPT) void main();

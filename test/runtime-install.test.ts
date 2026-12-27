@@ -144,13 +144,13 @@ test('generated Claude hook commands load through native Node and fail closed be
   const root = resolve('.');
   const registrations = claudeHookEntries(root) as Record<string, Array<{ hooks: Array<{ command: string }> }>>;
   const command = registrations.PreToolUse![0]!.hooks[0]!.command;
-  const loaderSpecifier = pathToFileURL(join(root, 'node_modules/tsx/dist/loader.mjs')).href;
-  assert.ok(command.includes(loaderSpecifier));
+  const runner = join(root, 'bin/run.mjs').replaceAll('\\', '/');
+  assert.ok(command.includes(runner));
   const input = JSON.stringify({ hook_event_name: 'PreToolUse', cwd: root, tool_name: 'Bash', tool_input: { command: 'echo unsafe >NUL' } });
   const result = spawnSync('bash', ['--noprofile', '--norc', '-c', command], { input, encoding: 'utf8', timeout: 15000 });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision, 'deny');
-  const unavailable = command.replace(loaderSpecifier, pathToFileURL(join(root, '.local/nonexistent-acceptance-loader.mjs')).href);
+  const unavailable = command.replace(runner, join(root, '.local/nonexistent-acceptance-runner.mjs').replaceAll('\\', '/'));
   const failure = spawnSync('bash', ['--noprofile', '--norc', '-c', unavailable], { input, encoding: 'utf8', timeout: 15000 });
   assert.equal(failure.status, 2, failure.stderr);
 });
@@ -216,12 +216,17 @@ test('Claude hook registrations installed under another Node version collapse in
   } finally { await rm(scratch, { recursive: true, force: true }); }
 });
 
-test('runtime upgrades exact old Windows loader registrations without retaining duplicate broken hooks', async () => {
+for (const [era, loaderSpecifier, failClosed] of [
+  ['Windows path', join(resolve('.'), 'node_modules/tsx/dist/loader.mjs').replaceAll('\\', '/'), ''],
+  ['file URL', pathToFileURL(join(resolve('.'), 'node_modules/tsx/dist/loader.mjs')).href, ' || exit 2'],
+] as const) test(`runtime upgrades exact old ${era} loader registrations without retaining duplicate hooks`, async () => {
   const scratch = await mkdtemp(join(tmpdir(), 'mpx-runtime-hook-upgrade-'));
   const config: UserConfig = { accounts: { personal: { pi: join(scratch, 'unused-pi'), claude: scratch }, work: { pi: join(scratch, 'unused-work-pi'), claude: join(scratch, 'unused-work-claude') } }, domains: { personal: [], work: [] } };
   try {
     const root = resolve('.');
-    const old = JSON.parse(JSON.stringify(claudeHookEntries(root)).replaceAll(pathToFileURL(join(root, 'node_modules/tsx/dist/loader.mjs')).href, join(root, 'node_modules/tsx/dist/loader.mjs').replaceAll('\\', '/')).replaceAll(' || exit 2', ''));
+    const old = JSON.parse(JSON.stringify(claudeHookEntries(root))
+      .replaceAll(`'${join(root, 'bin/run.mjs').replaceAll('\\', '/')}' claude-hooks`, `--import '${loaderSpecifier}' '${join(root, 'src/claude-hooks.ts').replaceAll('\\', '/')}'`)
+      .replaceAll(' || exit 2', failClosed));
     const unrelated = { hooks: [{ type: 'command', command: 'preserve-native-owner' }] };
     old.SessionStart.push(unrelated);
     await writeFile(join(scratch, 'settings.json'), JSON.stringify({ hooks: old }));
