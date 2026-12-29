@@ -45,6 +45,7 @@ void test('allows narrow and non-force cleanup but blocks unsafe, mixed, travers
     for (const command of [
       'rm -rf /',
       'rm -fr src',
+      'mpx heavy --browser -- rm -rf src',
       'rm --recursive --force packages/app',
       'rm -rf node_modules src',
       'rm -rf ../node_modules',

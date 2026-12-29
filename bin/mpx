@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Finds the root without the substitution below: starting processes is the slow part of Git Bash.
+if [[ ${1-} == heavy && ${BASH_SOURCE[0]} == */* ]]; then
+  bin="${BASH_SOURCE[0]%/*}"
+  if [[ -n ${MSYSTEM-} && $bin =~ ^/([a-zA-Z])(/.*)$ ]]; then bin="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}"; fi
+  exec node "$bin/run.mjs" cli "$@"
+fi
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && { pwd -W 2>/dev/null || pwd; })"
 # MSYS would rewrite launch arguments such as `/skill` prompts as paths on the way into Node; the CLI
 # restores the caller's setting so harness shells keep normal path conversion.

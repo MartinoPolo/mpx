@@ -197,11 +197,25 @@ interface PreparedCommand {
   readonly unsupportedEnvOption?: string;
 }
 
+/** Whether `mpx heavy [options] -- <command>` wraps another command, which then needs the inspection. */
+export function isHeavyJob(words: readonly ShellWord[]): boolean {
+  return /(?:^|[\\/])mpx(?:\.cmd)?$/iu.test(words[0]?.value ?? '') && words[1]?.value === 'heavy';
+}
+
+export function heavyJobWords<Word extends ShellWord>(words: readonly Word[]): readonly Word[] {
+  const separator = words.findIndex(word => word.value === '--');
+  return separator < 0 ? [] : words.slice(separator + 1);
+}
+
 function commandWords(segment: readonly ShellWord[]): PreparedCommand {
   let index = 0;
   while (segment[index] && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(segment[index]?.value ?? '')) index += 1;
-  let words = segment.slice(index);
-  while (['command', 'builtin', 'exec', 'time'].includes(words[0]?.value ?? '')) words = words.slice(1);
+  let words: readonly ShellWord[] = segment.slice(index);
+  while (true) {
+    if (['command', 'builtin', 'exec', 'time'].includes(words[0]?.value ?? '')) words = words.slice(1);
+    else if (isHeavyJob(words)) words = heavyJobWords(words);
+    else break;
+  }
   if (words[0]?.value !== 'env') return { words };
 
   let envIndex = 1;

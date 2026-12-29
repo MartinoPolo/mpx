@@ -50,6 +50,10 @@ unrelated fixes separately.
 Run the narrowest relevant checks first, then repository checks. Add tests where the repository
 already uses them and where they validate behavior.
 
+Run browser test suites, full test gates and large builds through `mpx heavy [--browser] -- <command>`
+(`--browser` when it starts browsers). It waits only while the computer is full; add no worker or
+concurrency caps of your own.
+
 Prefer bounded, path-scoped reads (e.g. `git diff -- <files>`). Read full logs only when the
 relevant tail is insufficient.
 

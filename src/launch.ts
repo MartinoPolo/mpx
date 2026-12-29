@@ -221,7 +221,7 @@ export async function confirmLaunch(spec: Pick<LaunchSpec, 'requiresConfirmation
 }
 
 /** Force CRT quoting: libuv leaves bare LF-containing args unquoted, which MSYS splits. */
-function windowsArgument(value: string): string {
+export function windowsArgument(value: string): string {
   return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1')}"`;
 }
 

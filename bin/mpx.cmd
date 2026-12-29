@@ -1,4 +1,6 @@
 @echo off
+rem Without Git Bash, which would rewrite arguments such as /path on their way.
+if "%~1"=="heavy" node "%~dp0run.mjs" cli %* & call exit /b %%ERRORLEVEL%%
 if not defined MPX_APPS (
   echo MPX requires MPX_APPS to locate Git Bash. 1>&2
   exit /b 1

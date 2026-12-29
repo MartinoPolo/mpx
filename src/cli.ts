@@ -16,6 +16,7 @@ import { setupProject, orcaProjectSnippet } from './project.js';
 import { evaluateDangerousCommand } from './safeguards/dangerous.js';
 import { inspectNativePackages } from './native-packages.js';
 import { updatePiExtensions } from './pi-extension-update.js';
+import { heavyJobCommand } from './heavy-job.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const [command, ...args] = process.argv.slice(2);
@@ -238,6 +239,8 @@ async function main(): Promise<number> {
     case 'update-pi-extensions':
       if (args.length) throw new Error('Usage: mpx update-pi-extensions');
       return updatePiExtensions(await readUserConfig(userConfigPath()));
+    case 'heavy':
+      return heavyJobCommand(root, args);
     case 'resume':
       return resumeCommand(root, await readUserConfig(userConfigPath()), args);
     case 'project': {
@@ -255,7 +258,7 @@ async function main(): Promise<number> {
       return result.status === 'conflict' ? 1 : 0;
     }
     default:
-      console.log(`MPX development checkout\nCommands: build, status, update-pi-extensions, ${syncSyntax}, project setup, project config, check-dangerous, check-staged-secrets, check-package-manager, resume [--list|--preview|--launch], launch-preview, launch\nLocal implementation only: installed acceptance and live cutover remain gated.`);
+      console.log(`MPX development checkout\nCommands: build, status, update-pi-extensions, ${syncSyntax}, project setup, project config, check-dangerous, check-staged-secrets, check-package-manager, heavy, resume [--list|--preview|--launch], launch-preview, launch\nLocal implementation only: installed acceptance and live cutover remain gated.`);
       return command ? 1 : 0;
   }
 }

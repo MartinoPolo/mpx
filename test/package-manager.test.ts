@@ -303,6 +303,10 @@ void test('pipelines and background commands do not supply a parent cwd', async 
       const envCd = await evaluatePackageManager('env cd npm; npm install', root);
       assert.equal(envCd.decision, 'block');
       assert.match(envCd.diagnostics.join('\n'), /uses pnpm/i);
+
+      const heavyJob = await evaluatePackageManager('mpx heavy --browser -- npm test', root);
+      assert.equal(heavyJob.decision, 'block');
+      assert.match(heavyJob.diagnostics.join('\n'), /uses pnpm/i);
     },
   );
 });
