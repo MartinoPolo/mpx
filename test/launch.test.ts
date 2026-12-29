@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { constants, getPriority, setPriority, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createLaunchSpec, runLaunch, confirmLaunch, formatLaunchWarning } from '../src/launch.js';
 import { LAUNCH_WARNING_CODE, WARNING_SEVERITY, type RepositoryConfig, type UserConfig } from '../src/contracts.js';
+
+// A launch lowers this process too, which would starve the later tests' own commands on a busy machine.
+process.env.MPX_AGENT_PRIORITY = 'normal';
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'mpx-launch-'));
@@ -216,6 +219,36 @@ test('real disposable process receives positional arguments intact and exit stat
     assert.equal(code, 7);
     assert.deepEqual(JSON.parse(output), { args, cwd: f.root, account: 'work' });
   } finally { await f.cleanup(); }
+});
+
+test('Windows launches run the agent and what it starts below normal priority unless opted out', { skip: process.platform !== 'win32' }, async () => {
+  const f = await fixture();
+  const originalPriority = getPriority();
+  try {
+    const script = join(f.root, 'priority.mjs');
+    await writeFile(script, `import { execFileSync } from 'node:child_process';
+import { getPriority } from 'node:os';
+const grandchild = Number(execFileSync(process.execPath, ['-p', 'os.getPriority()'], { encoding: 'utf8' }));
+process.stdout.write(JSON.stringify([getPriority(), grandchild]));`);
+    const shim = join(f.root, 'native shim');
+    await writeFile(shim, '#!/usr/bin/env bash\nexec node "$@"\n');
+    const { PRIORITY_NORMAL, PRIORITY_BELOW_NORMAL } = constants.priority;
+    const launchedPriorities = async (executable: string) => {
+      setPriority(PRIORITY_NORMAL);
+      let output = '';
+      await runLaunch({ executable, args: [script], cwd: f.root, env: process.env, label: 'fixture', warnings: [], requiresConfirmation: false }, chunk => { output += chunk; });
+      return JSON.parse(output);
+    };
+    delete process.env.MPX_AGENT_PRIORITY;
+    assert.deepEqual(await launchedPriorities(process.execPath), [PRIORITY_BELOW_NORMAL, PRIORITY_BELOW_NORMAL]);
+    assert.deepEqual(await launchedPriorities(shim), [PRIORITY_BELOW_NORMAL, PRIORITY_BELOW_NORMAL]);
+    process.env.MPX_AGENT_PRIORITY = 'normal';
+    assert.deepEqual(await launchedPriorities(process.execPath), [PRIORITY_NORMAL, PRIORITY_NORMAL]);
+  } finally {
+    process.env.MPX_AGENT_PRIORITY = 'normal';
+    setPriority(originalPriority);
+    await f.cleanup();
+  }
 });
 
 test('all Git Bash wrapper entrypoints forward account and hostile-looking arguments to a shell shim', async () => {

@@ -139,6 +139,8 @@ personal-owned location only displays its warning and launches. Warnings never s
 Claude launches keep claude.ai connectors off (`ENABLE_CLAUDEAI_MCP_SERVERS=false` unless already
 set). A leading `--connectors` loads them for that session, e.g. `ccw --connectors -p "..."`.
 `deniedMcpServers` or `disableClaudeAiConnectors: true` in any settings file still blocks them.
+On Windows, agents launched through MPX and everything they start run below normal priority, so they use
+spare CPU without slowing other apps. Set `MPX_AGENT_PRIORITY=normal` to turn that off.
 Launch arguments skip MSYS path conversion, so `ccw "/mpx-skill"` keeps its slash; pass paths as
 `C:/...`, not `/c/...`. Pi's shell shim still converts them; use `//skill:name` there.
 Use `mpx launch-preview pi personal` to inspect without launching, or `pi --verbose` for expanded

@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { spawn } from 'node:child_process';
+import { constants, getPriority, setPriority } from 'node:os';
 import { createInterface, type Interface, type Key } from 'node:readline';
 import { comparablePath, homeDirectory } from './config.js';
 import { PACK_PATHS_ENV } from './claude-pack-presence.js';
@@ -8,7 +9,7 @@ import { claudeArgumentsWithSettings, projectClaudeSettings } from './claude-set
 import type { Account, Harness, LaunchSpec, LaunchWarning, PackSelection, ProjectSelection, UserConfig } from './contracts.js';
 import { LAUNCH_WARNING_CODE, launchWarningsRequireConfirmation, sortLaunchWarnings, WARNING_SEVERITY } from './contracts.js';
 
-const retainedMpx = new Set(['MPX_PROJECTS', 'MPX_WORK', 'MPX_CLONED', 'MPX_APPS', 'MPX_ONEDRIVE', 'MPX_AI_GENERATED', 'MPX_AI_RETAINED', 'MPX_TEMP', 'MPX_TEMP_EXTRA', 'MPX_OBSIDIAN_VAULT', 'MPX_PORT_OFFSET', 'MPX_PI_EXECUTABLE', 'MPX_CLAUDE_EXECUTABLE']);
+const retainedMpx = new Set(['MPX_PROJECTS', 'MPX_WORK', 'MPX_CLONED', 'MPX_APPS', 'MPX_ONEDRIVE', 'MPX_AI_GENERATED', 'MPX_AI_RETAINED', 'MPX_TEMP', 'MPX_TEMP_EXTRA', 'MPX_OBSIDIAN_VAULT', 'MPX_PORT_OFFSET', 'MPX_AGENT_PRIORITY', 'MPX_PI_EXECUTABLE', 'MPX_CLAUDE_EXECUTABLE']);
 export function cleanEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {};
   const removed = new Set(['PI_SESSION_ID', 'PI_SESSION_FILE', 'PI_MODEL', 'PI_PROVIDER', 'PI_REASONING_LEVEL', 'PI_CODING_AGENT_SESSION_DIR', 'PI_CODING_AGENT_DIR', 'CLAUDE_CONFIG_DIR']);
@@ -224,11 +225,23 @@ function windowsArgument(value: string): string {
   return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1')}"`;
 }
 
+/** Windows children inherit a below-normal priority, so lowering the launcher covers everything an agent starts. */
+function lowerAgentPriority(): void {
+  if (process.platform !== 'win32' || process.env.MPX_AGENT_PRIORITY === 'normal') return;
+  const belowNormal = constants.priority.PRIORITY_BELOW_NORMAL;
+  try {
+    if (getPriority() < belowNormal) setPriority(belowNormal);
+  } catch (error) {
+    console.error(`Agent keeps its normal priority: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 /** Positional forwarding through Git Bash only for native shell shims; never interpolate caller text. */
 export async function runLaunch(spec: LaunchSpec, capture?: (chunk: string) => void): Promise<number> {
   const needsBash = process.platform === 'win32' && !/\.(exe|com)$/i.test(spec.executable);
   const command = needsBash ? 'bash' : spec.executable;
   const args = needsBash ? ['--noprofile', '--norc', '-c', 'exec "$@"', 'mpx-launch', spec.executable, ...spec.args] : spec.args;
+  lowerAgentPriority();
   return new Promise<number>((accept, reject) => {
     const child = spawn(command, needsBash ? args.map(windowsArgument) : args, {
       cwd: spec.cwd, env: spec.env, shell: false, windowsVerbatimArguments: needsBash,
