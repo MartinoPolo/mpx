@@ -353,7 +353,7 @@ async function discoverGit(cwd: string, options: ResolveProjectOptions): Promise
   const executable = options.gitExecutable ?? 'git';
   const prefix = options.gitArguments ?? [];
   const run = (args: string[]) => execFileAsync(executable, [...prefix, ...args], {
-    cwd: TRUSTED_GIT_CWD, encoding: 'utf8', windowsHide: true, timeout: 3000,
+    cwd: TRUSTED_GIT_CWD, encoding: 'utf8', windowsHide: true, timeout: 15_000,
   });
   try {
     const { stdout } = await run(['-C', cwd, 'rev-parse', '--is-inside-work-tree', '--is-bare-repository']);
