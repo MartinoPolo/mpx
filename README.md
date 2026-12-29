@@ -108,6 +108,7 @@ Run from Git Bash in your project:
 | `mpx sync --preview` | Preview account-resource synchronization |
 | `mpx project setup . --preview` | Preview optional project setup |
 | `mpx project config <directory>` | Inspect resolved project configuration |
+| `mpx heavy [--browser] [--memory-gb <n>] -- <command>` | Run a heavy command at once, or wait while memory is nearly full or, with `--browser`, while the CPU is full and another browser job runs |
 | `remove-link <path>...` | Remove a junction or symbolic link and keep its target; Windows PowerShell's `Remove-Item -Recurse` deletes the target's contents |
 
 The account shortcuts require MPX's `bin/` to precede native launchers on `PATH`. Check with

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const TRUSTED_GIT_CWD = path.dirname(fileURLToPath(import.meta.url));
 import type { PolicyResult } from './contracts.js';
-import { existingDirectoryChange, inspectStaticShell, readHeredocBody } from './shell.js';
+import { existingDirectoryChange, heavyJobWords, inspectStaticShell, isHeavyJob, readHeredocBody } from './shell.js';
 
 interface Word {
   readonly value: string;
@@ -744,6 +744,10 @@ function unwrap(words: readonly Word[]): readonly Word[] {
     const name = executableName(result[0]?.value ?? '');
     if (name === 'command' || name === 'exec' || name === 'time' || SHELL_KEYWORD_PREFIXES.has(name)) {
       result = result.slice(1);
+      continue;
+    }
+    if (isHeavyJob(result)) {
+      result = heavyJobWords(result);
       continue;
     }
     if (name === 'sudo') {

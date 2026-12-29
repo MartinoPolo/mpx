@@ -19,6 +19,10 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   limit: Claude's built-in wait does not start in Remote Control sessions or notification-started
   turns, so the `StopFailure` hook waits for the reset and types a continue prompt through
   `orca terminal send`. It exits after one attempt and keeps only a per-session temp file.
+- **Hold heavy jobs back only while the computer is full.** `mpx heavy` has no job cap, never stops a
+  running job, and starts the command whenever its own check fails. It counts what programs may still
+  reserve besides free memory, because running out of that crashes the computer first. Jobs see each
+  other through one temp file per living process, so there is no queue to own.
 - **Keep independently chosen utilities independent.** MPX installation and retirement must not
   uninstall user utilities or absorb their state; ownership does not follow functional overlap.
 - **Support Git Bash as the Windows shell contract.** Preserve shell identity so native hooks run
