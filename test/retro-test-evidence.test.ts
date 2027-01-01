@@ -30,7 +30,8 @@ async function commit(directory: string, subject: string, files: string[], daysA
     await writeFile(join(directory, file), `${subject}\n`);
   }
   await git(directory, ['add', '-A']);
-  const committedAt = new Date(Date.now() - daysAgo * DAY_MILLISECONDS).toISOString();
+  /* Noon keeps the commit on its day in any time zone, also when the test runs around midnight. */
+  const committedAt = `${day(daysAgo)}T12:00:00`;
   await git(directory, ['commit', '-q', '--no-verify', '-m', subject], { GIT_AUTHOR_DATE: committedAt, GIT_COMMITTER_DATE: committedAt });
 }
 
