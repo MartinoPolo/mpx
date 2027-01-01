@@ -87,6 +87,10 @@ test('the work session\'s prompt names the work files and no personal part', asy
   assert.ok(prompt.includes('sources/work-projects/agreed-points-index.json --max-projects 3'), prompt);
   assert.ok(prompt.includes('sources/work-projects/retro-signals.json'));
   assert.doesNotMatch(prompt, /personal-projects/);
+
+  const evaluation: string = await workProjects.workSessionPrompt(weekDirectory, 'work-evaluation.md');
+  assert.doesNotMatch(evaluation, /%[A-Z_]+%|personal-projects/);
+  assert.ok(evaluation.includes('unassessed --part work --index'), evaluation);
 });
 
 async function withWeek<Result>(use: (weekDirectory: string, environment: NodeJS.ProcessEnv) => Promise<Result>): Promise<Result> {
@@ -99,7 +103,7 @@ async function withWeek<Result>(use: (weekDirectory: string, environment: NodeJS
   await writeJson('start.json', { kind: 'weekly', period: '2026-W50', window: INDEX.window });
   await writeJson(join('sources', 'agreed-points', 'index.json'), INDEX);
   await writeJson(join('sources', 'retro-signals.json'), RETRO);
-  const environment = { ...process.env, MPX_WORK: WORK_ROOT, MPX_ACTIVE_CONTENT_ROOT: '' };
+  const environment = { ...process.env, MPX_WORK: WORK_ROOT, MPX_ACTIVE_CONTENT_ROOT: '', MPX_REVIEW_INBOX: join(root, 'review-inbox') };
   try {
     return await use(weekDirectory, environment);
   } finally {
@@ -143,5 +147,19 @@ test('judge with a work part needs the mpx launchers and starts nothing without 
   await withWeek(async (weekDirectory, environment) => {
     await exec(process.execPath, [script, 'split', weekDirectory], { env: environment, timeout: 60_000 });
     await assert.rejects(exec(process.execPath, [script, 'judge', weekDirectory], { env: environment, timeout: 60_000 }), /MPX_ACTIVE_CONTENT_ROOT is not set/);
+  });
+});
+
+test('evaluate starts a work session only for work findings no agent has assessed', async () => {
+  await withWeek(async (weekDirectory, environment) => {
+    const evaluate = () => exec(process.execPath, [script, 'evaluate', weekDirectory], { env: environment, timeout: 60_000 });
+    const inbox = environment.MPX_REVIEW_INBOX ?? '';
+    await mkdir(inbox, { recursive: true });
+    const addProject = (project: string, folder: string) => writeFile(join(inbox, `${project}.json`), JSON.stringify({ project, folder, items: [{ id: 'F-000001', kind: 'forgotten', class: 'UNBUILT', title: 'Synthetic', fields: {}, sessionIds: [], status: 'pending', firstSeen: '2026-12-08', reports: [] }] }));
+
+    await addProject('notes', personalFolder('notes'));
+    assert.match((await evaluate()).stdout, /no work finding waits for an assessment; no session started/);
+    await addProject('billing', workFolder('billing'));
+    await assert.rejects(evaluate(), /MPX_ACTIVE_CONTENT_ROOT is not set/);
   });
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -148,7 +148,7 @@ test('audit checkpoints name the sessions still to read, the days no audit cover
 
     await command(inboxScript, 'checkpoint', '--project', 'demo', '--index', later);
     const coverage = await command(inboxScript, 'coverage', '--project', 'demo');
-    assert.match(coverage.output, /Demo: 3 sessions audited, 1 clean; 3 pending, 0 approved, 0 dismissed, 0 done\./, 'a session a pending finding names is not clean');
+    assert.match(coverage.output, /Demo: 3 sessions audited, 1 clean; 3 pending, 0 approved, 0 dismissed, 0 done, 0 settled\./, 'a session a pending finding names is not clean');
     assert.match(coverage.output, /Audited: 2026-11-01\.\.2026-11-14, 2026-11-29\.\.2026-12-12\./);
     assert.match(coverage.output, /Not audited between them: 2026-11-15\.\.2026-11-28\./);
     assert.match(coverage.output, /Read only in part \(0\): none\./, 'a later full read replaces the partial one');
@@ -203,5 +203,69 @@ test('the audit plan names the projects one run audits, most waiting sessions fi
 
     assert.equal((await command(inboxScript, 'unaudited', '--index', index, '--max-projects', '0')).exitCode, 2);
     assert.equal((await command(inboxScript, 'unaudited', '--index', index, '--project', 'Large', '--max-projects', '1')).exitCode, 2);
+  });
+});
+
+test('an agent assesses pending findings with evidence, and a settled one returns with new evidence or on reopen', async () => {
+  await withInbox(async ({ folder, command }) => {
+    const report = join(folder, 'forgotten-work.md');
+    await writeFile(report, FORGOTTEN_REPORT);
+    await command(inboxScript, 'add', '--kind', 'forgotten', '--project', 'Demo', '--report', report);
+    const [waiting, unbuilt, partial] = await listed(command);
+    const assess = async (entries: unknown) => {
+      const file = join(folder, 'assessments.json');
+      await writeFile(file, JSON.stringify(entries));
+      return command(inboxScript, 'assess', '--project', 'demo', '--from', file);
+    };
+    const settledEntry = { id: partial?.id, settle: 'built', why: 'The phone hides it too.', evidence: ['PhoneRail.svelte on main since 3 Dec'] };
+
+    const claimed = await assess([settledEntry, { id: unbuilt?.id, settle: 'built', why: 'The reply says done.', evidence: [] }]);
+    assert.equal(claimed.exitCode, 1);
+    assert.match(claimed.output, /Entry 2, F-[0-9a-f]{6}: "evidence" holds no line\./);
+    assert.equal((await listed(command)).length, 3, 'one refused entry records none');
+    assert.match((await assess([{ id: unbuilt?.id, verdict: 'implement', effort: 'small', value: 0, why: 'w', evidence: ['e'] }])).output, /"value" is a whole number from 1 to 100/);
+
+    await command(inboxScript, 'decide', '--project', 'demo', '--ids', waiting?.id ?? '', '--decision', 'approve');
+    const assessed = await assess([
+      settledEntry,
+      { id: unbuilt?.id, verdict: 'implement', effort: 'small', value: 70, why: 'Asked twice.', evidence: ['"show the count"'], expected: { figure: '3 clicks', words: 'less', basis: 'estimate' } },
+      { id: waiting?.id, settle: 'replaced', why: 'Gone.', evidence: ['removed'] },
+    ]);
+    assert.match(assessed.output, /Demo: 1 assessed, 1 settled; 1 already decided and left alone\./);
+    assert.deepEqual((await listed(command, '--status', 'approved')).map((item) => item.id), [waiting?.id], 'the user\'s decision stands');
+    assert.deepEqual((await listed(command)).map((item) => item.id), [unbuilt?.id]);
+
+    await command(inboxScript, 'add', '--kind', 'forgotten', '--project', 'Demo', '--report', report);
+    assert.deepEqual((await listed(command, '--status', 'settled')).map((item) => item.id), [partial?.id], 'the same evidence changes nothing');
+    await writeFile(report, FORGOTTEN_REPORT.replace('still shows it', 'shows it again'));
+    await command(inboxScript, 'add', '--kind', 'forgotten', '--project', 'Demo', '--report', report);
+    assert.deepEqual((await listed(command)).map((item) => item.id), [unbuilt?.id, partial?.id], 'new evidence brings a settled finding back');
+
+    await assess([settledEntry]);
+    await command(inboxScript, 'decide', '--project', 'demo', '--ids', partial?.id ?? '', '--decision', 'reopen');
+    const reopened = (await listed(command)).find((item) => item.id === partial?.id);
+    assert.equal(reopened !== undefined && 'assessment' in reopened, false, 'a reopened finding is assessed anew');
+  });
+});
+
+test('the findings to assess are listed for one part only, and a project in no known place for neither', async () => {
+  await withInbox(async ({ folder, command }) => {
+    const report = join(folder, 'retro.md');
+    await writeFile(report, RETRO_REPORT);
+    for (const name of ['personal/shop', 'work/billing']) await mkdir(join(folder, name), { recursive: true });
+    for (const project of ['Shop', 'Billing', 'Nowhere', 'Portal']) await command(inboxScript, 'add', '--kind', 'retro', '--project', project, '--report', report);
+    const index = join(folder, 'index.json');
+    await writeFile(index, JSON.stringify({ window: { start: '2026-11-01', end: '2026-11-14' }, projects: [{ project: 'Portal', folder: join(folder, 'personal', 'portal'), sessions: [{ folder: join(folder, 'work', 'worktrees', 'portal') }] }] }));
+    const places = { MPX_WORK: join(folder, 'work'), MPX_PROJECTS: join(folder, 'personal'), MPX_CLONED: join(folder, 'cloned') };
+    const unassessed = async (...options: string[]) => JSON.parse((await exec(process.execPath, [inboxScript, 'unassessed', '--json', '--index', index, ...options], { env: { ...process.env, ...places, MPX_REVIEW_INBOX: join(folder, 'inbox') }, timeout: 30_000 })).stdout);
+
+    const personal = await unassessed('--part', 'personal', '--max', '1');
+    assert.deepEqual([personal.shown, personal.left, personal.otherPart, personal.unknownProjects], [1, 1, 4, ['Nowhere']]);
+    assert.deepEqual(personal.projects.map((project: { project: string; folder: string }) => [project.project, project.folder]), [['Shop', join(folder, 'personal', 'shop')]]);
+    assert.doesNotMatch(JSON.stringify(personal), /Billing|Portal/, 'a work project is only counted');
+
+    const work = await unassessed('--part', 'work');
+    assert.deepEqual(work.projects.map((project: { project: string }) => project.project).sort(), ['Billing', 'Portal'], 'a project with a session in a work worktree is work');
+    assert.equal((await command(inboxScript, 'unassessed')).exitCode, 2, 'the part is always named');
   });
 });

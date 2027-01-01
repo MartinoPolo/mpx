@@ -131,7 +131,8 @@ node "<skill-dir>/scripts/review-inbox.mjs" add --kind retro --project <project>
 
 It keeps a copy of the report, prints each new finding with its id, and leaves a finding it
 already knew with my earlier decision. Leave a finding I dismissed before out of the plan, and
-name one I approved before as already approved.
+name one I approved before as already approved. A weekly brief's agent may have `settled` one
+with its evidence; name it as settled.
 
 ## 5. Repair plan
 
