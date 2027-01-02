@@ -116,6 +116,11 @@ conventions belong in `AGENTS.md`; rollout evidence and recovery belong in `migr
   processed for a finding is recorded in the inbox at the next build, so the brief, a voice review
   and the skills share one state. Only a retro finding the inbox recommends carries a suggested
   choice.
+- **A fix nobody asked for is merged by a script, not by an agent's judgement.** When the user lets
+  the weekly run build small fixes alone, `small-fix.mjs` measures before and after with one command
+  and is the only way such a fix is merged. `small-fix-rules.mjs` lists the files it may change, the
+  reading and counting parts of the agents' own tools. Instructions, settings, interface text, costs, other projects and work wait
+  for the user, and every finding taken counts toward the weekly limit, built or not.
 - **A scheduled weekly brief is bounded by the skill, not by the scheduler.** `start.mjs` refuses a
   second run of a week while one is under way, and the schedule's precheck (`precheck.mjs`) also
   skips the day a run already wrote its document; a run started by hand is never asked, since it
