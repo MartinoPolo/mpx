@@ -47,7 +47,7 @@ const LOG_TAIL_LINES = 6;
 const DECISION_WEEKS = 4;
 // A decision the core carried out or handed to its session can no longer be undone in the brief.
 const SETTLED_STATES = ['done', 'handed-over'];
-const INBOX_DECISION_OF = { seen: 'dismiss', action: 'approve', task: 'approve' };
+const INBOX_DECISION_OF = { seen: 'dismiss', action: 'approve', task: 'approve', implement: 'approve' };
 // The Agents chapter's lists of the review inbox's findings.
 const INBOX_LISTS = [
   { kind: 'retro', projectOf: (project, finding) => fieldOf(finding, 'Owner') || project, sessionOf: retroSession },

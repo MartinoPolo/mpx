@@ -475,6 +475,23 @@ test('the weekly document lists the assessed findings by kind and records what a
   });
 });
 
+test('a finding handed to one session with others leaves the list as approved', async () => {
+  await withFixture(async (fixture) => {
+    const weekDirectory = await startWeek(fixture);
+    await addToInbox(fixture, 'unfinished', INBOX_UNFINISHED_REPORT);
+    const [finding] = await pendingFindings(fixture);
+    await assess(fixture, [implement(finding?.id ?? '', 60)]);
+    await writeJson(join(fixture.retained, 'weekly-brief', '2026-W47', 'weekly-brief.json'), { kind: 'weekly' });
+    await writeJson(join(weekDirectory, 'weekly-brief.judgement.json'), {});
+    const decision = { itemId: await idOf('unfinished', 'shop', finding?.id ?? ''), choice: { kind: 'implement', launcher: 'cc', model: null }, processedState: 'handed-over' };
+    const { exitCode, stdout } = await withCore({ '/api/weekly-brief/2026-W47/decisions': { decisions: [decision] } }, (port) =>
+      runScript(fixture, join(weeklyScripts, 'weekly-brief.mjs'), [weekDirectory], { ALFRED_PORT: port }));
+    assert.equal(exitCode, 0, stdout);
+    assert.deepEqual((await readJson(join(weekDirectory, 'weekly-brief.json'))).chapters.agents.unfinished, []);
+    assert.match((await runScript(fixture, inboxScript, ['list', '--status', 'all'])).stdout, /approved: implement in the weekly brief 2026-W47/);
+  });
+});
+
 test('accept all is kept from a retro finding that asks for the user\'s yes or whose verdict is not to implement', async () => {
   await withFixture(async (fixture) => {
     const weekDirectory = await startWeek(fixture);
