@@ -10,7 +10,7 @@ triggers:
   weekly brief; weekly summary
 metadata:
   author: MartinoPolo
-  version: '0.4'
+  version: '0.5'
   category: utility
   mpx:
     schemaVersion: 1
@@ -22,9 +22,11 @@ metadata:
 
 Build the weekly brief document: next week's calendar and the Agents chapter, the change summaries
 and the findings that wait for my decision in three lists: retro, unfinished work and forgotten
-work, each checked by an agent and together at most twenty. The core serves the other chapters (projects, media, health, cleanup, reading, competition)
-without a model. Building it is read-only: the document suggests fixes and tasks, and I decide each
-in the Alfred control center. The scripts share the morning-brief skill's code, and the review
+work, each checked by an agent, beside what became of the ones agents built, together at most
+twenty. The core serves the other chapters (projects, media, health, cleanup, reading,
+competition) without a model. Building it changes no project: the document suggests fixes and tasks, and I
+decide each in the Alfred control center, except the small ones I let agents
+[build alone](#build-alone). The scripts share the morning-brief skill's code, and the review
 inbox is the forgotten-work skill's.
 
 ## Requirements
@@ -43,7 +45,7 @@ the background beside it until it reports nothing left; then
 
 ## Run
 
-Keep the turn open until step 9 is done: an Orca automation run closes its terminal, and every
+Keep the turn open until step 10 is done: an Orca automation run closes its terminal, and every
 process in it, as soon as the agent stops. Bound every command with a timeout; wait for background
 commands with a bounded foreground wait, never by ending the turn. Every session of the run is a
 subscription session: never give one an API key.
@@ -58,9 +60,10 @@ subscription session: never give one an API key.
    reads the week's agent changes the core counts into `sources/served.json` (the core may serve
    them only once the document exists) and rewrites the document. It first records in the review
    inbox what I decided in the earlier weeks' briefs (Seen dismisses a finding, a session or a task
-   approves it), then lists the inbox's assessed findings by kind, the most valuable of all lists
-   together, and counts the others. It prints the changes without a
-   summary, the findings, the problems, the app's validator and a summary line, and keeps the
+   approves it) and counts again the failures that earlier changes should have ended, about a
+   minute each and once a window, then lists the inbox's assessed findings by kind, the most
+   valuable of all lists together, and counts the others. It prints the changes without a summary,
+   the findings, the problems, the app's validator and a summary line, and keeps the
    report in `weekly-brief.log`. Exit code 2: the document is invalid or was not validated.
 3. Start these together, the first in the background, the others with a five-minute timeout each.
    Run the app's commands from the app's folder, `$MPX_PROJECTS/alfred-control-center`, where pnpm
@@ -92,7 +95,8 @@ subscription session: never give one an API key.
    valid.` and every problem you can fix is fixed. It merges the work session's retro findings.
    Without the core's changes, the retro signals, the agreed points, the work session or the inbox,
    the document is still written; report what was not read.
-9. `node "<skill-dir>/scripts/start.mjs" --done <periodDirectory>` ends the run, so the next one
+9. Build what I let agents [build alone](#build-alone), usually nothing.
+10. `node "<skill-dir>/scripts/start.mjs" --done <periodDirectory>` ends the run, so the next one
    may start. Run it also when an earlier step failed for good.
 
 ## Audit
@@ -136,12 +140,31 @@ per finding:
     default branch holds, with their day.
   - `expected`: `{ "figure", "words", "basis" }`, basis `measured` or `estimate`; leave it out for
     a feature without a number.
+  - `reversible` and `measurable`: `true` when one reverted PR undoes the whole change, and when
+    its effect can be counted or timed before and after. Leave them out when unsure.
   - `asks`: why it needs my yes, when it loosens a guard, changes an instruction I wrote, costs
     money, cannot be taken back or picks between my options.
 
 Write each project's entries to a file and record them:
 `node "<skill-dir>/scripts/review-inbox.mjs" assess --project <project> --from <file>`. A settled
 finding keeps its evidence in the inbox; `decide --decision reopen` brings it back.
+
+## Build alone
+
+`node "<skill-dir>/scripts/fixable.mjs" <periodDirectory>` names the findings this run may build
+without asking, with their project folders. It names none unless I turned this on in the app;
+never build anything it does not name. For each, one subagent:
+
+1. Checks the default branch first, and measures the state before the change. Without a number
+   before, it builds nothing.
+2. Makes the fix in a worktree and pull request of its own. When it turns out larger, riskier or a
+   matter of my choice, it stops and closes the pull request.
+3. Has a second agent check the fix and measure again the same way.
+4. Merges it under the project's own rules only after that check passed.
+
+Record each with `node "<skill-dir>/scripts/review-inbox.mjs" outcome --project <project> --from <file>`
+(`outcome --help` shows the file's shape), also one left unbuilt, then rerun `weekly-brief.mjs`.
+Send no notification.
 
 ## Judgement
 
@@ -194,6 +217,6 @@ by the next one: its window follows the latest brief, up to the app's longest we
 
 Report the sources not read and why, the audit's gaps and the projects it left out, the work
 session's (its `Work projects` line; when it failed, every work project is a gap), and the
-gatherer cost. Then the validator's verdict, the problems `weekly-brief.mjs` printed and its last
-summary line. End with the [result line]({{MPX_SHARED_INSTRUCTIONS}}/RESULT_LINE.md) linking
+gatherer cost. Name each fix built alone with its pull request, before and after. Then the
+validator's verdict, the problems `weekly-brief.mjs` printed and its last summary line. End with the [result line]({{MPX_SHARED_INSTRUCTIONS}}/RESULT_LINE.md) linking
 `weekly-brief.json`.
