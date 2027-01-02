@@ -15,6 +15,9 @@
 //   assess --project <name> --from <assessments.json>
 //       records an agent's assessments of pending findings: a verdict that waits for the user, or a settled finding,
 //       which leaves the list with its evidence and returns with `decide --decision reopen` or with new evidence
+//   outcome --project <name> --from <outcomes.json>
+//       records what became of findings an agent built, took back or left; the state and the number shown are worked out
+//       here (outcome.mjs). A finding is found by its id under any project; --help prints the file's shape
 //   checkpoint --project <name> --index <agreed-points index.json>
 //       records the index's window and sessions as audited
 //   unaudited --project <name> --index <agreed-points index.json> [--json]
@@ -29,6 +32,9 @@ import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { judgeOutcome, OUTCOME_HELP, readOutcome, readSessionCount, recountWindows, RESULT_STATES, takeBackAssessment } from './outcome.mjs';
+
+export { recountWindows, RESULT_STATES };
 
 const USAGE = [
   'Usage: review-inbox.mjs add --kind retro|unfinished|forgotten --project <name> --report <file>',
@@ -36,6 +42,7 @@ const USAGE = [
   '       review-inbox.mjs decide --project <name> --ids <id>[,<id>...] --decision approve|dismiss|done|reopen [--action <text>] [--note <text>]',
   '       review-inbox.mjs unassessed --part personal|work [--index <agreed-points index.json>] [--max <n>] [--json]',
   '       review-inbox.mjs assess --project <name> --from <assessments.json>',
+  '       review-inbox.mjs outcome --project <name> --from <outcomes.json>',
   '       review-inbox.mjs checkpoint --project <name> --index <agreed-points index.json>',
   '       review-inbox.mjs unaudited --project <name> --index <agreed-points index.json> [--json]',
   '       review-inbox.mjs unaudited --index <agreed-points index.json> [--max-projects <n>] [--json]',
@@ -53,6 +60,8 @@ export const EFFORTS = ['small', 'medium', 'large'];
 export const MEASURE_BASES = ['measured', 'estimate'];
 // Why an agent closes a finding itself.
 export const SETTLE_REASONS = ['built', 'replaced', 'not-worth-it', 'once'];
+// What an agent says of a change it could make alone: that it can be taken back, and that its effect can be measured.
+export const SAFETY_MARKS = ['reversible', 'measurable'];
 const MAX_VALUE = 100;
 const PARTS = ['personal', 'work'];
 const UNKNOWN_PART = 'unknown';
@@ -161,8 +170,9 @@ async function storedProjects(project) {
   return Promise.all(names.sort().map((name) => readProject(name.slice(0, -'.json'.length))));
 }
 
-/** New evidence makes an agent's assessment stale; the user's own decision stands. */
+/** New evidence makes an agent's assessment stale, unless it only confirms that a change did not help; the user's own decision stands. */
 function forgetAssessment(item) {
+  if (item.assessment?.takesBack) return;
   delete item.assessment;
   if (item.status !== 'settled') return;
   item.status = 'pending';
@@ -314,10 +324,11 @@ async function placeReader(indexedProjects) {
   };
 }
 
-/** The folder and part of each project with stored findings, by its name. */
-export async function projectPlaces(indexFile) {
+/** The folder and part of each project with stored findings, and of each of `moreNames`, by its name. */
+export async function projectPlaces(indexFile, moreNames = []) {
   const placeOf = await placeReader(indexFile ? (await readIndex(indexFile)).projects : []);
-  return new Map((await storedProjects()).map((stored) => [stored.project, placeOf(stored)]));
+  const named = moreNames.map((project) => ({ project }));
+  return new Map([...named, ...(await storedProjects())].map((stored) => [stored.project, placeOf(stored)]));
 }
 
 /** The pending findings without an assessment, a retro finding first, then what blocks work, each with its project. */
@@ -364,7 +375,10 @@ function readAssessment(entry, at) {
   if (!VERDICTS.includes(entry.verdict)) throw refuse(`"verdict" is ${VERDICTS.join(', ')}, not "${entry.verdict}".`);
   if (!EFFORTS.includes(entry.effort)) throw refuse(`"effort" is ${EFFORTS.join(', ')}, not "${entry.effort}".`);
   if (!Number.isInteger(entry.value) || entry.value < 1 || entry.value > MAX_VALUE) throw refuse(`"value" is a whole number from 1 to ${MAX_VALUE}.`);
-  return { verdict: entry.verdict, value: entry.value, effort: entry.effort, why, evidence, expected: readExpected(entry.expected, refuse), asks: trimmedText(entry.asks) || null };
+  return {
+    verdict: entry.verdict, value: entry.value, effort: entry.effort, why, evidence, expected: readExpected(entry.expected, refuse), asks: trimmedText(entry.asks) || null,
+    ...Object.fromEntries(SAFETY_MARKS.filter((mark) => entry[mark] === true).map((mark) => [mark, true])),
+  };
 }
 
 function readExpected(expected, refuse) {
@@ -375,16 +389,21 @@ function readExpected(expected, refuse) {
   return { figure, words, basis: expected.basis };
 }
 
+async function readEntries(file, name) {
+  let entries;
+  try {
+    entries = JSON.parse(await readFile(file, 'utf8'));
+  } catch (error) {
+    throw new InboxFailure(`${file} cannot be read: ${error.message}`);
+  }
+  if (!Array.isArray(entries)) throw new InboxFailure(`${file} holds no list of ${name}.`);
+  return entries;
+}
+
 async function assessCommand(commandArguments) {
   const options = readOptions(commandArguments, ['project', 'from']);
   required(options, ['project', 'from']);
-  let entries;
-  try {
-    entries = JSON.parse(await readFile(options.from, 'utf8'));
-  } catch (error) {
-    throw new InboxFailure(`${options.from} cannot be read: ${error.message}`);
-  }
-  if (!Array.isArray(entries)) throw new InboxFailure(`${options.from} holds no list of assessments.`);
+  const entries = await readEntries(options.from, 'assessments');
   const stored = await readProject(options.project);
   const assessedAt = new Date().toISOString();
   const assessments = entries.map((entry, index) => {
@@ -402,6 +421,93 @@ async function assessCommand(commandArguments) {
   await writeProject(stored);
   const settled = open.filter(({ assessment }) => assessment.settle).length;
   console.log(`${stored.project}: ${open.length - settled} assessed, ${settled} settled; ${assessments.length - open.length} already decided and left alone.`);
+}
+
+/** Keeps an outcome on its finding, judged as of `day`; a change that did not help returns as a finding to take back. */
+function keepOutcome(item, outcome, at, day) {
+  const judged = judgeOutcome(outcome, day);
+  const isNews = judged.state !== item.outcome?.judged?.state || outcome.recordedAt === at;
+  item.outcome = { ...outcome, judged, judgedAt: isNews ? at : item.outcome.judgedAt };
+  if (judged.state !== RESULT_STATES.noEffect) {
+    item.status = 'done';
+    item.decision = { decision: 'done', at: item.outcome.judgedAt, by: 'agent', note: outcome.did };
+    return;
+  }
+  item.assessment = takeBackAssessment(item.outcome, at);
+  item.status = 'pending';
+  item.decision = { decision: 'reopen', at, by: 'agent', note: item.assessment.why };
+}
+
+/** The finding an outcome names, under its own project whatever project the session worked in, or a new one from its title. */
+function findOutcomeItem(entry, projects, named, day, refuse) {
+  const id = trimmedText(entry?.id);
+  if (!id) throw refuse('"id" is missing.');
+  const stored = [named, ...projects].find((candidate) => candidate.items.some((item) => item.id === id));
+  if (stored) return { stored, item: stored.items.find((candidate) => candidate.id === id) };
+  const title = trimmedText(entry.title);
+  if (!title) throw refuse(`the inbox has no finding ${id}; add its "title" to keep it.`);
+  const item = { id, kind: 'retro', class: 'Built', title, fields: {}, sessionIds: [], recommended: null, status: 'pending', firstSeen: day, lastSeen: day, reports: [] };
+  named.items.push(item);
+  return { stored: named, item };
+}
+
+async function outcomeCommand(commandArguments) {
+  if (commandArguments.includes('--help')) {
+    console.log(OUTCOME_HELP);
+    return;
+  }
+  const options = readOptions(commandArguments, ['project', 'from']);
+  required(options, ['project', 'from']);
+  const entries = await readEntries(options.from, 'outcomes');
+  const named = await readProject(options.project);
+  const projects = (await storedProjects()).filter(({ project }) => projectSlug(project) !== projectSlug(named.project));
+  const at = new Date().toISOString();
+  const changed = new Map();
+  for (const [index, entry] of entries.entries()) {
+    const refuse = (reason) => new InboxFailure(`Entry ${index + 1}: ${reason}`);
+    const { stored, item } = findOutcomeItem(entry, projects, named, at.slice(0, 10), refuse);
+    if (item.status === 'dismissed' || item.status === 'settled') throw refuse(`${item.id} is ${item.status}; reopen it first.`);
+    const left = trimmedText(entry.left);
+    if (left) {
+      if (!item.assessment?.takesBack) delete item.assessment;
+      item.status = 'pending';
+      item.decision = { decision: 'reopen', at, by: 'agent', note: left };
+    } else {
+      const outcome = readOutcome(entry, at.slice(0, 10), refuse);
+      const earlier = item.outcome;
+      const measure = outcome.measure ?? (outcome.reverted ? (earlier?.measure ?? null) : null);
+      const expected = earlier ? earlier.expected : (item.assessment?.expected ?? null);
+      keepOutcome(item, { ...outcome, measure, expected, recordedAt: at }, at, at.slice(0, 10));
+    }
+    changed.set(stored.project, stored);
+    console.log(`${item.id} ${left ? 'back on the list' : item.outcome.judged.state}`);
+  }
+  for (const stored of changed.values()) await writeProject(stored);
+}
+
+/** The findings agents built whose effect is still being measured, each with its project. */
+export async function earlyOutcomes() {
+  return (await findingsOf({ status: 'done' })).flatMap(({ project, items }) => items.filter((item) => item.outcome?.judged.state === RESULT_STATES.early).map((item) => ({ project, item })));
+}
+
+/** Judges a change again, with its failure's sessions `before` it, null to keep the known ones, and `after` it through `lastDay`; `counts` is null when they could not be counted. */
+export async function judgeAgain(project, id, counts, lastDay) {
+  const stored = await readProject(project);
+  const item = stored.items.find((candidate) => candidate.id === id);
+  if (item?.status !== 'done' || !item.outcome) return;
+  const read = (name) => readSessionCount(counts?.[name], name, (reason) => new InboxFailure(reason));
+  const { measure } = item.outcome;
+  const after = read('after');
+  const counted = after === null ? item.outcome : { ...item.outcome, measure: { ...measure, before: read('before') ?? measure.before, after }, countedThrough: lastDay };
+  keepOutcome(item, counted, new Date().toISOString(), lastDay);
+  await writeProject(stored);
+}
+
+/** Marks findings as taken by the run of `period` that builds them without asking; they stay on the list until built. */
+export async function claimFindings(project, ids, period) {
+  const stored = await readProject(project);
+  for (const item of stored.items.filter((candidate) => ids.includes(candidate.id))) item.claimedBy = period;
+  await writeProject(stored);
 }
 
 async function listCommand(commandArguments) {
@@ -570,7 +676,7 @@ async function coverageCommand(commandArguments) {
   }
 }
 
-const COMMANDS = { add: addCommand, list: listCommand, decide: decideCommand, unassessed: unassessedCommand, assess: assessCommand, checkpoint: checkpointCommand, unaudited: unauditedCommand, coverage: coverageCommand };
+const COMMANDS = { add: addCommand, list: listCommand, decide: decideCommand, unassessed: unassessedCommand, assess: assessCommand, outcome: outcomeCommand, checkpoint: checkpointCommand, unaudited: unauditedCommand, coverage: coverageCommand };
 
 export async function main([commandName, ...commandArguments]) {
   try {

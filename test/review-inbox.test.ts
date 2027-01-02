@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
@@ -268,4 +269,75 @@ test('the findings to assess are listed for one part only, and a project in no k
     assert.deepEqual(work.projects.map((project: { project: string }) => project.project).sort(), ['Billing', 'Portal'], 'a project with a session in a work worktree is work');
     assert.equal((await command(inboxScript, 'unassessed')).exitCode, 2, 'the part is always named');
   });
+});
+
+type Outcome = { judged: { state: string; figure: string | null; metric: string | null; before: string | null; after: string | null }; expected: unknown };
+
+const RENDER_MEASURE = { metric: 'render time', unit: 's', better: 'lower', variation: 8, before: { value: 412, sample: 'median of 5 runs' }, after: { value: 369, sample: 'median of 5 runs' } };
+
+test('an outcome shows a number only for what was measured before, and a change that did not help returns to be taken back', async () => {
+  await withInbox(async ({ folder, command }) => {
+    const reportFile = join(folder, 'retro.md');
+    await writeFile(reportFile, RETRO_REPORT);
+    await command(inboxScript, 'add', '--kind', 'retro', '--project', 'demo', '--report', reportFile);
+    const list = async (): Promise<(Item & { outcome?: Outcome; assessment?: { why: string; verdict: string } })[]> => JSON.parse((await command(inboxScript, 'list', '--status', 'all', '--json')).output)[0].items;
+    const [guard, port] = await list();
+    const record = async (entry: Record<string, unknown>, project = 'demo') => {
+      const file = join(folder, 'outcomes.json');
+      await writeFile(file, JSON.stringify([{ did: 'Allowed it', checked: 'A second agent ran it', change: 'https://github.com/example/demo/pull/1', ...entry }]));
+      return command(inboxScript, 'outcome', '--project', project, '--from', file);
+    };
+    const stored = async (id: string) => (await list()).find((item) => item.id === id);
+
+    assert.match((await command(inboxScript, 'outcome', '--help')).output, /"sessionsWithSignature"/);
+    assert.match((await record({ id: guard!.id, checked: '' })).output, /"checked" is missing/);
+    assert.match((await record({ id: 'R-000000' })).output, /add its "title"/);
+
+    assert.equal((await record({ id: guard!.id, measure: RENDER_MEASURE }, 'mpx')).exitCode, 0, 'a finding is found under its own project');
+    const kept = await stored(guard!.id);
+    assert.equal(kept?.status, 'done');
+    assert.deepEqual(kept?.outcome?.judged, { state: 'kept', figure: '−10%', metric: 'render time', before: '412 s, median of 5 runs', after: '369 s, median of 5 runs' });
+
+    await record({ id: port!.id, measure: { ...RENDER_MEASURE, before: null } });
+    assert.deepEqual((await stored(port!.id))?.outcome?.judged, { state: 'delivered', figure: null, metric: null, before: null, after: null }, 'no state before, no number');
+
+    await record({ id: port!.id, measure: { ...RENDER_MEASURE, after: { value: 406, sample: 'median of 5 runs' } } });
+    const unhelpful = await stored(port!.id);
+    assert.equal(unhelpful?.status, 'pending', 'a gain within the usual variation is no effect');
+    assert.match(unhelpful?.assessment?.why ?? '', /did not help: 412 s, median of 5 runs before, 406 s/);
+    await record({ id: port!.id, reverted: true, did: 'Took the hint out' });
+    const reverted = await stored(port!.id);
+    assert.equal(reverted?.status, 'done');
+    assert.equal(reverted?.outcome?.judged.state, 'reverted');
+    assert.equal(reverted?.outcome?.judged.figure, 'No effect');
+
+    await record({ id: 'retro-abc', title: 'A failure only the brief named', measure: null });
+    assert.equal((await stored('retro-abc'))?.status, 'done');
+    await record({ id: 'retro-abc', left: 'It no longer happens' });
+    assert.equal((await stored('retro-abc'))?.status, 'pending');
+  });
+});
+
+test('a failure counts as ended only once enough sessions ran without it', async () => {
+  const { chanceOfAtMost, judgeOutcome, recountWindows } = await import(pathToFileURL(resolve('content/skills/forgotten-work/scripts/outcome.mjs')).href);
+  const outcome = (after: unknown, withSignature = 14) => ({
+    changedAt: '2026-12-01', measure: { metric: 'sessions where the hook fails', signature: 'x', project: null, minimumSample: 10, before: { sessionsActive: 45, sessionsWithSignature: withSignature }, after },
+  });
+  const state = (after: unknown, today = '2026-12-12', withSignature?: number) => judgeOutcome(outcome(after, withSignature), today);
+
+  assert.ok(Math.abs(chanceOfAtMost(2, 10, 0.5) - 56 / 1024) < 1e-12);
+  assert.equal(chanceOfAtMost(10, 10, 1), 1);
+  assert.deepEqual(state(null), { state: 'early', figure: null, metric: '0 of 10 sessions so far', before: '14 of 45 sessions', after: null });
+  assert.equal(state({ sessionsActive: 9, sessionsWithSignature: 0 }).state, 'early');
+  assert.equal(state({ sessionsActive: 12, sessionsWithSignature: 0 }, undefined, 2).state, 'early', 'a rare failure needs more sessions');
+  assert.deepEqual(state({ sessionsActive: 12, sessionsWithSignature: 0 }), { state: 'kept', figure: '31 → 0', metric: 'sessions where the hook fails, per 100', before: '14 of 45 sessions', after: '0 of 12 sessions' });
+  assert.equal(state({ sessionsActive: 20, sessionsWithSignature: 4 }).state, 'early', 'a little better may be chance');
+  assert.equal(state({ sessionsActive: 20, sessionsWithSignature: 7 }).state, 'no-effect');
+  assert.equal(state({ sessionsActive: 20, sessionsWithSignature: 4 }, '2026-12-29').figure, 'Not clear', 'four weeks without an answer close it');
+
+  const early = { ...outcome(null), judged: { state: 'early' } };
+  assert.deepEqual(recountWindows(early, '2026-12-10'), { before: { start: '2026-11-17', end: '2026-11-30' }, after: { start: '2026-12-02', end: '2026-12-10' } });
+  assert.equal(recountWindows(early, '2026-12-01'), null);
+  assert.equal(recountWindows({ ...early, countedThrough: '2026-12-10' }, '2026-12-10'), null);
+  assert.deepEqual(recountWindows({ ...early, countedThrough: '2026-12-10' }, '2026-12-17'), { before: null, after: { start: '2026-12-02', end: '2026-12-17' } }, 'the baseline is counted once');
 });

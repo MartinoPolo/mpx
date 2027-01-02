@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, normalize, resolve } from 'node:path';
+import { basename, dirname, join, normalize, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -532,6 +532,129 @@ test('at most twenty findings are shown, the most valuable of all lists, and the
       forgotten: { waiting: 1, settled: [{ reason: 'built', count: 1 }], later: 0 },
     });
     assert.equal((await pendingFindings(fixture)).length, 24, 'nothing left out is lost');
+  });
+});
+
+// An app whose signature count answers from `counts`, by the signature the script asks for, before and after 15 November.
+async function writeCountingApp(fixture: Fixture, counts: Record<string, unknown>): Promise<void> {
+  const app = join(fixture.projects, 'alfred-control-center');
+  const manifest = await readJson(join(app, 'package.json'));
+  await writeJson(join(app, 'package.json'), { ...manifest, scripts: { ...manifest.scripts, 'brief:retro-signals': 'node count.mjs' } });
+  await writeFile(join(app, 'count.mjs'), `import { readFileSync, writeFileSync } from 'node:fs';
+const option = (name) => process.argv[process.argv.indexOf(name) + 1];
+const windows = ${JSON.stringify(counts)}[readFileSync(option('--signature-file'), 'utf8')];
+const count = option('--end') < '2026-11-15' ? windows?.before : windows?.after;
+if (count === 'no session') console.error('Unknown project "shop". Projects with sessions in the window: none.');
+if (!count || count === 'no session') process.exit(2);
+writeFileSync(option('--out'), JSON.stringify({ window: { start: option('--start'), end: option('--end') }, ...count }));
+`);
+}
+
+const builtFinding = (id: string, signature: string, judgedAt: string) => ({
+  id, kind: 'retro', class: 'Fix the tool', title: `${signature} failed`, fields: { Owner: 'mpx' }, sessionIds: [], recommended: true, firstSeen: '2026-11-01', lastSeen: '2026-11-01', reports: [],
+  status: 'done', decision: { decision: 'done', at: judgedAt, by: 'agent' },
+  outcome: {
+    did: `Fixed ${signature}`, checked: 'A second agent ran it', change: 'https://github.com/example/mpx/pull/7', changedAt: '2026-11-15', expected: null, recordedAt: judgedAt, judgedAt,
+    measure: { metric: 'sessions where it fails', signature, project: null, minimumSample: 10, before: { sessionsActive: 40, sessionsWithSignature: 20 }, after: null },
+    judged: { state: 'early', figure: null, metric: '0 of 10 sessions so far', before: '20 of 40 sessions', after: null },
+  },
+});
+
+test('what agents built is counted again: an ended failure is kept, one that goes on returns to be taken back', async () => {
+  await withFixture(async (fixture) => {
+    const weekDirectory = await startWeek(fixture);
+    const baseline = { sessionsActive: 40, sessionsWithSignature: 20 };
+    await writeCountingApp(fixture, {
+      ended: { before: baseline, after: { sessionsActive: 20, sessionsWithSignature: 0 } }, lasting: { before: baseline, after: { sessionsActive: 20, sessionsWithSignature: 12 } },
+      idle: { before: baseline, after: 'no session' }, mistyped: { before: { sessionsActive: 40, sessionsWithSignature: 0 }, after: { sessionsActive: 20, sessionsWithSignature: 0 } },
+    });
+    const before = '2026-11-16T08:00:00.000Z';
+    const old = builtFinding('R-00000d', 'old', before);
+    await writeJson(join(fixture.retained, 'review-inbox', 'shop.json'), {
+      project: 'shop', folder: join(fixture.projects, 'shop'),
+      items: [builtFinding('R-00000a', 'ended', before), builtFinding('R-00000b', 'lasting', before), builtFinding('R-00000c', 'uncounted', before), builtFinding('R-00000e', 'idle', before), builtFinding('R-00000f', 'mistyped', before), { ...old, outcome: { ...old.outcome, judged: { ...old.outcome.judged, state: 'kept' } } }],
+    });
+    await writeJson(join(weekDirectory, 'weekly-brief.judgement.json'), {});
+    // The decision that built the failing change must not approve taking it back.
+    await writeJson(join(fixture.retained, 'weekly-brief', '2026-W47', 'weekly-brief.json'), { kind: 'weekly' });
+    const decision = { itemId: await idOf('retro', 'shop', 'R-00000b'), choice: { kind: 'implement' }, processedState: 'handed-over', updatedAt: before };
+    const environment = { MPX_WORK: join(fixture.root, 'work-projects') };
+    const { exitCode, stdout } = await withCore({ '/api/weekly-brief/2026-W47/decisions': { decisions: [decision] } }, (port) =>
+      runScript(fixture, join(weeklyScripts, 'weekly-brief.mjs'), [weekDirectory], { ...environment, ALFRED_PORT: port }));
+    assert.equal(exitCode, 0, stdout);
+
+    const { results, retro } = (await readJson(join(weekDirectory, 'weekly-brief.json'))).chapters.agents;
+    assert.deepEqual(results.map(({ title, state, figure, after }: Record<string, unknown>) => [title, state, figure, after]), [
+      ['ended failed', 'kept', '50 → 0', '0 of 20 sessions'],
+      ['mistyped failed', 'delivered', null, null],
+      ['uncounted failed', 'early', null, null],
+      ['idle failed', 'early', null, null],
+    ], 'a result of an earlier week is not repeated, and a signature that matches nothing proves nothing');
+    assert.match(stdout, /Result R-00000c could not be counted again/);
+    assert.doesNotMatch(stdout, /Result R-00000e/, 'no session of the project ran, which is no problem');
+    assert.match(stdout, /Built by agents: 1 kept, 0 reverted, 1 delivered, 2 early/);
+    assert.equal(retro.length, 1);
+    assert.equal(retro[0].title, 'Take back: lasting failed');
+    assert.equal(retro[0].because, 'The change did not help: 20 of 40 sessions before, 12 of 20 sessions after.');
+    assert.match(retro[0].options[0].execution.prompt, /Undo only this change.*"reverted": true/);
+    assert.equal('workEvidence' in retro[0], false, 'a personal project');
+  });
+});
+
+test('a finding reopened after a brief decided it stays on the list', async () => {
+  await withFixture(async (fixture) => {
+    const weekDirectory = await startWeek(fixture);
+    await addToInbox(fixture, 'unfinished', INBOX_UNFINISHED_REPORT);
+    const [finding] = await pendingFindings(fixture);
+    const outcomes = join(fixture.root, 'outcomes.json');
+    await writeJson(outcomes, [{ id: finding?.id, left: 'The branch is gone.' }]);
+    assert.equal((await runScript(fixture, inboxScript, ['outcome', '--project', 'shop', '--from', outcomes])).exitCode, 0);
+    await assess(fixture, [implement(finding?.id ?? '', 60)]);
+    await writeJson(join(fixture.retained, 'weekly-brief', '2026-W47', 'weekly-brief.json'), { kind: 'weekly' });
+    await writeJson(join(weekDirectory, 'weekly-brief.judgement.json'), {});
+    const decision = { itemId: await idOf('unfinished', 'shop', finding?.id ?? ''), choice: { kind: 'implement' }, processedState: 'handed-over', updatedAt: '2026-11-21T08:00:00.000Z' };
+    const { exitCode, stdout } = await withCore({ '/api/weekly-brief/2026-W47/decisions': { decisions: [decision] } }, (port) =>
+      runScript(fixture, join(weeklyScripts, 'weekly-brief.mjs'), [weekDirectory], { ALFRED_PORT: port }));
+    assert.equal(exitCode, 0, stdout);
+    const { unfinished } = (await readJson(join(weekDirectory, 'weekly-brief.json'))).chapters.agents;
+    assert.equal(unfinished.length, 1);
+    assert.equal(unfinished[0].workEvidence, true, 'a project in no known place may be work');
+  });
+});
+
+test('agents build alone only small, reversible, measurable retro fixes of personal projects, three a week, once the user allows it', async () => {
+  await withFixture(async (fixture) => {
+    const weekDirectory = await startWeek(fixture);
+    const workRoot = join(fixture.root, 'work-projects');
+    for (const folder of [join(fixture.projects, 'shop'), join(fixture.projects, 'mpx'), join(workRoot, 'client')]) await mkdir(folder, { recursive: true });
+    const finding = (id: string, changes: Record<string, unknown> = {}, assessment: Record<string, unknown> = {}) => ({
+      id, kind: 'retro', class: 'Fix the tool', title: `Point ${id}`, fields: { Owner: 'mpx', Change: 'allow it' }, sessionIds: [], recommended: true, status: 'pending', firstSeen: '2026-11-01', lastSeen: '2026-11-01', reports: [],
+      assessment: { verdict: 'implement', value: 60, effort: 'small', why: 'It repeats.', evidence: ['x'], expected: null, asks: null, reversible: true, measurable: true, ...assessment }, ...changes,
+    });
+    await writeJson(join(fixture.retained, 'review-inbox', 'shop.json'), { project: 'shop', items: [
+      finding('R-000001', {}, { value: 90 }), finding('R-000002', {}, { asks: 'It loosens a guard.' }), finding('R-000003', {}, { effort: 'medium' }), finding('R-000004', {}, { reversible: undefined }),
+      finding('R-000005', { kind: 'forgotten' }), finding('R-000006', { fields: { Owner: 'client' } }), finding('R-000007', {}, { value: 10 }), finding('R-000008', {}, { value: 80 }), finding('R-000009'),
+      finding('R-00000a', {}, { value: 70 }), finding('R-00000b', {}, { value: 95 }),
+    ] });
+    await writeJson(join(fixture.retained, 'review-inbox', 'client.json'), { project: 'client', items: [finding('R-0000ff', {}, { value: 99 })] });
+    const decisions = { [`/api/weekly-brief/${basename(weekDirectory)}/decisions`]: { decisions: [{ itemId: await idOf('retro', 'shop', 'R-00000b'), choice: { kind: 'seen' } }] } };
+    const fixable = async (answers: Record<string, unknown>) =>
+      JSON.parse((await withCore(answers, (port) => runScript(fixture, join(weeklyScripts, 'fixable.mjs'), [weekDirectory], { ALFRED_PORT: port, MPX_WORK: workRoot }))).stdout);
+
+    for (const answers of [{}, { '/api/weekly-brief/autonomy': { autonomy: 'ask' }, ...decisions }, { '/api/weekly-brief/autonomy': { autonomy: 'everything' }, ...decisions }, { '/api/weekly-brief/autonomy': { autonomy: 'small-fixes' } }]) {
+      const refused = await fixable(answers);
+      assert.deepEqual([refused.allowed, refused.findings], [false, []], refused.reason);
+    }
+
+    const allowed = { '/api/weekly-brief/autonomy': { autonomy: 'small-fixes' }, ...decisions };
+    const first = await fixable(allowed);
+    assert.deepEqual(first.findings.map(({ id }: { id: string }) => id), ['R-000001', 'R-000008', 'R-00000a'], 'the most valuable three');
+    assert.deepEqual([first.findings[0].project, first.findings[0].folder], ['mpx', join(fixture.projects, 'mpx')]);
+
+    const outcomes = join(fixture.root, 'outcomes.json');
+    await writeJson(outcomes, [{ id: 'R-000001', did: 'Allowed it', checked: 'A second agent ran it', measure: null }]);
+    assert.equal((await runScript(fixture, inboxScript, ['outcome', '--project', 'mpx', '--from', outcomes])).exitCode, 0);
+    assert.deepEqual((await fixable(allowed)).findings.map(({ id }: { id: string }) => id), ['R-000008', 'R-00000a'], 'a rerun of the week takes up what it began and nothing more');
   });
 });
 
