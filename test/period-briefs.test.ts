@@ -629,12 +629,13 @@ test('agents build alone only small, reversible, measurable retro fixes of perso
     for (const folder of [join(fixture.projects, 'shop'), join(fixture.projects, 'mpx'), join(workRoot, 'client')]) await mkdir(folder, { recursive: true });
     const finding = (id: string, changes: Record<string, unknown> = {}, assessment: Record<string, unknown> = {}) => ({
       id, kind: 'retro', class: 'Fix the tool', title: `Point ${id}`, fields: { Owner: 'mpx', Change: 'allow it' }, sessionIds: [], recommended: true, status: 'pending', firstSeen: '2026-11-01', lastSeen: '2026-11-01', reports: [],
-      assessment: { verdict: 'implement', value: 60, effort: 'small', why: 'It repeats.', evidence: ['x'], expected: null, asks: null, reversible: true, measurable: true, ...assessment }, ...changes,
+      assessment: { verdict: 'implement', value: 60, effort: 'small', why: 'It repeats.', evidence: ['x'], expected: null, asks: null, reversible: true, measurable: true, technical: true, ...assessment }, ...changes,
     });
     await writeJson(join(fixture.retained, 'review-inbox', 'shop.json'), { project: 'shop', items: [
       finding('R-000001', {}, { value: 90 }), finding('R-000002', {}, { asks: 'It loosens a guard.' }), finding('R-000003', {}, { effort: 'medium' }), finding('R-000004', {}, { reversible: undefined }),
       finding('R-000005', { kind: 'forgotten' }), finding('R-000006', { fields: { Owner: 'client' } }), finding('R-000007', {}, { value: 10 }), finding('R-000008', {}, { value: 80 }), finding('R-000009'),
       finding('R-00000a', {}, { value: 70 }), finding('R-00000b', {}, { value: 95 }),
+      finding('R-00000c', {}, { value: 96, technical: undefined }), finding('R-00000d', { fields: {} }, { value: 97 }),
     ] });
     await writeJson(join(fixture.retained, 'review-inbox', 'client.json'), { project: 'client', items: [finding('R-0000ff', {}, { value: 99 })] });
     const decisions = { [`/api/weekly-brief/${basename(weekDirectory)}/decisions`]: { decisions: [{ itemId: await idOf('retro', 'shop', 'R-00000b'), choice: { kind: 'seen' } }] } };
@@ -655,6 +656,15 @@ test('agents build alone only small, reversible, measurable retro fixes of perso
     await writeJson(outcomes, [{ id: 'R-000001', did: 'Allowed it', checked: 'A second agent ran it', measure: null }]);
     assert.equal((await runScript(fixture, inboxScript, ['outcome', '--project', 'mpx', '--from', outcomes])).exitCode, 0);
     assert.deepEqual((await fixable(allowed)).findings.map(({ id }: { id: string }) => id), ['R-000008', 'R-00000a'], 'a rerun of the week takes up what it began and nothing more');
+
+    const inbox = join(fixture.retained, 'review-inbox', 'shop.json');
+    const stored = await readJson(inbox);
+    for (const item of stored.items) if (item.claimedBy) item.claimedBy = '2026-W47';
+    await writeJson(inbox, stored);
+    assert.deepEqual((await fixable(allowed)).findings, [], 'another run within the week finds no free place');
+    for (const item of stored.items) if (item.claimedBy) item.claimedAt = '2026-11-20T06:00:00.000Z';
+    await writeJson(inbox, stored);
+    assert.deepEqual((await fixable(allowed)).findings.map(({ id }: { id: string }) => id), ['R-000009'], 'the next week has its own places, and takes nothing a run began before');
   });
 });
 

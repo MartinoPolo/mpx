@@ -140,8 +140,10 @@ per finding:
     default branch holds, with their day.
   - `expected`: `{ "figure", "words", "basis" }`, basis `measured` or `estimate`; leave it out for
     a feature without a number.
-  - `reversible` and `measurable`: `true` when one reverted PR undoes the whole change, and when
-    its effect can be counted or timed before and after. Leave them out when unsure.
+  - `reversible`, `measurable` and `technical`: `true` when one reverted PR undoes the whole
+    change; when a command shows its effect before and after; and when it is a plain code fix that
+    spends nothing and touches no instruction, wording, look or other choice of mine. Leave out
+    each you are unsure of.
   - `asks`: why it needs my yes, when it loosens a guard, changes an instruction I wrote, costs
     money, cannot be taken back or picks between my options.
 
@@ -153,18 +155,21 @@ finding keeps its evidence in the inbox; `decide --decision reopen` brings it ba
 
 `node "<skill-dir>/scripts/fixable.mjs" <periodDirectory>` names the findings this run may build
 without asking, with their project folders. It names none unless I turned this on in the app;
-never build anything it does not name. For each, one subagent:
+never build anything it does not name. `node "<skill-dir>/scripts/small-fix.mjs"` measures and
+merges; the head of the file shows its arguments. For each finding, one subagent:
 
-1. Checks the default branch first, and measures the state before the change. Without a number
-   before, it builds nothing.
-2. Makes the fix in a worktree and pull request of its own. When it turns out larger, riskier or a
-   matter of my choice, it stops and closes the pull request.
-3. Has a second agent check the fix and measure again the same way.
-4. Merges it under the project's own rules only after that check passed.
+1. Checks the default branch first, then in a worktree of its own runs `measure --moment before`
+   with a command that shows the problem.
+2. Makes the fix in that worktree, only in files `small-fix-rules.mjs` lists, and opens its pull
+   request. When it turns out larger, riskier or a matter of my choice, it stops.
+3. Has a second agent review the change, refuse it when it alters what agents are told, costs
+   money or picks for me, run the project's checks, and run `measure --moment after`.
+4. Runs `merge`, the only way such a fix is merged; it also records the outcome.
 
-Record each with `node "<skill-dir>/scripts/review-inbox.mjs" outcome --project <project> --from <file>`
-(`outcome --help` shows the file's shape), also one left unbuilt, then rerun `weekly-brief.mjs`.
-Send no notification.
+Whenever a command refuses, close the pull request, never work around it, and record the finding
+as left: `node "<skill-dir>/scripts/review-inbox.mjs" outcome --project <project> --from <file>`
+(`outcome --help` shows the file's shape). After the last one, follow each changed project's own
+steps after a merge, without forcing any, then rerun `weekly-brief.mjs`. Send no notification.
 
 ## Judgement
 
@@ -217,6 +222,7 @@ by the next one: its window follows the latest brief, up to the app's longest we
 
 Report the sources not read and why, the audit's gaps and the projects it left out, the work
 session's (its `Work projects` line; when it failed, every work project is a gap), and the
-gatherer cost. Name each fix built alone with its pull request, before and after. Then the
-validator's verdict, the problems `weekly-brief.mjs` printed and its last summary line. End with the [result line]({{MPX_SHARED_INSTRUCTIONS}}/RESULT_LINE.md) linking
+gatherer cost. Name each fix built alone with its pull request, before and after, and each left with
+its reason. Then the validator's verdict, the problems `weekly-brief.mjs` printed and its last
+summary line. End with the [result line]({{MPX_SHARED_INSTRUCTIONS}}/RESULT_LINE.md) linking
 `weekly-brief.json`.

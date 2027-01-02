@@ -60,8 +60,9 @@ export const EFFORTS = ['small', 'medium', 'large'];
 export const MEASURE_BASES = ['measured', 'estimate'];
 // Why an agent closes a finding itself.
 export const SETTLE_REASONS = ['built', 'replaced', 'not-worth-it', 'once'];
-// What an agent says of a change it could make alone: that it can be taken back, and that its effect can be measured.
-export const SAFETY_MARKS = ['reversible', 'measurable'];
+// What an agent says of a change it could make alone: that it can be taken back, that its effect can be measured, and that
+// it is a plain technical fix, which spends nothing and touches no instruction, wording, look or other choice of the user.
+export const SAFETY_MARKS = ['reversible', 'measurable', 'technical'];
 const MAX_VALUE = 100;
 const PARTS = ['personal', 'work'];
 const UNKNOWN_PART = 'unknown';
@@ -458,8 +459,12 @@ async function outcomeCommand(commandArguments) {
   }
   const options = readOptions(commandArguments, ['project', 'from']);
   required(options, ['project', 'from']);
-  const entries = await readEntries(options.from, 'outcomes');
-  const named = await readProject(options.project);
+  await recordOutcomes(options.project, await readEntries(options.from, 'outcomes'));
+}
+
+/** Records outcomes, each in the shape `outcome --help` shows, under the project that holds its finding. */
+export async function recordOutcomes(project, entries) {
+  const named = await readProject(project);
   const projects = (await storedProjects()).filter(({ project }) => projectSlug(project) !== projectSlug(named.project));
   const at = new Date().toISOString();
   const changed = new Map();
@@ -503,11 +508,25 @@ export async function judgeAgain(project, id, counts, lastDay) {
   await writeProject(stored);
 }
 
-/** Marks findings as taken by the run of `period` that builds them without asking; they stay on the list until built. */
-export async function claimFindings(project, ids, period) {
+/** Changes one stored finding in place and writes its project. */
+async function changeFinding(project, id, change) {
   const stored = await readProject(project);
-  for (const item of stored.items.filter((candidate) => ids.includes(candidate.id))) item.claimedBy = period;
+  const item = stored.items.find((candidate) => candidate.id === id);
+  if (!item) throw new InboxFailure(`${stored.project} has no finding ${id}.`);
+  change(item);
   await writeProject(stored);
+}
+
+/** Marks a finding as taken by the run of `period` that builds it without asking; it stays on the list until built. */
+export async function claimFinding(project, id, period) {
+  await changeFinding(project, id, (item) => Object.assign(item, { claimedBy: period, claimedAt: new Date().toISOString() }));
+}
+
+/** Keeps what a small fix measured, `before` or `after` its change, beside its finding. */
+export async function keepFixMeasure(project, id, moment, measured) {
+  await changeFinding(project, id, (item) => {
+    item.smallFix = { ...item.smallFix, [moment]: measured };
+  });
 }
 
 async function listCommand(commandArguments) {
