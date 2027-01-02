@@ -16,6 +16,12 @@ the ones left out. For each named project, follow steps 1 to 6 of the forgotten-
   with `gh pr list`, `gh issue list`, `glab mr list` or `glab issue list` and `--repo`. Skip a
   provider role these cannot read and say so.
 
+## Evaluate
+
+Follow the Evaluate section of %WEEKLY_BRIEF_SKILL% for the work findings: list them with
+`%INBOX% unassessed --part work --index %INDEX% --max %MAX_ASSESSED% --json` and use the run folder
+`%RUN_FOLDER%/evaluation/`.
+
 ## Retro
 
 Judge the excerpts of %RETRO_SIGNALS% as the `retro` bullet of the Judgement section of
@@ -30,6 +36,7 @@ Answer with one JSON object and nothing else:
 {
   "retro": [{ "signature": "", "title": "", "because": "", "minutesLost": 0, "file": "", "logTail": [],
     "fix": { "projectName": "", "prompt": "" },
+    "verdict": "implement", "value": 50, "effort": "small", "expected": null, "asks": null,
     "task": { "title": "", "destination": { "notePath": "", "heading": "" }, "priority": 3 } }],
   "audited": ["project"],
   "leftOut": ["project"],

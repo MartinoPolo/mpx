@@ -7,8 +7,14 @@
 //   add --kind retro|unfinished|forgotten --project <name> --report <file>
 //       reads the report's `### <class>: <title>` blocks and keeps a copy of the report beside the inbox, since run
 //       folders are disposable; a finding already known keeps its decision
-//   list [--project <name>] [--kind <kind>] [--status pending|approved|dismissed|done|all] [--json]
+//   list [--project <name>] [--kind <kind>] [--status pending|approved|dismissed|done|settled|all] [--json]
 //   decide --project <name> --ids <id>[,<id>...] --decision approve|dismiss|done|reopen [--action <text>] [--note <text>]
+//   unassessed --part personal|work [--index <agreed-points index.json>] [--max <n>] [--json]
+//       the pending findings no agent has assessed since they changed, of personal or of work projects only; the other
+//       part is given as a count, and a project found in neither place as unknown
+//   assess --project <name> --from <assessments.json>
+//       records an agent's assessments of pending findings: a verdict that waits for the user, or a settled finding,
+//       which leaves the list with its evidence and returns with `decide --decision reopen` or with new evidence
 //   checkpoint --project <name> --index <agreed-points index.json>
 //       records the index's window and sessions as audited
 //   unaudited --project <name> --index <agreed-points index.json> [--json]
@@ -26,8 +32,10 @@ import { pathToFileURL } from 'node:url';
 
 const USAGE = [
   'Usage: review-inbox.mjs add --kind retro|unfinished|forgotten --project <name> --report <file>',
-  '       review-inbox.mjs list [--project <name>] [--kind <kind>] [--status pending|approved|dismissed|done|all] [--json]',
+  '       review-inbox.mjs list [--project <name>] [--kind <kind>] [--status pending|approved|dismissed|done|settled|all] [--json]',
   '       review-inbox.mjs decide --project <name> --ids <id>[,<id>...] --decision approve|dismiss|done|reopen [--action <text>] [--note <text>]',
+  '       review-inbox.mjs unassessed --part personal|work [--index <agreed-points index.json>] [--max <n>] [--json]',
+  '       review-inbox.mjs assess --project <name> --from <assessments.json>',
   '       review-inbox.mjs checkpoint --project <name> --index <agreed-points index.json>',
   '       review-inbox.mjs unaudited --project <name> --index <agreed-points index.json> [--json]',
   '       review-inbox.mjs unaudited --index <agreed-points index.json> [--max-projects <n>] [--json]',
@@ -39,7 +47,15 @@ const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
 
 const KIND_LETTER = { retro: 'R', unfinished: 'U', forgotten: 'F' };
 const STATUS_AFTER = { approve: 'approved', dismiss: 'dismissed', done: 'done', reopen: 'pending' };
-const STATUSES = ['pending', 'approved', 'dismissed', 'done'];
+const STATUSES = ['pending', 'approved', 'dismissed', 'done', 'settled'];
+export const VERDICTS = ['implement', 'drop', 'yours'];
+export const EFFORTS = ['small', 'medium', 'large'];
+export const MEASURE_BASES = ['measured', 'estimate'];
+// Why an agent closes a finding itself.
+export const SETTLE_REASONS = ['built', 'replaced', 'not-worth-it', 'once'];
+const MAX_VALUE = 100;
+const PARTS = ['personal', 'work'];
+const UNKNOWN_PART = 'unknown';
 // A finding of these classes needs no decision: the work is under way or already recorded.
 const CLASSES_WITHOUT_DECISION = new Set(['IN FLIGHT', 'TRACKED', 'BUILT']);
 // The order a list shows: what blocks work first, then what the user reported or asked for, then the unclear.
@@ -117,7 +133,7 @@ function recommendationOf(fields) {
 async function readProject(project) {
   try {
     const stored = JSON.parse(await readFile(projectFile(project), 'utf8'));
-    return { project: stored.project ?? project, items: stored.items ?? [], audit: { windows: stored.audit?.windows ?? [], sessions: stored.audit?.sessions ?? {} } };
+    return { project: stored.project ?? project, ...(stored.folder ? { folder: stored.folder } : {}), items: stored.items ?? [], audit: { windows: stored.audit?.windows ?? [], sessions: stored.audit?.sessions ?? {} } };
   } catch (error) {
     if (error.code === 'ENOENT') return { project, items: [], audit: { windows: [], sessions: {} } };
     throw new InboxFailure(`${projectFile(project)} cannot be read: ${error.message}`);
@@ -145,6 +161,14 @@ async function storedProjects(project) {
   return Promise.all(names.sort().map((name) => readProject(name.slice(0, -'.json'.length))));
 }
 
+/** New evidence makes an agent's assessment stale; the user's own decision stands. */
+function forgetAssessment(item) {
+  delete item.assessment;
+  if (item.status !== 'settled') return;
+  item.status = 'pending';
+  delete item.decision;
+}
+
 export function mergeFindings(stored, kind, findings, reportPath, day) {
   const added = [];
   const known = [];
@@ -152,6 +176,7 @@ export function mergeFindings(stored, kind, findings, reportPath, day) {
     const id = findingId(kind, stored.project, found.title);
     const existing = stored.items.find((item) => item.id === id);
     if (existing) {
+      if (JSON.stringify(existing.fields) !== JSON.stringify(found.fields)) forgetAssessment(existing);
       Object.assign(existing, { class: found.class, fields: found.fields, lastSeen: day, sessionIds: sessionIdsOf(found.fields), recommended: recommendationOf(found.fields) });
       if (!existing.reports.includes(reportPath)) existing.reports.push(reportPath);
       known.push(existing);
@@ -241,11 +266,142 @@ export async function decideFindings(project, ids, decision, { action, note } = 
   const unknown = ids.filter((id) => !stored.items.some((item) => item.id === id));
   if (unknown.length > 0) throw new InboxFailure(`${stored.project} has no finding ${unknown.join(', ')}.`);
   for (const item of stored.items.filter((candidate) => ids.includes(candidate.id))) {
+    // A reopened finding is assessed again, or the next list would settle it unseen.
+    if (decision === 'reopen') delete item.assessment;
     item.status = STATUS_AFTER[decision];
     item.decision = { decision, at: new Date().toISOString(), ...(action ? { action } : {}), ...(note ? { note } : {}) };
   }
   await writeProject(stored);
   return { project: stored.project, pending: stored.items.filter((item) => item.status === 'pending').length };
+}
+
+const comparablePath = (path) => {
+  const trimmed = path.replaceAll('\\', '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? trimmed.toLowerCase() : trimmed;
+};
+
+/** True for a folder under `workRoot`, the rule that requires the work account there. */
+export function isWorkFolder(folder, workRoot) {
+  if (typeof folder !== 'string' || !folder) return false;
+  const path = comparablePath(folder);
+  const root = comparablePath(workRoot);
+  return path === root || path.startsWith(`${root}/`);
+}
+
+/** The folders directly under `root`, by project slug. */
+async function foldersUnder(root) {
+  const entries = root ? await readdir(root, { withFileTypes: true }).catch(() => []) : [];
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => [projectSlug(entry.name), join(root, entry.name)]);
+}
+
+/**
+ * Tells a project's folder and part: work when its folder, or a folder of its name, lies under MPX_WORK, personal when it lies in
+ * a personal root. One found in both or in neither is unknown, and neither account may read it.
+ */
+async function placeReader(indexedProjects) {
+  const workRoot = process.env.MPX_WORK;
+  if (!workRoot || !isAbsolute(workRoot)) throw new InboxFailure('MPX_WORK must be set to an absolute path, or work projects cannot be told apart.');
+  const workFolders = new Map(await foldersUnder(workRoot));
+  const personalFolders = new Map((await Promise.all([process.env.MPX_PROJECTS, process.env.MPX_CLONED].map(foldersUnder))).flat());
+  const indexedByName = new Map(indexedProjects.map((entry) => [projectSlug(entry.project), entry]));
+  return ({ project, folder }) => {
+    const slug = projectSlug(project);
+    const indexed = indexedByName.get(slug);
+    const folders = [folder, indexed?.folder, ...(indexed?.sessions ?? []).map((session) => session.folder)].filter(Boolean);
+    if (folders.length > 0) return { folder: folders[0], part: folders.some((candidate) => isWorkFolder(candidate, workRoot)) ? 'work' : 'personal' };
+    if (workFolders.has(slug) === personalFolders.has(slug)) return { folder: null, part: UNKNOWN_PART };
+    return workFolders.has(slug) ? { folder: workFolders.get(slug), part: 'work' } : { folder: personalFolders.get(slug), part: 'personal' };
+  };
+}
+
+/** The folder and part of each project with stored findings, by its name. */
+export async function projectPlaces(indexFile) {
+  const placeOf = await placeReader(indexFile ? (await readIndex(indexFile)).projects : []);
+  return new Map((await storedProjects()).map((stored) => [stored.project, placeOf(stored)]));
+}
+
+/** The pending findings without an assessment, a retro finding first, then what blocks work, each with its project. */
+export async function unassessedFindings() {
+  const waiting = (await findingsOf()).flatMap(({ project, items }) => items.filter((item) => !item.assessment).map((item) => ({ project, item })));
+  return waiting.sort((first, second) => Number(second.item.kind === 'retro') - Number(first.item.kind === 'retro') || listOrder(first.item, second.item));
+}
+
+async function unassessedCommand(commandArguments) {
+  const options = readOptions(commandArguments, ['part', 'index', 'max'], ['json']);
+  if (!PARTS.includes(options.part)) throw new UsageError('--part is personal or work.');
+  if (options.max !== undefined && !/^[1-9]\d*$/.test(options.max)) throw new UsageError(`--max is a whole number of at least 1, not "${options.max}".`);
+  const places = await projectPlaces(options.index);
+  const waiting = await unassessedFindings();
+  const findingsOfPart = (part) => waiting.filter(({ project }) => places.get(project)?.part === part);
+  const ofPart = findingsOfPart(options.part);
+  const shown = ofPart.slice(0, options.max === undefined ? Infinity : Number(options.max));
+  const unknownProjects = [...new Set(findingsOfPart(UNKNOWN_PART).map(({ project }) => project))];
+  const projects = [...Map.groupBy(shown, ({ project }) => project)].map(([project, findings]) => ({
+    project, folder: places.get(project).folder, findings: findings.map(({ item: { id, kind, class: findingClass, title, fields, firstSeen } }) => ({ id, kind, class: findingClass, title, fields, firstSeen })),
+  }));
+  const counts = { shown: shown.length, left: ofPart.length - shown.length, otherPart: findingsOfPart(PARTS.find((part) => part !== options.part)).length, unknownProjects };
+  if (options.json) {
+    console.log(JSON.stringify({ ...counts, projects }, null, 1));
+    return;
+  }
+  console.log(`${shown.length} ${options.part} findings to assess now, ${counts.left} later; ${counts.otherPart} of the other part; projects found in no known place: ${unknownProjects.join(', ') || 'none'}.`);
+  for (const { project, findings } of projects) console.log(`${project}\t${findings.length}`);
+}
+
+const trimmedText = (value) => (typeof value === 'string' ? value.trim() : '');
+
+/** One assessment as it is stored; an entry without its evidence is refused, so nothing is settled on a claim. */
+function readAssessment(entry, at) {
+  const refuse = (reason) => new InboxFailure(`${at}: ${reason}`);
+  const why = trimmedText(entry?.why);
+  const evidence = (Array.isArray(entry?.evidence) ? entry.evidence : []).map(trimmedText).filter(Boolean);
+  if (!why) throw refuse('"why" is missing.');
+  if (evidence.length === 0) throw refuse('"evidence" holds no line.');
+  if (entry.settle !== undefined) {
+    if (!SETTLE_REASONS.includes(entry.settle)) throw refuse(`"settle" is ${SETTLE_REASONS.join(', ')}, not "${entry.settle}".`);
+    return { settle: entry.settle, why, evidence };
+  }
+  if (!VERDICTS.includes(entry.verdict)) throw refuse(`"verdict" is ${VERDICTS.join(', ')}, not "${entry.verdict}".`);
+  if (!EFFORTS.includes(entry.effort)) throw refuse(`"effort" is ${EFFORTS.join(', ')}, not "${entry.effort}".`);
+  if (!Number.isInteger(entry.value) || entry.value < 1 || entry.value > MAX_VALUE) throw refuse(`"value" is a whole number from 1 to ${MAX_VALUE}.`);
+  return { verdict: entry.verdict, value: entry.value, effort: entry.effort, why, evidence, expected: readExpected(entry.expected, refuse), asks: trimmedText(entry.asks) || null };
+}
+
+function readExpected(expected, refuse) {
+  if (expected === undefined || expected === null) return null;
+  const figure = trimmedText(expected.figure);
+  const words = trimmedText(expected.words);
+  if (!figure || !words || !MEASURE_BASES.includes(expected.basis)) throw refuse('"expected" needs a figure, words and a basis, measured or estimate.');
+  return { figure, words, basis: expected.basis };
+}
+
+async function assessCommand(commandArguments) {
+  const options = readOptions(commandArguments, ['project', 'from']);
+  required(options, ['project', 'from']);
+  let entries;
+  try {
+    entries = JSON.parse(await readFile(options.from, 'utf8'));
+  } catch (error) {
+    throw new InboxFailure(`${options.from} cannot be read: ${error.message}`);
+  }
+  if (!Array.isArray(entries)) throw new InboxFailure(`${options.from} holds no list of assessments.`);
+  const stored = await readProject(options.project);
+  const assessedAt = new Date().toISOString();
+  const assessments = entries.map((entry, index) => {
+    const item = stored.items.find((candidate) => candidate.id === entry?.id);
+    if (!item) throw new InboxFailure(`${stored.project} has no finding ${entry?.id}.`);
+    return { item, assessment: readAssessment(entry, `Entry ${index + 1}, ${item.id}`) };
+  });
+  const open = assessments.filter(({ item }) => item.status === 'pending');
+  for (const { item, assessment } of open) {
+    item.assessment = { ...assessment, assessedAt };
+    if (!assessment.settle) continue;
+    item.status = 'settled';
+    item.decision = { decision: 'settle', at: assessedAt, by: 'agent', action: assessment.settle, note: assessment.why };
+  }
+  await writeProject(stored);
+  const settled = open.filter(({ assessment }) => assessment.settle).length;
+  console.log(`${stored.project}: ${open.length - settled} assessed, ${settled} settled; ${assessments.length - open.length} already decided and left alone.`);
 }
 
 async function listCommand(commandArguments) {
@@ -292,7 +448,7 @@ async function readIndex(indexFile) {
 async function readIndexProject(indexFile, project) {
   const { window, projects } = await readIndex(indexFile);
   const entry = projects.find((candidate) => candidate.project.toLowerCase() === project.toLowerCase());
-  return { window, sessions: entry?.sessions ?? [] };
+  return { window, folder: entry?.folder, sessions: entry?.sessions ?? [] };
 }
 
 const wasCut = (session) => Object.values(session.cut ?? {}).some((count) => Number(count) > 0);
@@ -315,8 +471,9 @@ export function unauditedSessions(stored, sessions) {
 async function checkpointCommand(commandArguments) {
   const options = readOptions(commandArguments, ['project', 'index']);
   required(options, ['project', 'index']);
-  const { window, sessions } = await readIndexProject(options.index, options.project);
+  const { window, folder, sessions } = await readIndexProject(options.index, options.project);
   const stored = await readProject(options.project);
+  if (folder) stored.folder = folder;
   const auditedAt = new Date().toISOString();
   for (const session of sessions) stored.audit.sessions[session.sessionId] = { title: session.title, endedAt: session.endedAt, cut: wasCut(session), auditedAt };
   if (!stored.audit.windows.some((audited) => audited.start === window.start && audited.end === window.end)) stored.audit.windows.push({ start: window.start, end: window.end, auditedAt });
@@ -413,7 +570,7 @@ async function coverageCommand(commandArguments) {
   }
 }
 
-const COMMANDS = { add: addCommand, list: listCommand, decide: decideCommand, checkpoint: checkpointCommand, unaudited: unauditedCommand, coverage: coverageCommand };
+const COMMANDS = { add: addCommand, list: listCommand, decide: decideCommand, unassessed: unassessedCommand, assess: assessCommand, checkpoint: checkpointCommand, unaudited: unauditedCommand, coverage: coverageCommand };
 
 export async function main([commandName, ...commandArguments]) {
   try {

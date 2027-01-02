@@ -2,9 +2,10 @@
 // Writes <week>/weekly-brief.json, the document the Alfred control center serves for the week: next week's calendar
 // from the calendar gatherers' sources/personal.json and work.json, and the Agents chapter: the change summaries and the
 // week's repeated failures from weekly-brief.judgement.json, which also assigns the calendars and holds the narration,
-// merged with the work session's judged failures (sources/work-projects/work.json), and the review inbox's pending
-// findings in the chapter's three lists (retro, unfinished, forgotten). A finding decided in an earlier week's brief is
-// first recorded in the inbox, so it does not return. Once the document is written, reads
+// merged with the work session's judged failures (sources/work-projects/work.json), and the review inbox's assessed
+// findings in the chapter's three lists (retro, unfinished, forgotten), the most valuable first and together no more
+// than FINDINGS_LIMIT; the others stay in the inbox and are only counted. A finding decided in an earlier week's brief
+// is first recorded in the inbox, so it does not return. Once the document is written, reads
 // the week's agent changes the core counts into sources/served.json, rewrites the document with them and checks it with
 // the app's validator. Prints the changes without a summary, the findings, the problems, the validator's report and a
 // summary line, and keeps the same report in weekly-brief.log. Exit code 2 when the document is invalid or could not be
@@ -31,6 +32,12 @@ const RETRO_SIGNALS_FILE = join('sources', 'retro-signals.json');
 const AGREED_POINTS_INDEX_FILE = join('sources', 'agreed-points', 'index.json');
 const SHORT_LENGTH = 60;
 const MAX_RETRO_FINDINGS = 5;
+// The most findings the three lists hold together; the app's validator refuses a document with more.
+const FINDINGS_LIMIT = 20;
+// A finding an agent values lower waits in the inbox instead of taking the user's time.
+const MINIMUM_VALUE = 30;
+// A judged failure of the week without a value of its own ranks in the middle.
+const DEFAULT_VALUE = 50;
 const FIX_ACTION = { kind: 'action', label: 'Run the fix', icon: 'play' };
 const BUILD_ACTION = { kind: 'action', label: 'Build it', icon: 'play' };
 const SEEN = { kind: 'seen' };
@@ -41,15 +48,11 @@ const DECISION_WEEKS = 4;
 // A decision the core carried out or handed to its session can no longer be undone in the brief.
 const SETTLED_STATES = ['done', 'handed-over'];
 const INBOX_DECISION_OF = { seen: 'dismiss', action: 'approve', task: 'approve' };
-// The Agents chapter's lists of the review inbox's pending findings. An unfinished point offers no session here: it is
-// resumed in its own session, account and harness, which the unfinished-work skill does on an approved batch.
+// The Agents chapter's lists of the review inbox's findings.
 const INBOX_LISTS = [
-  { kind: 'retro', becauseFields: ['Change'], logFields: ['Evidence', 'Cost'], sessionOf: retroSession, titleOf: (project, finding) => finding.title },
-  { kind: 'unfinished', becauseFields: ['Evidence'], logFields: ['Session', 'Agreed'], sessionOf: () => null, titleOf: projectTitle },
-  {
-    kind: 'forgotten', becauseFields: ['Why it looks unbuilt', 'Why it looks partial', 'Why it looks unclear', 'Missing part'], logFields: ['Session', 'Agreed'],
-    sessionOf: forgottenSession, titleOf: projectTitle,
-  },
+  { kind: 'retro', projectOf: (project, finding) => fieldOf(finding, 'Owner') || project, sessionOf: retroSession },
+  { kind: 'unfinished', projectOf: (project) => project, sessionOf: (project, finding) => agreedSession(project, finding, 'Finish what was agreed and left unfinished') },
+  { kind: 'forgotten', projectOf: (project) => project, sessionOf: (project, finding) => agreedSession(project, finding, 'Build what was agreed and never delivered') },
 ];
 
 const [weekDirectory, ...extraArguments] = process.argv.slice(2);
@@ -66,6 +69,7 @@ try {
 }
 
 const problems = [];
+const valueOfItem = new Map();
 const judgement = (await readPeriodJson(join(weekDirectory, judgementFileOf(KIND)), problems)) ?? {};
 const personal = gathererResult(await readPeriodJson(join(weekDirectory, 'sources', 'personal.json'), problems), 'Personal calendar');
 const work = gathererResult(await readPeriodJson(join(weekDirectory, 'sources', 'work.json'), problems), 'Work calendar');
@@ -185,6 +189,7 @@ async function addFinding(findings, finding, chapterProblems) {
     SEEN,
   ];
   const because = text(finding.because) || null;
+  const assessment = judgedAssessment(finding, label, title, chapterProblems);
   findings.set(id, {
     id,
     short: shorten(because ?? title),
@@ -194,9 +199,30 @@ async function addFinding(findings, finding, chapterProblems) {
     minutesLost: Number.isInteger(finding.minutesLost) && finding.minutesLost >= 1 ? finding.minutesLost : null,
     file: text(finding.file) || null,
     logTail: texts(finding.logTail),
+    ...(fixProject ? { project: fixProject } : {}),
+    ...(assessment ? { assessment, ...(isRecommended(assessment) ? {} : { recommended: false }) } : {}),
     options,
   });
+  valueOfItem.set(id, Number.isInteger(finding.value) ? finding.value : DEFAULT_VALUE);
 }
+
+// What the judgement says a failure's fix would bring, in the inbox assessments' own words.
+function judgedAssessment(finding, label, title, chapterProblems) {
+  if (finding.verdict === undefined) return null;
+  const expected = finding.expected ?? null;
+  const isExpected = expected === null || (text(expected.figure) && text(expected.words) && reviewInbox.MEASURE_BASES.includes(expected.basis));
+  if (!reviewInbox.VERDICTS.includes(finding.verdict) || !reviewInbox.EFFORTS.includes(finding.effort) || !isExpected) {
+    chapterProblems.push(`${label} "${title}" has an unreadable verdict, effort or expected effect; shown without an assessment.`);
+    return null;
+  }
+  return {
+    verdict: finding.verdict, effort: finding.effort, asks: text(finding.asks) || null,
+    expected: expected && { figure: text(expected.figure), words: text(expected.words), basis: expected.basis },
+  };
+}
+
+// Accept all takes only what the agent would do itself: an assessed fix that needs no answer of the user's.
+const isRecommended = (assessment) => assessment.verdict === 'implement' && assessment.asks === null;
 
 const fieldOf = (finding, name) => text(finding.fields?.[name]);
 const oneLine = (value) => value.replace(/\s+/g, ' ').trim();
@@ -220,9 +246,9 @@ function retroSession(project, finding) {
   return { ...FIX_ACTION, execution: { kind: 'session', projectName: owner, prompt } };
 }
 
-function forgottenSession(project, finding) {
+function agreedSession(project, finding, instruction) {
   const prompt = [
-    `Build what was agreed and never delivered (review inbox ${finding.id}): ${finding.title}.`,
+    `${instruction} (review inbox ${finding.id}): ${finding.title}.`,
     ...['Session', 'Agreed'].filter((name) => fieldOf(finding, name)).map((name) => `${name}: ${oneLine(fieldOf(finding, name))}`),
     'Check the default branch first: it may be built since.',
   ].join('\n');
@@ -231,20 +257,24 @@ function forgottenSession(project, finding) {
 
 const inboxItemId = (project, finding) => briefItemId(finding.kind, project.toLowerCase(), finding.id);
 
-// The app suggests a choice only for a retro finding the inbox recommends; every other finding waits for its own decision.
 function inboxItem(list, project, finding) {
-  const because = list.becauseFields.map((name) => fieldOf(finding, name)).find(Boolean);
+  const { verdict, effort, expected, asks, why, evidence } = finding.assessment;
   const session = list.sessionOf(project, finding);
+  const id = inboxItemId(project, finding);
+  valueOfItem.set(id, finding.assessment.value);
   return {
-    id: inboxItemId(project, finding),
+    id,
     short: shorten(finding.title),
     link: null,
-    title: list.titleOf(project, finding),
-    because: because ? oneLine(because) : null,
+    title: finding.title,
+    because: oneLine(why),
     minutesLost: null,
     file: null,
-    logTail: list.logFields.flatMap((name) => fieldOf(finding, name).split('\n')).map((line) => line.trim()).filter(Boolean).slice(0, LOG_TAIL_LINES),
-    ...(list.kind === 'retro' && finding.recommended !== true ? { recommended: false } : {}),
+    logTail: evidence.map(oneLine).slice(0, LOG_TAIL_LINES),
+    project: list.projectOf(project, finding),
+    inboxId: finding.id,
+    assessment: { verdict, effort, expected, asks },
+    ...(isRecommended(finding.assessment) ? {} : { recommended: false }),
     options: [...(session ? [session] : []), SEEN],
   };
 }
@@ -271,20 +301,51 @@ async function recordBriefDecisions(pendingByItemId, inboxProblems) {
   return recorded;
 }
 
-// The inbox's pending findings by list, what blocks work first, after the earlier briefs' decisions are recorded.
+// What agents settled themselves since the week's window began, by reason.
+function settledCounts(items) {
+  const counts = Map.groupBy(items.filter((item) => item.status === 'settled' && (item.decision?.at ?? '') >= run.window.start), (item) => item.decision.action);
+  return [...counts].map(([reason, settled]) => ({ reason, count: settled.length })).sort((first, second) => second.count - first.count);
+}
+
+// The inbox's assessed findings by list, once the earlier briefs' decisions are recorded, and what stays out of the page.
 async function inboxFindings(inboxProblems) {
   const lists = Object.fromEntries(INBOX_LISTS.map((list) => [list.kind, []]));
+  const counts = Object.fromEntries(INBOX_LISTS.map((list) => [list.kind, { waiting: 0, settled: [] }]));
   try {
     const pendingByItemId = new Map((await reviewInbox.findingsOf()).flatMap(({ project, items }) => items.map((finding) => [inboxItemId(project, finding), { project, finding }])));
     const recorded = await recordBriefDecisions(pendingByItemId, inboxProblems);
-    for (const { project, finding } of [...pendingByItemId.values()].sort((first, second) => reviewInbox.listOrder(first.finding, second.finding))) {
-      const list = INBOX_LISTS.find((candidate) => candidate.kind === finding.kind);
-      if (list) lists[list.kind].push(inboxItem(list, project, finding));
+    const every = (await reviewInbox.findingsOf({ status: 'all' })).flatMap(({ items }) => items);
+    for (const list of INBOX_LISTS) {
+      const pending = [...pendingByItemId.values()].filter(({ finding }) => finding.kind === list.kind).sort((first, second) => reviewInbox.listOrder(first.finding, second.finding));
+      lists[list.kind] = pending.filter(({ finding }) => finding.assessment).map(({ project, finding }) => inboxItem(list, project, finding));
+      counts[list.kind] = { waiting: pending.length - lists[list.kind].length, settled: settledCounts(every.filter((finding) => finding.kind === list.kind)) };
     }
-    return { lists, recorded, source: { name: 'Review inbox', status: 'read', reason: null } };
+    return { lists, counts, recorded, source: { name: 'Review inbox', status: 'read', reason: null } };
   } catch (error) {
-    return { lists, recorded: 0, source: { name: 'Review inbox', status: 'not-read', reason: error.message } };
+    return { lists, counts, recorded: 0, source: { name: 'Review inbox', status: 'not-read', reason: error.message } };
   }
+}
+
+// The most valuable findings of all lists together, each list keeping that order, and how many each list keeps back.
+function rankedFindings(lists) {
+  const valueOf = (finding) => valueOfItem.get(finding.id) ?? DEFAULT_VALUE;
+  const ranked = Object.values(lists).flat().filter((finding) => valueOf(finding) >= MINIMUM_VALUE).sort((first, second) => valueOf(second) - valueOf(first));
+  const shown = new Set(ranked.slice(0, FINDINGS_LIMIT));
+  const findings = Object.fromEntries(Object.keys(lists).map((kind) => [kind, [...shown].filter((finding) => lists[kind].includes(finding))]));
+  const evaluation = Object.fromEntries(Object.keys(lists).map((kind) => [kind, { ...inbox.counts[kind], later: lists[kind].length - findings[kind].length }]));
+  return { findings, evaluation };
+}
+
+// The findings of work projects and of projects of an unknown part, by item id.
+async function workFindingIds() {
+  const shown = INBOX_LISTS.flatMap((list) => document.chapters.agents[list.kind]);
+  const judgedWorkIds = (Array.isArray(workData?.retro) ? workData.retro : []).map((finding) => briefItemId('retro', text(finding?.signature)));
+  const places = await reviewInbox.projectPlaces(agreedPoints ? join(weekDirectory, AGREED_POINTS_INDEX_FILE) : undefined).catch(() => new Map());
+  const personalIds = (await reviewInbox.findingsOf({ status: 'all' }).catch(() => []))
+    .filter(({ project }) => places.get(project)?.part === 'personal')
+    .flatMap(({ project, items }) => items.map((finding) => inboxItemId(project, finding)));
+  const named = new Set([...personalIds, ...shown.filter((finding) => !finding.inboxId && !judgedWorkIds.includes(finding.id)).map((finding) => finding.id)]);
+  return new Set(shown.filter((finding) => !named.has(finding.id)).map((finding) => finding.id));
 }
 
 function checkNarrationTargets(chapters, chapterProblems) {
@@ -304,13 +365,14 @@ async function documentOf(served, chapterProblems) {
   const schedule = calendarSchedule({
     personal: personal.data, work: work.data, dates: run.calendarDays, assignments: judgement.calendars, calendarNames: judgement.calendarNames, problems: chapterProblems,
   });
+  const { findings, evaluation } = rankedFindings({ ...inbox.lists, retro: [...(await judgedRetroOf(chapterProblems)), ...inbox.lists.retro] });
   const chapters = {
     calendar: { narration: periodNarration(judgement, 'calendar', chapterProblems), ...schedule },
     agents: {
       narration: periodNarration(judgement, 'agents', chapterProblems),
       changes: changesOf(servedChanges(served), chapterProblems),
-      ...inbox.lists,
-      retro: [...(await judgedRetroOf(chapterProblems)), ...inbox.lists.retro],
+      ...findings,
+      evaluation,
     },
   };
   checkNarrationTargets(chapters, chapterProblems);
@@ -343,9 +405,16 @@ const unsummarised = (changeRows ?? []).filter((change) => !summarisedIds.has(ch
 const changeLines = changeRows
   ? unsummarised.map((change) => `  ${change.id}  ${change.name}, ${change.state}, +${change.linesAdded} -${change.linesRemoved}`)
   : [`  not read: ${served.chapters['agent-changes'].reason ?? 'the core answered without them'}`];
-const findingLines = (kind) => document.chapters.agents[kind].map((finding) => `  ${finding.id}  ${finding.title}  [${finding.options.map((option) => option.kind).join(', ')}]`);
+// The report is read by the session that runs the brief, on either account, so a work project's finding goes unnamed.
+const workItemIds = await workFindingIds();
+const nameInReport = (finding) => (workItemIds.has(finding.id) ? 'a work project\'s finding, named only in the document' : finding.title);
+const findingLines = (kind) => document.chapters.agents[kind].map((finding) => `  ${finding.id}  ${nameInReport(finding)}  [${finding.options.map((option) => option.kind).join(', ')}]`);
+const evaluationLine = (kind) => {
+  const { waiting, later, settled } = document.chapters.agents.evaluation[kind];
+  return `${document.chapters.agents[kind].length} ${kind} shown, ${later} later, ${waiting} not assessed, ${settled.reduce((sum, { count }) => sum + count, 0)} settled`;
+};
 const inboxLine = inbox.source.status === 'read'
-  ? `${INBOX_LISTS.map((list) => `${inbox.lists[list.kind].length} ${list.kind}`).join(', ')} pending; ${inbox.recorded} decided in earlier briefs recorded`
+  ? `${INBOX_LISTS.map((list) => evaluationLine(list.kind)).join('; ')}; ${inbox.recorded} decided in earlier briefs recorded`
   : `not read (${inbox.source.reason})`;
 const listOf = (values) => texts(values).join(', ') || 'none';
 const workLine = workData

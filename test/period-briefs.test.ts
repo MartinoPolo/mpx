@@ -409,13 +409,29 @@ async function addToInbox(fixture: Fixture, kind: string, report: string): Promi
   assert.equal(added.exitCode, 0, added.stdout);
 }
 
-test('the weekly document lists the review inbox by kind and records what an earlier brief decided', async () => {
+type InboxFinding = { id: string; title: string };
+
+async function pendingFindings(fixture: Fixture): Promise<InboxFinding[]> {
+  return JSON.parse((await runScript(fixture, inboxScript, ['list', '--json'])).stdout)[0].items;
+}
+
+async function assess(fixture: Fixture, entries: unknown[]): Promise<void> {
+  const file = join(fixture.root, 'assessments.json');
+  await writeJson(file, entries);
+  const assessed = await runScript(fixture, inboxScript, ['assess', '--project', 'shop', '--from', file]);
+  assert.equal(assessed.exitCode, 0, assessed.stdout);
+}
+
+const implement = (id: string, value: number, more: Record<string, unknown> = {}) => ({ id, verdict: 'implement', effort: 'small', value, why: 'It was asked for twice.', evidence: ['"add undo to the cart too"'], ...more });
+
+test('the weekly document lists the assessed findings by kind and records what an earlier brief decided', async () => {
   await withFixture(async (fixture) => {
     const weekDirectory = await startWeek(fixture);
     await addToInbox(fixture, 'retro', INBOX_RETRO_REPORT);
     await addToInbox(fixture, 'forgotten', INBOX_FORGOTTEN_REPORT);
     await addToInbox(fixture, 'unfinished', INBOX_UNFINISHED_REPORT);
-    const pending: { id: string; title: string }[] = JSON.parse((await runScript(fixture, inboxScript, ['list', '--json'])).stdout)[0].items;
+    const pending = await pendingFindings(fixture);
+    await assess(fixture, pending.map(({ id, title }) => implement(id, title === 'Undo in the cart' ? 40 : 60)));
     const inboxId = (title: string) => pending.find((finding) => finding.title === title)?.id ?? '';
     const itemId = (kind: string, title: string) => idOf(kind, 'shop', inboxId(title));
     const settled = { processedState: 'done' };
@@ -436,37 +452,69 @@ test('the weekly document lists the review inbox by kind and records what an ear
     assert.equal(exitCode, 0, stdout);
     const agents = (await readJson(join(weekDirectory, 'weekly-brief.json'))).chapters.agents;
 
-    assert.deepEqual(agents.forgotten.map((finding: { title: string }) => finding.title), ['shop: Which colour the badge has', 'shop: Undo in the cart'], 'what blocks work comes first; a decision not yet processed leaves its finding');
+    assert.deepEqual(agents.forgotten.map((finding: { title: string }) => finding.title), ['Which colour the badge has', 'Undo in the cart'], 'the most valuable first; a decision not yet processed leaves its finding');
     const undo = agents.forgotten[1];
     assert.equal(undo.id, await itemId('forgotten', 'Undo in the cart'), 'a finding keeps its id across rebuilds');
-    assert.equal(undo.because, 'no undo handler on the default branch');
-    assert.deepEqual(undo.logTail, ['Cart polish (11111111, personal), 2026-11-24', '"add undo to the cart too"']);
+    assert.equal(undo.because, 'It was asked for twice.');
+    assert.deepEqual(undo.logTail, ['"add undo to the cart too"']);
+    assert.deepEqual([undo.project, undo.inboxId, undo.assessment], ['shop', inboxId('Undo in the cart'), { verdict: 'implement', effort: 'small', expected: null, asks: null }]);
     assert.deepEqual(undo.options.map((option: { kind: string }) => option.kind), ['action', 'seen']);
     assert.equal(undo.options[0].execution.projectName, 'shop');
     assert.ok(undo.options[0].execution.prompt.startsWith(`Build what was agreed and never delivered (review inbox ${inboxId('Undo in the cart')}): Undo in the cart.\nSession: Cart polish`), undo.options[0].execution.prompt);
 
-    assert.deepEqual(agents.unfinished.map((finding: { title: string; options: unknown[] }) => [finding.title, finding.options]), [['shop: Ship the coupon field', [{ kind: 'seen' }]]], 'an unfinished point is resumed in its own session, never from the brief');
+    assert.ok(agents.unfinished[0].options[0].execution.prompt.startsWith('Finish what was agreed and left unfinished (review inbox U-'));
 
     assert.equal(agents.retro.length, 1);
     assert.equal(agents.retro[0].options[0].execution.projectName, 'mpx', 'the owner repairs a retro finding');
     assert.equal('recommended' in agents.retro[0], false);
 
-    assert.match(stdout, /Review inbox: 1 retro, 1 unfinished, 2 forgotten pending; 2 decided in earlier briefs recorded/);
+    assert.match(stdout, /Review inbox: 1 retro shown, 0 later, 0 not assessed, 0 settled; 1 unfinished shown, 0 later, 0 not assessed, 0 settled; 2 forgotten shown, 0 later, 0 not assessed, 0 settled; 2 decided in earlier briefs recorded/);
     const decided = (await runScript(fixture, inboxScript, ['list', '--status', 'all'])).stdout;
     assert.match(decided, /The badge hides at zero \(first seen [^)]*, dismissed: seen in the weekly brief 2026-W47\)/);
     assert.match(decided, /agents hunt for the port, in 2 sessions \(first seen [^)]*, approved: task in the weekly brief 2026-W47\)/);
   });
 });
 
-test('accept all is kept from a retro finding the inbox does not recommend', async () => {
+test('accept all is kept from a retro finding that asks for the user\'s yes or whose verdict is not to implement', async () => {
   await withFixture(async (fixture) => {
     const weekDirectory = await startWeek(fixture);
     await addToInbox(fixture, 'retro', INBOX_RETRO_REPORT);
-    await writeJson(join(weekDirectory, 'weekly-brief.judgement.json'), {});
+    await writeJson(join(weekDirectory, 'weekly-brief.judgement.json'), { retro: [{ signature: 'judged', title: 'judged failed', verdict: 'drop', effort: 'small', value: 90 }, { signature: 'plain', title: 'plain failed' }] });
+    const [first, second] = await pendingFindings(fixture);
+    await assess(fixture, [implement(first?.id ?? '', 80), implement(second?.id ?? '', 70, { asks: 'It loosens a guard.' })]);
     const { exitCode, stdout } = await runScript(fixture, join(weeklyScripts, 'weekly-brief.mjs'), [weekDirectory]);
     assert.equal(exitCode, 0, stdout);
     const { retro } = (await readJson(join(weekDirectory, 'weekly-brief.json'))).chapters.agents;
-    assert.deepEqual(retro.map((finding: { recommended?: boolean }) => finding.recommended), [undefined, false]);
+    assert.deepEqual(retro.map((finding: { recommended?: boolean }) => finding.recommended), [false, undefined, false, undefined]);
+  });
+});
+
+test('at most twenty findings are shown, the most valuable of all lists, and the rest are counted and kept', async () => {
+  await withFixture(async (fixture) => {
+    const weekDirectory = await startWeek(fixture);
+    const report = (word: string, count: number) => Array.from({ length: count }, (_, index) => `### UNBUILT: ${word} ${index}\n- Agreed: "${word} ${index}"\n`).join('\n');
+    await addToInbox(fixture, 'forgotten', report('Forgotten', 16));
+    await addToInbox(fixture, 'unfinished', report('Unfinished', 9));
+    await writeJson(join(weekDirectory, 'weekly-brief.judgement.json'), { retro: [{ signature: 'repeated', title: 'repeated failed' }] });
+    const pending = await pendingFindings(fixture);
+    const numberOf = ({ title }: InboxFinding) => Number(title.split(' ')[1]);
+    await assess(fixture, pending.filter((finding) => finding.title !== 'Forgotten 15').map((finding) => {
+      if (finding.title === 'Forgotten 14') return { id: finding.id, settle: 'built', why: 'It is on main.', evidence: ['merged on 20 Nov'] };
+      if (finding.title === 'Unfinished 8') return implement(finding.id, 10);
+      return implement(finding.id, finding.title.startsWith('Forgotten') ? 90 - numberOf(finding) : 60 - numberOf(finding));
+    }));
+
+    const { exitCode, stdout } = await runScript(fixture, join(weeklyScripts, 'weekly-brief.mjs'), [weekDirectory]);
+    assert.equal(exitCode, 0, stdout);
+    const { retro, unfinished, forgotten, evaluation } = (await readJson(join(weekDirectory, 'weekly-brief.json'))).chapters.agents;
+    assert.deepEqual([retro.length, unfinished.length, forgotten.length], [0, 6, 14], 'twenty together, the judged failure of middle value among those left');
+    assert.equal(forgotten[0].title, 'Forgotten 0');
+    assert.deepEqual(evaluation, {
+      retro: { waiting: 0, settled: [], later: 1 },
+      unfinished: { waiting: 0, settled: [], later: 3 },
+      forgotten: { waiting: 1, settled: [{ reason: 'built', count: 1 }], later: 0 },
+    });
+    assert.equal((await pendingFindings(fixture)).length, 24, 'nothing left out is lost');
   });
 });
 

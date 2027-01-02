@@ -3,7 +3,9 @@ name: weekly-brief
 description:
   'Builds the weekly brief document the Alfred control center shows: next week''s calendar, summaries
   of the window''s skill and instruction changes, the week''s repeated agent failures, and the
-  review inbox''s pending retro, unfinished-work and forgotten-work findings'
+  review inbox''s most valuable retro, unfinished-work and forgotten-work findings, each assessed
+  against the code'
+argument-hint: '[evaluate <periodDirectory>]'
 triggers:
   weekly brief; weekly summary
 metadata:
@@ -20,7 +22,7 @@ metadata:
 
 Build the weekly brief document: next week's calendar and the Agents chapter, the change summaries
 and the findings that wait for my decision in three lists: retro, unfinished work and forgotten
-work. The core serves the other chapters (projects, media, health, cleanup, reading, competition)
+work, each checked by an agent and together at most twenty. The core serves the other chapters (projects, media, health, cleanup, reading, competition)
 without a model. Building it is read-only: the document suggests fixes and tasks, and I decide each
 in the Alfred control center. The scripts share the morning-brief skill's code, and the review
 inbox is the forgotten-work skill's.
@@ -31,9 +33,17 @@ Launched through `ccw` (or `cc`) so `MPX_ACTIVE_CONTENT_ROOT` is set; `MPX_AI_RE
 `node`, `pnpm` and the app checkout at `$MPX_PROJECTS/alfred-control-center`. The core at
 `http://127.0.0.1:${ALFRED_PORT:-4777}` serves the week's agent changes.
 
+## Evaluate by hand
+
+`evaluate <periodDirectory>`, which the app's Evaluate by agent sends, assesses the whole inbox
+without rebuilding the week: run [Evaluate](#evaluate) without `--max`, batch after batch until
+nothing waits, and `node "<skill-dir>/scripts/work-projects.mjs" evaluate <periodDirectory>` in
+the background beside it until it reports nothing left; then
+`node "<skill-dir>/scripts/weekly-brief.mjs" <periodDirectory>`. Deliver the counts.
+
 ## Run
 
-Keep the turn open until step 8 is done: an Orca automation run closes its terminal, and every
+Keep the turn open until step 9 is done: an Orca automation run closes its terminal, and every
 process in it, as soon as the agent stops. Bound every command with a timeout; wait for background
 commands with a bounded foreground wait, never by ending the turn. Every session of the run is a
 subscription session: never give one an API key.
@@ -48,7 +58,8 @@ subscription session: never give one an API key.
    reads the week's agent changes the core counts into `sources/served.json` (the core may serve
    them only once the document exists) and rewrites the document. It first records in the review
    inbox what I decided in the earlier weeks' briefs (Seen dismisses a finding, a session or a task
-   approves it), then lists the inbox's pending findings by kind. It prints the changes without a
+   approves it), then lists the inbox's assessed findings by kind, the most valuable of all lists
+   together, and counts the others. It prints the changes without a
    summary, the findings, the problems, the app's validator and a summary line, and keeps the
    report in `weekly-brief.log`. Exit code 2: the document is invalid or was not validated.
 3. Start these together, the first in the background, the others with a five-minute timeout each.
@@ -69,18 +80,19 @@ subscription session: never give one an API key.
    only the personal part, in `sources/personal-projects/`; never read a work digest or excerpt.
    Then start `node "<skill-dir>/scripts/work-projects.mjs" judge <periodDirectory>` in the
    background: one work Claude session ([prompt](gatherers/work-projects.md)), up to thirty
-   minutes, audits the work projects into the inbox and judges their retro excerpts into
-   `sources/work-projects/work.json`. When `split` fails, skip step 5 and the retro judgement and
+   minutes, audits the work projects into the inbox, assesses their findings and judges their
+   retro excerpts into `sources/work-projects/work.json`. When `split` fails, skip step 5 and the retro judgement and
    report it.
 5. Audit the look-back window for forgotten work ([below](#audit)), so its findings are in the
    inbox before the document lists them. Skip it when step 3's digest failed.
-6. Write `<periodDirectory>/weekly-brief.judgement.json` ([below](#judgement)). A subagent may
+6. Assess the personal findings no agent has assessed ([below](#evaluate)), at most 40 a run.
+7. Write `<periodDirectory>/weekly-brief.judgement.json` ([below](#judgement)). A subagent may
    summarise the changes while you judge the retro. Wait for `judge` before the next step.
-7. Rerun `weekly-brief.mjs` until its summary reads `0 changes without a summary; the document is
+8. Rerun `weekly-brief.mjs` until its summary reads `0 changes without a summary; the document is
    valid.` and every problem you can fix is fixed. It merges the work session's retro findings.
    Without the core's changes, the retro signals, the agreed points, the work session or the inbox,
    the document is still written; report what was not read.
-8. `node "<skill-dir>/scripts/start.mjs" --done <periodDirectory>` ends the run, so the next one
+9. `node "<skill-dir>/scripts/start.mjs" --done <periodDirectory>` ends the run, so the next one
    may start. Run it also when an earlier step failed for good.
 
 ## Audit
@@ -98,6 +110,39 @@ session an earlier audit read is not read again, and end with `add`, and with `c
 every waiting session was read and judged. Ask nothing, decide nothing and show no report; keep
 `coverage`'s gaps for the delivery.
 
+## Evaluate
+
+```bash
+node "<skill-dir>/scripts/review-inbox.mjs" unassessed --part personal --max 40 --json \
+  --index <periodDirectory>/sources/personal-projects/agreed-points-index.json > "<run folder>/findings.json"
+```
+
+It names the personal findings only; never read a work finding. Leave `--index` out when that file
+is missing. The run folder is `<periodDirectory>/sources/evaluation/`. Give the findings of one
+project, at most 15 together, to one advanced-class reviewer that only reads, never more than two
+reviewers at a time. A reviewer checks each finding against the project's `origin/<default
+branch>`, its PRs and its later decisions, never against a reply's claim, and returns one entry
+per finding:
+
+- Settled, `{ "id", "settle", "why", "evidence" }`: `built`, `replaced` by later work, `once` for a
+  failure that did not repeat, or `not-worth-it` for an idea nobody came back to. Never settle a
+  bug I reported or a question of mine still open as `not-worth-it`; when unsure, do not settle.
+- Otherwise `{ "id", "verdict", "value", "effort", "why", "evidence", "expected", "asks" }`.
+  - `verdict`: `implement`, `drop`, or `yours` when only I can choose.
+  - `value`: 1 to 100, what the change is worth to me against its effort; 30 or more takes a place
+    on the page, so most findings stay below it.
+  - `effort`: `small`, `medium` or `large`.
+  - `why`: one or two plain sentences. `evidence`: up to six short lines, my words or what the
+    default branch holds, with their day.
+  - `expected`: `{ "figure", "words", "basis" }`, basis `measured` or `estimate`; leave it out for
+    a feature without a number.
+  - `asks`: why it needs my yes, when it loosens a guard, changes an instruction I wrote, costs
+    money, cannot be taken back or picks between my options.
+
+Write each project's entries to a file and record them:
+`node "<skill-dir>/scripts/review-inbox.mjs" assess --project <project> --from <file>`. A settled
+finding keeps its evidence in the inbox; `decide --decision reopen` brings it back.
+
 ## Judgement
 
 - `calendars` and `calendarNames`: as the morning brief's judgement, gatherer calendar id to `work`,
@@ -114,7 +159,8 @@ every waiting session was read and judged. Ask nothing, decide nothing and show 
   (`estimatedMinutesLost`). Leave out what was fixed later in the window or caused by the task
   itself, and what the inbox already holds, decided or not
   (`node "<skill-dir>/scripts/review-inbox.mjs" list --kind retro --status all`). Each finding:
-  `{ "signature", "title", "because", "minutesLost", "file", "logTail", "fix", "task" }`.
+  `{ "signature", "title", "because", "minutesLost", "file", "logTail", "fix", "task" }`, with
+  `verdict`, `value`, `effort`, `expected` and `asks` as in [Evaluate](#evaluate).
   - `signature`: the signal's signature, which names the finding across rebuilds; `title`: what
     failed and how often; `because`: the fix in a few words; `minutesLost`: your estimate in
     whole minutes.
@@ -130,10 +176,9 @@ every waiting session was read and judged. Ask nothing, decide nothing and show 
 
   The script adds Seen to every finding and leaves out a task whose heading does not exist.
 
-The script writes the inbox's findings itself, what blocks other work first. A retro finding with
-an owner and a forgotten point offer a session, an unfinished point only Seen: its session resumes
-in its own account and harness through `{{MPX_SKILL_COMMAND}}session-triage`. The app suggests a
-choice only for a retro finding the inbox recommends.
+The script writes the inbox's findings itself, the most valuable first, and offers each a session
+in the project that changes. The app suggests a choice only for a retro finding whose verdict is
+`implement` and that asks nothing.
 
 Write no `narration`: the weekly brief is read, not narrated.
 
